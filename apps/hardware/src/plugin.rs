@@ -71,7 +71,7 @@ impl services::Hardware for Hardware {
     }
     /// Tells if a source has a link to hardware. Why: the patchbay links hardware 1 to the speakers only when hardware 1 has no link.
     fn has_link_from(&self, source: &str) -> bool {
-        let module_list = wbs_common::pactl::run_cmd(&["pactl", "list", "short", "modules"]).1;
+        let module_list = wbs_common::pactl::run_command(&["pactl", "list", "short", "modules"]).1;
         // An M475A of an output that listens to the bus also counts (it carries the same audio as the link).
         crate::loopbacks(&module_list).iter().any(|(_, loopback_source, ..)| loopback_source == source)
             || source.strip_suffix(".monitor").is_some_and(|bus| services::headphones().feeds_from(bus))

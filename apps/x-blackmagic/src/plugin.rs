@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct BlackmagicPlugin;
@@ -30,7 +30,7 @@ impl Plugin for BlackmagicPlugin {
         (path == "/api/blackmagic").then(|| Ok(json_reply(&crate::status_with_numbers())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/blackmagic").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/blackmagic").then(|| loads_object(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
     }
 }
 

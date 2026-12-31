@@ -5,7 +5,7 @@
 //! it starts.
 
 use serde_json::json;
-use wbs_plugin::reply::{json_error, loads_obj, qs_int};
+use wbs_plugin::reply::{json_error, loads_object, query_integer};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// BPM as a host plugin. Why: the host registers one value for each plugin.
@@ -24,14 +24,14 @@ impl Plugin for Bpm {
     /// Answers GET /api/bpm[?since=milliseconds]. Why: the BPM face and Logging poll it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/bpm").then(|| {
-            let since = qs_int(query, "since", 0)?.max(0) as u64;
+            let since = query_integer(query, "since", 0)?.max(0) as u64;
             Ok(json_reply(&crate::snapshot(since)))
         })
     }
     /// Answers POST /api/bpm {"flow"} or {"stop"}. A bad request gives 400. Why: the face starts and stops watches.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/bpm").then(|| {
-            let object = loads_obj(body)?;
+            let object = loads_object(body)?;
             let text_field = |key: &str| object.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|value| !value.is_empty());
             let outcome = if let Some(flow) = text_field("stop") {
                 if crate::stop(flow) { Ok(flow.to_string()) } else { Err(format!("not watching {flow}")) }

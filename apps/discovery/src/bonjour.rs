@@ -11,7 +11,7 @@ use crate::{aes67_rtsp_port, event, nmos, quiet, rtsp_port, sdp, state, Wild, Wr
 use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::sync::OnceLock;
 use std::time::Duration;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// Gives the one mDNS daemon of the crate (made on first use), or None when Bonjour cannot start.
 ///
@@ -87,7 +87,7 @@ pub(crate) fn browser(service_type: &'static str, protocol: &'static str) {
             return;
         }
     };
-    let host = wbs_net::host_v4();
+    let host = wbs_net::host_ip_version_4();
     while !wbs_common::is_shutting_down() {
         if !wbs_common::profile::receive() {
             // A live switch to the profile `local`: stop browsing.
@@ -116,7 +116,7 @@ pub(crate) fn browser(service_type: &'static str, protocol: &'static str) {
                 let name = instance_of(&full);
                 let key = format!("{protocol}:{full}");
                 let rtsp = (protocol == "ravenna").then(|| format!("rtsp://{ip}:{port}/by-name/{}", sdp::percent_encode(&name)));
-                let now = now_f64();
+                let now = now_seconds();
                 {
                     let mut st = state();
                     if let Some(wild_entry) = st.wild.iter_mut().find(|wild_entry| wild_entry.key == key) {
@@ -184,7 +184,7 @@ pub(crate) fn bonjour_register(wrapped: &mut Wrapped) {
     };
     bonjour_unregister(wrapped);
     let properties = [("id", wrapped.id.clone()), ("wrapped", wrapped.from.clone())];
-    match ServiceInfo::new(RAVENNA, &wrapped.name, &mdns_host(), wbs_net::host_v4().to_string(), port, &properties[..]) {
+    match ServiceInfo::new(RAVENNA, &wrapped.name, &mdns_host(), wbs_net::host_ip_version_4().to_string(), port, &properties[..]) {
         Ok(service_information) => {
             let full = service_information.get_fullname().to_string();
             match d.register(service_information) {

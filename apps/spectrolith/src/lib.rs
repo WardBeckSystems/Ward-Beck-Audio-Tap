@@ -41,7 +41,7 @@ pub fn installed() -> bool {
     match std::env::var("WBS_SPECTROLITH").ok().as_deref().map(str::trim) {
         Some("1") | Some("true") => true,
         Some("0") | Some("false") => false,
-        _ => wbs_common::profile::config().rest.get("spectrolith").and_then(|value| value.as_bool()).unwrap_or(false),
+        _ => wbs_common::profile::configuration().rest.get("spectrolith").and_then(|value| value.as_bool()).unwrap_or(false),
     }
 }
 
@@ -51,7 +51,7 @@ pub fn out_directory() -> PathBuf {
     if let Some(path) = std::env::var_os("WBS_SPECTROLITH_OUT").filter(|value| !value.is_empty()) {
         return PathBuf::from(path);
     }
-    let shared_memory_base = PathBuf::from(wbs_common::shm_base());
+    let shared_memory_base = PathBuf::from(wbs_common::shared_memory_base());
     shared_memory_base.parent().map(|parent| parent.to_path_buf()).unwrap_or_else(std::env::temp_dir).join("wbs-spectrolith")
 }
 
@@ -162,7 +162,7 @@ pub fn start() {
             let mut command = Command::new(&path);
             // The worker reads the same flows as the Tap (the private folder may not be /dev/shm/mxl).
             if std::env::var_os("WBS_SPECTROLITH_SHM").is_none() {
-                command.arg("--shm").arg(wbs_common::shm_base());
+                command.arg("--shm").arg(wbs_common::shared_memory_base());
             }
             command.arg("--out").arg(out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
             #[cfg(target_os = "linux")]
@@ -183,11 +183,11 @@ pub fn start() {
                         state.error = None;
                         state.path = Some(path.clone());
                     }
-                    wbs_log::info("spectrolith", &format!("worker {} started (pid {})", path.display(), child.id()));
+                    wbs_log::information("spectrolith", &format!("worker {} started (pid {})", path.display(), child.id()));
                     if let Some(standard_error) = child.stderr.take() {
                         use std::io::BufRead;
                         for line in std::io::BufReader::new(standard_error).lines().map_while(Result::ok) {
-                            wbs_log::info("spectrolith", &line);
+                            wbs_log::information("spectrolith", &line);
                             let mut state = lock();
                             state.last.push(line);
                             let count = state.last.len();
@@ -298,7 +298,7 @@ pub fn status(query: &str) -> Value {
         let record = record_of(index);
         json!({"id": flow["id"], "domain": flow["domain"], "channels": flow["channels"], "m": rounded_to_tenth(record[0]), "s": rounded_to_tenth(record[1]), "i": rounded_to_tenth(record[2]), "peak": rounded_to_tenth(record[3]), "tp": rounded_to_tenth(record[7])})
     };
-    if let Some(id) = wbs_plugin::reply::qs_first(query, "flow") {
+    if let Some(id) = wbs_plugin::reply::query_value(query, "flow") {
         let Some(index) = flows.iter().position(|flow| flow["id"].as_str() == Some(id.as_str())) else {
             answer["flow"] = Value::Null;
             return answer;
@@ -310,7 +310,7 @@ pub fn status(query: &str) -> Value {
             flow_answer["bin_hz"] = json!(read_unsigned_32(&header, HEADER_RATE) as f64 / 1024.0);
         }
         answer["flow"] = flow_answer;
-    } else if wbs_plugin::reply::qs_first(query, "flows").as_deref() != Some("0") {
+    } else if wbs_plugin::reply::query_value(query, "flows").as_deref() != Some("0") {
         answer["flows"] = flows.iter().take(flow_count).enumerate().map(|(index, flow)| one(index, flow)).collect();
     }
     answer

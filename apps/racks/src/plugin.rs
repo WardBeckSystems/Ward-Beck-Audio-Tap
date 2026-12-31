@@ -6,7 +6,7 @@
 //! starts.
 
 use crate::path::hop;
-use wbs_plugin::reply::{loads_obj, unquote_plus};
+use wbs_plugin::reply::{loads_object, unquote_plus};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The racks as a host plugin. Why: the host registers one value for each plugin.
@@ -42,8 +42,8 @@ impl Plugin for RacksPlugin {
     /// Answers POST /api/racks. Why: the face of each module sends its changes with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/racks" => Some(loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
-            "/api/racks/gang" => Some(loads_obj(body).and_then(|fields| crate::gang::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/racks" => Some(loads_object(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/racks/gang" => Some(loads_object(body).and_then(|fields| crate::gang::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }

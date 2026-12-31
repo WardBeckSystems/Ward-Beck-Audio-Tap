@@ -128,7 +128,7 @@ pub fn send_pending() {
         let mut engine = lock();
         engine.faults[index] = result.err().unwrap_or_default();
         if !engine.faults[index].is_empty() {
-            wbs_log::info("ccu", &format!("CAM {}: {}", index + 1, engine.faults[index]));
+            wbs_log::information("ccu", &format!("CAM {}: {}", index + 1, engine.faults[index]));
         }
     }
 }

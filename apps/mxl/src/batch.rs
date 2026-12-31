@@ -40,8 +40,8 @@ fn pairs(flow_index: usize, batch_flow: &BatchFlow) -> Vec<Pair8> {
     (0..pairs_for(batch_flow.channels))
         .map(|pair_index| Pair8 {
             pattern: PATTERNS[(flow_index + pair_index) % SOURCES].to_string(),
-            level_db: Some(-20.0),
-            tone_hz: TONES[(flow_index + 3 * pair_index) % TONES.len()],
+            level_decibels: Some(-20.0),
+            tone_hertz: TONES[(flow_index + 3 * pair_index) % TONES.len()],
             ..Pair8::default()
         })
         .collect()
@@ -169,7 +169,7 @@ mod tests {
         for (flow_index, batch_flow) in FLOWS.iter().enumerate() {
             let pairs_of_flow = pairs(flow_index, batch_flow);
             assert_eq!(pairs_of_flow.len(), pairs_for(batch_flow.channels));
-            assert!(pairs_of_flow.iter().all(|pair| pair.level_db == Some(-20.0) && pair.fault == "clean"));
+            assert!(pairs_of_flow.iter().all(|pair| pair.level_decibels == Some(-20.0) && pair.fault == "clean"));
         }
         assert_eq!(label(&FLOWS[1]), "M452F Batch 239.254 local (8 ch, 44.1 kHz)");
         assert_eq!(FLOWS[0].flow_id(), "wbs-flow-batch-239-255");

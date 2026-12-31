@@ -119,7 +119,7 @@ pub fn post(body: &Value) -> Result<Value, String> {
         Ok::<_, String>(state.settings.json())
     })?;
     if let Err(error) = std::fs::write(settings_path(), kept.to_string()) {
-        wbs_log::info("transport-stream-output", &format!("settings not kept: {error}"));
+        wbs_log::information("transport-stream-output", &format!("settings not kept: {error}"));
     }
     Ok(status())
 }

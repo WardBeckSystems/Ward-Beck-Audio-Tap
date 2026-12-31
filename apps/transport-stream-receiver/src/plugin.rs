@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the connection to the host is one job, apart from the receiver. The host calls `plug`.
 
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 const API: &str = "/api/transport-stream";
@@ -48,25 +48,25 @@ pub fn plug() {
 }
 
 /// Every setting, lamp and counter as a parameter. Why: the control protocols read them from the tree.
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     let setting = |key: &str| format!(r#"{{"{key}": $v}}"#);
     let mut list = vec![
-        Param::boolean(MODULE, "transport-stream/enabled", "TRANSPORT STREAM · RECEIVE").read(API, "/settings/enabled").write(API, setting("enabled")).on_air(),
-        Param::boolean(MODULE, "transport-stream/forward_error_correction", "TRANSPORT STREAM · FEC").read(API, "/settings/forward_error_correction").write(API, setting("forward_error_correction")),
-        Param::text(MODULE, "transport-stream/address", "TRANSPORT STREAM · ADDRESS").read(API, "/settings/address").write(API, setting("address")),
-        Param::text(MODULE, "transport-stream/second_address", "TRANSPORT STREAM · SECOND ADDRESS").read(API, "/settings/second_address").write(API, setting("second_address")),
-        Param::number(MODULE, "transport-stream/program", "TRANSPORT STREAM · PROGRAMME", 0.0, 65535.0, "", 1.0).read(API, "/settings/program").write(API, setting("program")),
-        Param::number(MODULE, "transport-stream/offset", "TRANSPORT STREAM · OFFSET", 0.0, 5000.0, "ms", 1.0).read(API, "/settings/offset_milliseconds").write(API, setting("offset_milliseconds")),
-        Param::boolean(MODULE, "transport-stream/online", "TRANSPORT STREAM · ONLINE").read(API, "/online"),
-        Param::boolean(MODULE, "transport-stream/locked", "TRANSPORT STREAM · LOCK").read(API, "/locked"),
-        Param::action(MODULE, "transport-stream/reset", "TRANSPORT STREAM · RESET COUNTERS").write(API, r#"{"reset": true}"#),
+        Parameter::boolean(MODULE, "transport-stream/enabled", "TRANSPORT STREAM · RECEIVE").read(API, "/settings/enabled").write(API, setting("enabled")).on_air(),
+        Parameter::boolean(MODULE, "transport-stream/forward_error_correction", "TRANSPORT STREAM · FEC").read(API, "/settings/forward_error_correction").write(API, setting("forward_error_correction")),
+        Parameter::text(MODULE, "transport-stream/address", "TRANSPORT STREAM · ADDRESS").read(API, "/settings/address").write(API, setting("address")),
+        Parameter::text(MODULE, "transport-stream/second_address", "TRANSPORT STREAM · SECOND ADDRESS").read(API, "/settings/second_address").write(API, setting("second_address")),
+        Parameter::number(MODULE, "transport-stream/program", "TRANSPORT STREAM · PROGRAMME", 0.0, 65535.0, "", 1.0).read(API, "/settings/program").write(API, setting("program")),
+        Parameter::number(MODULE, "transport-stream/offset", "TRANSPORT STREAM · OFFSET", 0.0, 5000.0, "ms", 1.0).read(API, "/settings/offset_milliseconds").write(API, setting("offset_milliseconds")),
+        Parameter::boolean(MODULE, "transport-stream/online", "TRANSPORT STREAM · ONLINE").read(API, "/online"),
+        Parameter::boolean(MODULE, "transport-stream/locked", "TRANSPORT STREAM · LOCK").read(API, "/locked"),
+        Parameter::action(MODULE, "transport-stream/reset", "TRANSPORT STREAM · RESET COUNTERS").write(API, r#"{"reset": true}"#),
     ];
     let counters = ["synchronisation_losses", "synchronisation_byte_errors", "program_association_errors", "continuity_errors", "program_map_errors", "packet_identifier_errors", "transport_errors", "checksum_errors", "clock_errors", "presentation_time_errors", "scrambled_packets"];
     let protection = ["path_one_missing", "path_two_missing", "recovered", "lost"];
     for (group, names) in [("counters", &counters[..]), ("protection", &protection[..])] {
         for name in names {
             let label = format!("TRANSPORT STREAM · {}", name.replace('_', " ").to_uppercase());
-            list.push(Param::number(MODULE, format!("transport-stream/{group}/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/{group}/{name}")));
+            list.push(Parameter::number(MODULE, format!("transport-stream/{group}/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/{group}/{name}")));
         }
     }
     list

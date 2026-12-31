@@ -6,7 +6,7 @@
 //! reads GET /api/daw from its own origin as it reads every other GET.
 
 use serde_json::json;
-use wbs_plugin::reply::{json_error, loads_obj};
+use wbs_plugin::reply::{json_error, loads_object};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The check-ins as a host plugin. Why: the host registers one value for each plugin.
@@ -32,7 +32,7 @@ impl Plugin for Daw {
     /// gives 400. Why: each Ward-Beck plug-in instance checks in with the local Audio Tap (user, 2026-12-19).
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/daw").then(|| {
-            let object = loads_obj(body)?;
+            let object = loads_object(body)?;
             Ok(match crate::Instance::from_body(&object) {
                 Ok(instance) => {
                     crate::check_in(instance);

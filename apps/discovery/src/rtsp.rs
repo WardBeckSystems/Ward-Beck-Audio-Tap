@@ -39,7 +39,7 @@ pub(crate) fn rtsp_listening() -> Option<u16> {
                         limit.spawn("disc-rtsp-c", move || rtsp_connection(connection));
                     }
                 });
-                wbs_log::info("Discovery", &format!("RTSP on :{port} for wrapped streams"));
+                wbs_log::information("Discovery", &format!("RTSP on :{port} for wrapped streams"));
                 Some(port)
             }
             Err(error) => {
@@ -61,7 +61,7 @@ pub fn rtsp_lookup(url: &str) -> Option<String> {
     let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
     let st = state();
     let wrapped_entry = if let Some(name) = path.strip_prefix("/by-name/") {
-        let name = sdp::pct_decode(name);
+        let name = sdp::percent_decode(name);
         st.wrapped.iter().find(|wrapped_entry| wrapped_entry.name == name)
     } else {
         let id = path.strip_prefix("/by-id/")?;

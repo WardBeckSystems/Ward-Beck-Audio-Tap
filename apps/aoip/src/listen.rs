@@ -11,7 +11,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// An error of `open_socket`, as a Python exception (class, message, errno).
 ///
@@ -67,7 +67,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
     if interface != "0.0.0.0" {
         let local = parse_ip_version_4_address(&interface)?;
         for group in groups {
-            wbs_net::join_v4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Address(local))?;
+            wbs_net::join_multicast_version_4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Address(local))?;
         }
         joined.push(interface);
     } else {
@@ -75,7 +75,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
             let mut joined_any = false;
             for group in groups {
                 // struct ip_mreqn {multiaddr, address, ifindex} (Linux).
-                match wbs_net::join_v4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Index(interface_index)) {
+                match wbs_net::join_multicast_version_4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Index(interface_index)) {
                     Ok(()) => joined_any = true,
                     Err(error) => errors.push(format!("{name}: {error}")),
                 }
@@ -86,7 +86,7 @@ pub(crate) fn open_socket(groups: &[&str], port: u16) -> Result<(UdpSocket, Vec<
         }
         if joined.is_empty() {
             for group in groups {
-                wbs_net::join_v4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
+                wbs_net::join_multicast_version_4(&socket, &parse_ip_version_4_address(group)?, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
             }
             joined.push("INADDR_ANY".into());
         }
@@ -123,7 +123,7 @@ fn receive_loop(socket: UdpSocket, kind: Kind, stop: &AtomicBool) {
         };
         let address_text = address.ip().to_string();
         let data = &buffer[..byte_count];
-        let now = now_f64();
+        let now = now_seconds();
         let mut registry_guard = registry();
         match kind {
             Kind::Sap => {

@@ -285,7 +285,7 @@ fn main() {
         wbs_plugin::boot_all();
         wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
         let names: Vec<&str> = wbs_plugin::plugins().iter().map(|plugin| plugin.name()).collect();
-        wbs_log::info("start", &format!("bucket {rack} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
+        wbs_log::information("start", &format!("bucket {rack} (pid {}): plugins: {}", std::process::id(), names.join(" ")));
         wbs_common::demand::enable();
         racks::child::serve(rack);
         services::patchbay().abandon_ship();
@@ -297,9 +297,9 @@ fn main() {
     wbs_common::spawn_named("log-summary", wbs_log::client_summary_loop);
     let names: Vec<&str> = wbs_plugin::plugins().iter().map(|plugin| plugin.name()).collect();
     if racks::is_supervisor() {
-        wbs_log::info("start", &format!("supervisor (pid {}): one process for each bucket: {}", std::process::id(), racks::plan::racks().join(" ")));
+        wbs_log::information("start", &format!("supervisor (pid {}): one process for each bucket: {}", std::process::id(), racks::plan::racks().join(" ")));
     } else {
-        wbs_log::info("start", &format!("plugins: {}", names.join(" ")));
+        wbs_log::information("start", &format!("plugins: {}", names.join(" ")));
     }
     // Work only while something needs the Tap (a page, a LOGIC program, a transmitter on). WBS_IDLE_SECS=0 disables this.
     wbs_common::demand::enable();

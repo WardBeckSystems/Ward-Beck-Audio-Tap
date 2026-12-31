@@ -169,7 +169,7 @@ impl MxlEngine {
                     // age.
                     if let Some(started_at) = flow_started_at(&item_path) {
                         flow_definition.insert("started_at".into(), json_number(wbs_values::round_to_places(started_at, 3)));
-                        flow_definition.insert("age_sec".into(), json_number(shown_age((util::now_f64() - started_at).max(0.0))));
+                        flow_definition.insert("age_sec".into(), json_number(shown_age((util::now_seconds() - started_at).max(0.0))));
                     }
                     let flow_id = [flow_definition.get("id"), flow_definition.get("flow_id")]
                         .into_iter()
@@ -213,7 +213,7 @@ impl MxlEngine {
     /// also before its first want, so that a user can pick it (the pick is the want).
     fn list_unborn(&self, domains: &mut Map<String, Value>) {
         for flow in self.inner.flows.iter().chain(spitters::live_flows().iter()).filter(|flow| !flow.is_born()) {
-            let domain_path = Path::new(flow.flow_dir()).parent().map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
+            let domain_path = Path::new(flow.flow_folder()).parent().map(|parent| parent.to_string_lossy().into_owned()).unwrap_or_default();
             let key = domains
                 .iter()
                 .find(|(_, domain)| domain.get("path").and_then(|value| value.as_str()) == Some(domain_path.as_str()))
@@ -227,14 +227,14 @@ impl MxlEngine {
             if list.iter().any(|listed| listed.get("flow_id").and_then(|value| value.as_str()) == Some(flow.flow_id.as_str())) {
                 continue;
             }
-            let mut definition = flow.flow_def();
+            let mut definition = flow.flow_definition();
             if let Some(object) = definition.as_object_mut() {
                 object.insert("_def_domain_id".into(), json!(flow.domain_id));
                 object.insert("_depth".into(), json!(0));
                 object.insert("domain_label".into(), domain_label);
                 object.insert("domain_id".into(), domain_id);
                 object.insert("folder".into(), json!(flow.flow_id));
-                object.insert("path".into(), json!(flow.flow_dir()));
+                object.insert("path".into(), json!(flow.flow_folder()));
                 object.insert("active".into(), json!(false));
                 object.insert("born".into(), json!(false));
                 object.remove("created_at_tai_ns");
@@ -247,7 +247,7 @@ impl MxlEngine {
     /// from its `data` header, the rest from flow_def.json. The result stays in a cache for 5 seconds for each flow id.
     ///
     /// Why: the receivers and the modules read flows of other writers (`Locate::external_flow`).
-    pub fn external_flow(&self, flow_id: &str) -> Option<ExtFlow> {
+    pub fn external_flow(&self, flow_id: &str) -> Option<ExternalFlow> {
         {
             let cache = self.inner.external_flows.lock().unwrap();
             if let Some((at, flow)) = cache.get(flow_id) {
@@ -258,7 +258,7 @@ impl MxlEngine {
                 // kilohertz)
                 // is looked up again: a reader with the old shape jumps at each wrap (Ward-Beck-Audio-Tap#62).
                 let fresh = !born || flow.ring_unchanged();
-                if fresh && util::now_f64() - at < 5.0 && (born || (util::now_f64() - at < 1.0 && flow.listed())) {
+                if fresh && util::now_seconds() - at < 5.0 && (born || (util::now_seconds() - at < 1.0 && flow.listed())) {
                     if !born {
                         // A look for the facts may have found it first: a reader still asks for its ring.
                         wbs_mxl::want_remote(flow_id);
@@ -270,7 +270,7 @@ impl MxlEngine {
         // A flow that was not found (or not born) in the last second is not looked up again: a split Tap lists many
         // unborn flows, and each look walks every domain (the AES67 (Audio Engineering Society standard 67) adopt asks each one, docs/PROCESSES.md).
         static MISSES: std::sync::Mutex<Option<std::collections::HashMap<String, f64>>> = std::sync::Mutex::new(None);
-        let now = util::now_f64();
+        let now = util::now_seconds();
         let split = wbs_mxl::rings_listed(); // Only a split Tap lists flows of other processes.
         if split && MISSES.lock().unwrap().as_ref().and_then(|misses| misses.get(flow_id)).is_some_and(|missed_at| now - missed_at < 1.0) {
             return None;
@@ -290,25 +290,25 @@ impl MxlEngine {
     }
 
     /// Looks up the flow of `external_flow` (no cache). Why: `external_flow` keeps its hits and misses.
-    fn find_external_flow(&self, flow_id: &str) -> Option<ExtFlow> {
+    fn find_external_flow(&self, flow_id: &str) -> Option<ExternalFlow> {
         let listing = self.find_external(flow_id)?;
         let flow_folder = std::path::PathBuf::from(listing.get("path")?.as_str()?);
         // A Ward-Beck ring of another process of the Tap (one process per rack, docs/PROCESSES.md).
         if !flow_folder.join("data").exists() {
             let label = listing.get("label").and_then(|value| value.as_str()).unwrap_or(flow_id);
             let domain_label = listing.get("domain_label").and_then(|value| value.as_str()).unwrap_or("");
-            let flow = match ExtFlow::native(flow_id, label, domain_label, flow_folder.clone()) {
+            let flow = match ExternalFlow::native(flow_id, label, domain_label, flow_folder.clone()) {
                 Some(flow) => flow,
                 None => {
                     // Listed but unborn (a split Tap): ask its writer's process for its ring (wbs_mxl birth.rs), and
                     // give its facts from the listing meanwhile.
                     let definition: Value = std::fs::read(flow_folder.join("flow_def.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())?;
-                    let flow = ExtFlow::unborn(flow_id, &definition, domain_label, flow_folder)?;
+                    let flow = ExternalFlow::unborn(flow_id, &definition, domain_label, flow_folder)?;
                     wbs_mxl::want_remote(flow_id);
                     flow
                 }
             };
-            self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), flow.clone()));
+            self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_seconds(), flow.clone()));
             return Some(flow);
         }
         let mut header = vec![0u8; 0x90];
@@ -316,7 +316,7 @@ impl MxlEngine {
         let header_word_at = |offset: usize| u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], header[offset + 3]]) as usize;
         let number_of = |value: Option<&Value>| value.and_then(|value_inner| value_inner.as_u64().or_else(|| value_inner.get("numerator").and_then(|number| number.as_u64())));
         let channel_count = number_of(listing.get("channel_count")).map(|number| number as usize).unwrap_or_else(|| header_word_at(0x88)).max(1);
-        let flow = ExtFlow {
+        let flow = ExternalFlow {
             flow_id: flow_id.to_string(),
             label: listing.get("label").and_then(|value| value.as_str()).unwrap_or(flow_id).to_string(),
             domain_id: listing.get("domain_label").and_then(|value| value.as_str()).unwrap_or("").to_string(),
@@ -324,12 +324,12 @@ impl MxlEngine {
             sample_rate: number_of(listing.get("sample_rate")).unwrap_or(48000) as u32,
             quantum: header_word_at(0x30).clamp(1, 48000),
             buffer_length: header_word_at(0x8C),
-            dir: flow_folder,
+            folder: flow_folder,
         };
         if flow.buffer_length == 0 {
             return None;
         }
-        self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_f64(), flow.clone()));
+        self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_seconds(), flow.clone()));
         Some(flow)
     }
 
@@ -342,7 +342,7 @@ impl MxlEngine {
         // One walk of the domains serves the look-ups of 1 second. Why: a split Tap lists hundreds of flows of its other
         // processes, and a caller that asks each one (the AES67 adopt) walked every domain for each (docs/PROCESSES.md).
         static SCAN: std::sync::Mutex<Option<(f64, String, std::sync::Arc<Value>)>> = std::sync::Mutex::new(None);
-        let now = util::now_f64();
+        let now = util::now_seconds();
         let scan = if wbs_mxl::rings_listed() {
             let mut cached = SCAN.lock().unwrap();
             match cached.as_ref() {

@@ -2,7 +2,7 @@
 //! The plugin of LIGHTING for the Tap host: the route /api/lighting, the device and the parameters (each control of
 //! X780 / X781 / X782 is a parameter: IS-12, IS-07, LOGIC and the API (Application Programming Interface) card read them from the registry).
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin.
@@ -26,7 +26,7 @@ impl Plugin for LightingPlugin {
         (path == "/api/lighting").then(|| Ok(json_reply(&crate::get())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/lighting").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
+        (path == "/api/lighting").then(|| loads_object(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
     }
 }
 
@@ -38,8 +38,8 @@ pub fn plug() {
 
 /// The parameters: SACN (Streaming Architecture for Control Networks) on, protocol, universe, priority, destination, network interface; the armed scene, GO, BACK, fade, master; and the four
 /// faders of each floor (the floors of the saved desk at the start).
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     const MODULE: &str = "lighting";
     const API: &str = "/api/lighting";
     let write_body = |key: &str| format!(r#"{{"{key}": $v}}"#);
@@ -48,29 +48,29 @@ pub fn params() -> Vec<wbs_plugin::params::Param> {
     let scene_references: Vec<&str> = scenes.iter().map(|name| name.as_str()).collect();
     let protocols: Vec<&str> = crate::PROTOCOLS.to_vec();
     let mut parameters = vec![
-        Param::boolean(MODULE, "lighting/enabled", "LIGHTING SACN · ON").read(API, "/enabled").write(API, write_body("enabled")),
-        Param::number(MODULE, "lighting/universe", "LIGHTING SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(API, "/universe").write(API, write_body("universe")),
-        Param::number(MODULE, "lighting/priority", "LIGHTING SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64, "", 1.0).read(API, "/priority").write(API, write_body("priority")),
-        Param::text(MODULE, "lighting/dest", "LIGHTING SACN · DESTINATION").read(API, "/dest").write(API, write_body("dest")),
-        Param::options(MODULE, "lighting/armed", "LIGHT SCENES · SCENE", &scene_references).read(API, "/armed_name").write(API, write_body("armed")),
-        Param::action(MODULE, "lighting/go", "LIGHT SCENES · CUE GO").write(API, r#"{"go": true}"#),
-        Param::action(MODULE, "lighting/back", "LIGHT SCENES · CUE BACK").write(API, r#"{"back": true}"#),
-        Param::number(MODULE, "lighting/fade", "LIGHT SCENES · FADE", 0.0, 60.0, "s", 0.1).read(API, "/fade_s").write(API, write_body("fade_s")),
-        Param::number(MODULE, "lighting/master", "LIGHT SCENES · MASTER", 0.0, 1.0, "", 0.001).read(API, "/master").write(API, write_body("master")),
+        Parameter::boolean(MODULE, "lighting/enabled", "LIGHTING SACN · ON").read(API, "/enabled").write(API, write_body("enabled")),
+        Parameter::number(MODULE, "lighting/universe", "LIGHTING SACN · UNIVERSE", 1.0, wbs_sacn::UNIVERSE_MAXIMUM as f64, "", 1.0).read(API, "/universe").write(API, write_body("universe")),
+        Parameter::number(MODULE, "lighting/priority", "LIGHTING SACN · PRIORITY", 0.0, wbs_sacn::PRIORITY_MAXIMUM as f64, "", 1.0).read(API, "/priority").write(API, write_body("priority")),
+        Parameter::text(MODULE, "lighting/dest", "LIGHTING SACN · DESTINATION").read(API, "/dest").write(API, write_body("dest")),
+        Parameter::options(MODULE, "lighting/armed", "LIGHT SCENES · SCENE", &scene_references).read(API, "/armed_name").write(API, write_body("armed")),
+        Parameter::action(MODULE, "lighting/go", "LIGHT SCENES · CUE GO").write(API, r#"{"go": true}"#),
+        Parameter::action(MODULE, "lighting/back", "LIGHT SCENES · CUE BACK").write(API, r#"{"back": true}"#),
+        Parameter::number(MODULE, "lighting/fade", "LIGHT SCENES · FADE", 0.0, 60.0, "s", 0.1).read(API, "/fade_s").write(API, write_body("fade_s")),
+        Parameter::number(MODULE, "lighting/master", "LIGHT SCENES · MASTER", 0.0, 1.0, "", 0.001).read(API, "/master").write(API, write_body("master")),
     ];
     for (floor_index, floor) in st["floors"].as_array().into_iter().flatten().enumerate() {
         let name = floor["name"].as_str().unwrap_or("FLOOR");
         for (index, channel) in crate::CHANNELS.iter().enumerate() {
             parameters.push(
-                Param::number(MODULE, format!("lighting/floor/{}/{}", floor_index + 1, channel.to_lowercase()), format!("LIGHT CHANNELS · {name} · {channel}"), 0.0, 1.0, "", 0.001)
+                Parameter::number(MODULE, format!("lighting/floor/{}/{}", floor_index + 1, channel.to_lowercase()), format!("LIGHT CHANNELS · {name} · {channel}"), 0.0, 1.0, "", 0.001)
                     .read(API, format!("/floors/{floor_index}/channels/{index}/level"))
                     .write(API, format!(r#"{{"floor": {floor_index}, "ch": {index}, "level": $v}}"#)),
             );
         }
     }
     // after the floors, so that the object ids of the parameters before it stay as they were
-    parameters.push(Param::options(MODULE, "lighting/protocol", "sACN OUT · PROTOCOL", &protocols).read(API, "/protocol").write(API, write_body("protocol")));
-    parameters.push(Param::text(MODULE, "lighting/interface", "LIGHTING SACN · INTERFACE").read(API, "/interface").write(API, write_body("interface")));
+    parameters.push(Parameter::options(MODULE, "lighting/protocol", "sACN OUT · PROTOCOL", &protocols).read(API, "/protocol").write(API, write_body("protocol")));
+    parameters.push(Parameter::text(MODULE, "lighting/interface", "LIGHTING SACN · INTERFACE").read(API, "/interface").write(API, write_body("interface")));
     parameters
 }
 

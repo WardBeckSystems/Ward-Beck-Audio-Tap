@@ -19,7 +19,7 @@
 //! - GET and POST /api/mxl/ot157 {"on", "freq", "level_db"}: the M446 OT157 oscillator's flow (ot157.rs).
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
-use wbs_plugin::reply::{json_error, loads_obj, path_segment, qs_int, refused};
+use wbs_plugin::reply::{json_error, loads_object, path_segment, query_integer, refused};
 use wbs_plugin::services;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 
@@ -81,7 +81,7 @@ fn rings(query: &str) -> RouteResult {
 ///
 /// Why: GET /api/mxl/rings and GET /api/graph (graph.rs) use it.
 pub(crate) fn rings_value(query: &str) -> Result<Value, String> {
-    let bins = qs_int(query, "bins", 360)?.clamp(60, 720) as usize;
+    let bins = query_integer(query, "bins", 360)?.clamp(60, 720) as usize;
     birth_named(query);
     let mut reply = engine().get_rings(bins);
     let receivers = services::receivers();
@@ -168,7 +168,7 @@ struct ExternalBins {
 ///
 /// Why: in a split Tap a module player (PL400, PL800 …) writes its flow in its own process; its audio eye on the page
 /// needs the rings of that flow (user, 2026-12-17: "these all should have audio eyes").
-fn external_snapshot(external: &wbs_mxl::ExtFlow, bins: usize) -> Option<Value> {
+fn external_snapshot(external: &wbs_mxl::ExternalFlow, bins: usize) -> Option<Value> {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static KEPT: Mutex<Option<HashMap<String, ExternalBins>>> = Mutex::new(None);
@@ -290,8 +290,8 @@ fn pcm_reply(chunk: Option<PcmChunk>) -> Reply {
 /// Why: the MXL page shows how a reader sees the ring end.
 fn slice(path: &str, query: &str) -> RouteResult {
     let flow_id = path_segment(path, 4).unwrap_or("wbs-flow-master-stereo");
-    let tail = qs_int(query, "tail", 479900)?;
-    let count = qs_int(query, "count", 256)?.max(0) as usize;
+    let tail = query_integer(query, "tail", 479900)?;
+    let count = query_integer(query, "count", 256)?.max(0) as usize;
     let media_engine = engine();
     let flow = media_engine.flow(flow_id).unwrap_or_else(|| media_engine.master_flow());
     // A reader's slice is a want: the flow gets its ring now (rings on want).
@@ -350,7 +350,7 @@ impl Plugin for Mxl {
                     loop {
                         let base = engine().shared_memory_base_directory();
                         let sweep_result = wbs_mxl::sweep_idle_flows(std::path::Path::new(&base), idle);
-                        wbs_log::info("mxl", &wbs_mxl::sweep_line(&sweep_result, idle));
+                        wbs_log::information("mxl", &wbs_mxl::sweep_line(&sweep_result, idle));
                         let next = std::time::Instant::now() + every;
                         while std::time::Instant::now() < next {
                             if stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -408,8 +408,8 @@ impl Plugin for Mxl {
             route if route.starts_with("/api/mxl/flow/") && route.ends_with("/pcm") => (|| {
                 // /api/mxl/flow/<flow_id>/pcm?since=<cursor>&max=<frames> -> planar Float32 little-endian.
                 let flow_id = path_segment(route, 4).unwrap_or("");
-                let since = qs_int(query, "since", -1)?;
-                let maximum_frames = qs_int(query, "max", 9600)?.max(0) as usize;
+                let since = query_integer(query, "since", -1)?;
+                let maximum_frames = query_integer(query, "max", 9600)?.max(0) as usize;
                 let chunk = services::receivers()
                     .pcm(flow_id, since, maximum_frames)
                     .unwrap_or_else(|| engine().get_flow_pcm(flow_id, since, maximum_frames));
@@ -428,7 +428,7 @@ impl Plugin for Mxl {
         match path {
             // The Bit Spitter flows (1 / 2 / 4 / 8 / 16 channels) and the arpeggio:
             // {active, pairs: [{pattern, level_db, tone_hz, ch_b, fault} × pairs]}.
-            "/api/arpeggio" => Some(loads_obj(body).map(|fields| match refuse(&fields) {
+            "/api/arpeggio" => Some(loads_object(body).map(|fields| match refuse(&fields) {
                 Some(refusal) => refusal,
                 None => match crate::arpeggio::post(&fields) {
                     Ok(answer) => json_reply(&answer),
@@ -436,14 +436,14 @@ impl Plugin for Mxl {
                 },
             })),
             // The two Shepard diagonals: {"dir": "up" | "down", "active"?, "level_db"?, "octave_s"?}.
-            "/api/shepard" => Some(loads_obj(body).map(|fields| match refuse(&fields) {
+            "/api/shepard" => Some(loads_object(body).map(|fields| match refuse(&fields) {
                 Some(refusal) => refusal,
                 None => match crate::shepard::post(&fields) {
                     Ok(answer) => json_reply(&answer),
                     Err(error) => json_error(400, &error),
                 },
             })),
-            route if spitter_size(route).is_some() => Some(loads_obj(body).map(|fields| match refuse(&fields) {
+            route if spitter_size(route).is_some() => Some(loads_object(body).map(|fields| match refuse(&fields) {
                 Some(refusal) => refusal,
                 None => match crate::spitters::post(&spitter_size(route).unwrap(), &fields) {
                     Ok(answer) => json_reply(&answer),
@@ -452,7 +452,7 @@ impl Plugin for Mxl {
             })),
             // The M446 OT157 oscillator: {"on"?: true or false, "freq"?: hertz, "level_db"?: dBFS}. Switching it on is a test
             // signal, so the install profile and TEST MODE can refuse it; off and the knobs always pass.
-            "/api/mxl/ot157" => Some(loads_obj(body).map(|fields| {
+            "/api/mxl/ot157" => Some(loads_object(body).map(|fields| {
                 let on = fields.get("on").and_then(Value::as_bool);
                 match wbs_common::profile::refuse_test_signal().filter(|_| on == Some(true)) {
                     Some(why) => refused(&why),
@@ -463,7 +463,7 @@ impl Plugin for Mxl {
                 }
             })),
             // The POD-33 low tone flow (X67-3): {"hz": 400 | 100}.
-            "/api/mxl/low_tone" => Some(loads_obj(body).map(|fields| {
+            "/api/mxl/low_tone" => Some(loads_object(body).map(|fields| {
                 let hertz = fields.get("hz").and_then(|answer| answer.as_u64()).unwrap_or(0) as u32;
                 match crate::set_low_tone_hertz(hertz) {
                     Ok(accepted) => json_reply(&serde_json::json!({"hz": accepted})),
@@ -501,7 +501,7 @@ fn spitter_size(path: &str) -> Option<String> {
 struct Home;
 impl wbs_mxl::Locate for Home {
     /// The engine answers. Why: see `Locate`.
-    fn shm_base_dir(&self) -> String {
+    fn shared_memory_base_folder(&self) -> String {
         crate::engine().shared_memory_base_directory()
     }
     /// The engine answers. Why: see `Locate`.
@@ -513,7 +513,7 @@ impl wbs_mxl::Locate for Home {
         crate::engine().flow(id)
     }
     /// The engine answers. Why: see `Locate`.
-    fn external_flow(&self, id: &str) -> Option<wbs_mxl::ExtFlow> {
+    fn external_flow(&self, id: &str) -> Option<wbs_mxl::ExternalFlow> {
         crate::engine().external_flow(id)
     }
     /// The engine answers. Why: see `Locate`.

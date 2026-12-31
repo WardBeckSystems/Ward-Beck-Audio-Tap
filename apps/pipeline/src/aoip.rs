@@ -7,7 +7,7 @@
 use crate::text::run;
 use serde_json::{json, Value};
 use std::sync::Mutex;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// The last AoIP report and the time (s) when it was made.
 ///
@@ -107,7 +107,7 @@ fn browse(service: &str) -> Vec<AvahiRecord> {
 /// An older report also comes from the cache, and a background thread makes a new report.
 /// The report lists only what avahi finds: no fixed hardware and no fixed SAP session (see `aoip_report`).
 pub fn inspect_aoip(use_cache: bool) -> Value {
-    let now = now_f64();
+    let now = now_seconds();
     if use_cache {
         if let Some((report, made_at)) = AOIP_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
             let non_empty = report.as_object().map(|object| !object.is_empty()).unwrap_or(false);
@@ -186,7 +186,7 @@ pub fn inspect_aoip(use_cache: bool) -> Value {
     }
 
     let result = aoip_report(dante_devices, dante_channels, ravenna_streams, nmos_nodes);
-    *AOIP_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((result.clone(), now_f64()));
+    *AOIP_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((result.clone(), now_seconds()));
     result
 }
 

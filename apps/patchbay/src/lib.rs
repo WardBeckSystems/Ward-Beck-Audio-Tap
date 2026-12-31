@@ -65,7 +65,7 @@ use std::thread::JoinHandle;
 
 use wbs_common::{dry_run, guard};
 use wbs_plugin::services;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// The names of the four routes, in the order of `Data::routes`.
 ///
@@ -334,7 +334,7 @@ pub use wbs_plugin::buses::{HW1, HW2, MAP_51, NAMES_51, SURROUND_SINKS, WBS_SINK
 pub fn get_cached_pipeline() -> Value {
     static CACHE: Mutex<Option<(Value, f64)>> = Mutex::new(None);
     let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let now = now_f64();
+    let now = now_seconds();
     let stale = match &*cache {
         Some((value, time)) => now - *time > 3.0 || !wbs_values::is_switched_on(value),
         None => true,
@@ -420,7 +420,7 @@ mod tests {
     use super::*;
     use crate::bitbuddy::{base64_decode, spitter_parameters};
     use wbs_common::state_lock;
-    use wbs_generators::spitter::SpitterSynth;
+    use wbs_generators::spitter::SpitterSynthesizer;
 
     /// The route loopbacks are links of the paths (the SDP contract): a loopback is a link while it is held, one into
     /// itself or one that closes a loop is refused, and a null sink connects nothing. No PipeWire: only the paths.
@@ -615,7 +615,7 @@ mod tests {
         configuration.insert("pattern".into(), json!("tone"));
         configuration.insert("level_db".into(), json!(-20));
         configuration.insert("ch_b".into(), json!("invert"));
-        let mut synthesizer = SpitterSynth::new(spitter_parameters(&configuration), 48000.0);
+        let mut synthesizer = SpitterSynthesizer::new(spitter_parameters(&configuration), 48000.0);
         let chunk = spitter_chunk(&mut synthesizer, 3);
         let samples: Vec<i16> = chunk.chunks(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect();
         assert_eq!(samples[2], -samples[3], "channel B inverted");

@@ -34,13 +34,13 @@ pub use pipewire::inspect_pipewire;
 
 use serde_json::{json, Map, Value};
 
-use wbs_common::{now_f64, shm_base};
+use wbs_common::{now_seconds, shared_memory_base};
 
 /// Gives the layer-3 telemetry when no MXL engine runs: the domain folders under the MXL root.
 ///
 /// Why: the report must show layer 3 also when the MXL plugin is not plugged in.
 fn mxl_fallback() -> Value {
-    let shared_memory_path = shm_base();
+    let shared_memory_path = shared_memory_base();
     let exists = std::path::Path::new(&shared_memory_path).exists();
     let mut domains: Vec<String> = Vec::new();
     if exists {
@@ -71,7 +71,7 @@ pub fn inspect_full_pipeline(mxl_telemetry: Option<Value>) -> Value {
         _ => mxl_fallback(),
     };
     json!({
-        "timestamp": now_f64(),
+        "timestamp": now_seconds(),
         "architecture": "Layered Linux Audio Pipeline & DMF/MXL Media Exchange",
         "layers": {
             "layer1_kernel_hardware": {

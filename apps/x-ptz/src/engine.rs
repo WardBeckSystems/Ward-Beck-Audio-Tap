@@ -284,7 +284,7 @@ impl Engine {
     /// Notes an event (the face shows the last one; the log gets each). Why: a fault must say what it was.
     pub fn event(&self, message: impl Into<String>) {
         let text = message.into();
-        wbs_log::info("ptz", &text);
+        wbs_log::information("ptz", &text);
         let mut events = lock_any(&self.events);
         events.push_front((now_milliseconds(), text));
         events.truncate(EVENTS);

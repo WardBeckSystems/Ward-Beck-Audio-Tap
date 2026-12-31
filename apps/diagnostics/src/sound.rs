@@ -152,12 +152,12 @@ fn maximum_clients() -> (u32, &'static str) {
 /// "Client: n/a"), so the count must come from the socket.
 fn clients(timeout: Duration) -> Option<usize> {
     let socket_path = socket_path(timeout);
-    util::run_cmd(&["ss", "-xH", "state", "connected"], timeout).map(|out| out.lines().filter(|line| line.contains(&socket_path)).count())
+    util::run_command(&["ss", "-xH", "state", "connected"], timeout).map(|out| out.lines().filter(|line| line.contains(&socket_path)).count())
 }
 
 /// Gives the path of the socket of the sound server.
 fn socket_path(timeout: Duration) -> String {
-    format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_cmd(&["id", "-u"], timeout).unwrap_or_default().trim())))
+    format!("{}/pulse/native", std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| format!("/run/user/{}", util::run_command(&["id", "-u"], timeout).unwrap_or_default().trim())))
 }
 
 /// Gives the answer of GET /api/sound?clients=1: the check of GET /api/sound, and `client_list`: who holds each client,
@@ -219,12 +219,12 @@ fn check() -> Value {
         return json!({"ok": true, "connected": true, "fix": Value::Null});
     }
     let timeout = Duration::from_secs(2);
-    let connected = matches!(util::run_cmd_full(&["pactl", "info"], timeout), Some((_, 0)));
+    let connected = matches!(util::run_command_full(&["pactl", "info"], timeout), Some((_, 0)));
     let clients = if connected { clients(timeout) } else { None };
     let (maximum, _) = maximum_clients();
     let strays = strays();
     let near = clients.map(|client_count| client_count as f64 >= maximum as f64 * NEAR).unwrap_or(false);
-    let capabilities_granted = !util::run_cmd(&["getcap", &installed()], timeout).unwrap_or_default().trim().is_empty();
+    let capabilities_granted = !util::run_command(&["getcap", &installed()], timeout).unwrap_or_default().trim().is_empty();
     let fix = if !connected || near { fix(connected, clients, maximum, &strays, capabilities_granted) } else { Value::Null };
     json!({
         "ok": connected,
@@ -302,7 +302,7 @@ pub fn sound() -> Value {
         } else if status["near_limit"] == json!(true) {
             wbs_log::warn("sound", &format!("sound server nearly full: {} of {} clients", status["clients"], status["max_clients"]));
         } else if was.is_some() {
-            wbs_log::info("sound", "the sound server takes the TAP again");
+            wbs_log::information("sound", "the sound server takes the TAP again");
         }
     }
     *last = Some((Instant::now(), status.clone()));

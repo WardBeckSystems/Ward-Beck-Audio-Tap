@@ -83,7 +83,7 @@ impl MxlEngine {
     /// Why: Tap #82: the readouts of such a flow read its writer's commits at once. A map is kept while it is read
     /// (RING_IDLE_SECONDS), checked against its folder each RING_CHECK_SECONDS.
     pub(crate) fn external_ring(&self, flow_id: &str) -> Option<Arc<wbs_mxl::RingMap>> {
-        let now = util::now_f64();
+        let now = util::now_seconds();
         {
             let mut rings = self.inner.external_rings.lock().unwrap();
             if let Some(entry) = rings.get_mut(flow_id) {
@@ -101,10 +101,10 @@ impl MxlEngine {
         if !flow.is_native() {
             return None;
         }
-        let map = Arc::new(wbs_mxl::RingMap::open(&flow.dir)?);
+        let map = Arc::new(wbs_mxl::RingMap::open(&flow.folder)?);
         let mut rings = self.inner.external_rings.lock().unwrap();
         rings.retain(|_, entry| now - entry.used < RING_IDLE_SECONDS);
-        rings.insert(flow_id.to_string(), RingEntry { map: map.clone(), folder: flow.dir, checked: now, used: now });
+        rings.insert(flow_id.to_string(), RingEntry { map: map.clone(), folder: flow.folder, checked: now, used: now });
         Some(map)
     }
 
@@ -174,7 +174,7 @@ impl MxlEngine {
         if channels.is_empty() || channels.iter().any(|channel_index| channel_index.is_empty()) {
             return None;
         }
-        let now = (util::now_f64() * sample_rate as f64) as i64;
+        let now = (util::now_seconds() * sample_rate as f64) as i64;
         let empty = PcmChunk { payload: Vec::new(), cursor: now, channels: channels.len(), sample_rate: sample_rate as u32, frames: 0 };
         // A stopped writer: no frames, and the cursor stays at "now", so that none of the old ring comes later.
         if since < 0 || stopped {
@@ -231,7 +231,7 @@ impl MxlEngine {
         // A flow of another process: the last 100 milliseconds before its head, read now (Tap #82).
         if let Some(ring_map) = self.external_ring(flow_id) {
             // A writer that stopped (no commit for METER_STALL) is silent, not its last 100 milliseconds for ever.
-            let (peak, rms) = if current_tai_ns().saturating_sub(ring_map.tai_nanoseconds()) > wbs_mxl::METER_STALL.as_nanos() as u64 {
+            let (peak, rms) = if current_tai_nanoseconds().saturating_sub(ring_map.tai_nanoseconds()) > wbs_mxl::METER_STALL.as_nanos() as u64 {
                 // Asking for the head marks the read, so a meter alone starts a stopped place again (Tap #38).
                 let _ = ring_map.head();
                 (vec![0.0; ring_map.channel_count], vec![0.0; ring_map.channel_count])
@@ -250,7 +250,7 @@ impl MxlEngine {
 
         let fresh = {
             let cache = self.inner.external_cache.lock().unwrap();
-            cache.get(flow_id).map(|entry| util::now_f64() - entry.read_at <= 5.0).unwrap_or(false)
+            cache.get(flow_id).map(|entry| util::now_seconds() - entry.read_at <= 5.0).unwrap_or(false)
         };
         if !fresh {
             let target = match self.find_external(flow_id) {
@@ -302,7 +302,7 @@ impl MxlEngine {
                 writer,
                 // No samples yet (an unborn flow, a ring not readable): kept 1 second, not 5, so the next look soon reads
                 // the ring that the want above makes.
-                read_at: util::now_f64() - if channels.iter().any(|channel_index| !channel_index.is_empty()) { 0.0 } else { 4.0 },
+                read_at: util::now_seconds() - if channels.iter().any(|channel_index| !channel_index.is_empty()) { 0.0 } else { 4.0 },
                 label: target.get("label").cloned().unwrap_or_else(|| json!(flow_id)),
                 sample_rate,
                 channel_count,
@@ -329,7 +329,7 @@ impl MxlEngine {
             }
             // The MXL media time is TAI (International Atomic Time) (index = TAI × rate, as clock_position and libmxl
             // writers keep it), not UTC (Coordinated Universal Time).
-            let start = ((current_tai_ns() as u128 * entry.sample_rate as u128 / 1_000_000_000u128) % frames_per_channel as u128) as usize;
+            let start = ((current_tai_nanoseconds() as u128 * entry.sample_rate as u128 / 1_000_000_000u128) % frames_per_channel as u128) as usize;
             let mut peak = f64::NEG_INFINITY;
             let mut sum_of_squares = 0.0f64;
             for offset in 0..window {
@@ -353,8 +353,8 @@ impl MxlEngine {
     ///
     /// Why: the eye draws external flows like engine flows.
     pub fn get_external_flow_waveform(&self, flow_id: &str) -> Value {
-        let tai_now = current_tai_ns();
-        let wall_seconds = util::now_f64();
+        let tai_now = current_tai_nanoseconds();
+        let wall_seconds = util::now_seconds();
         let bins = BIN_COUNT;
         let mut first_channel_minimum = vec![0.0f64; bins];
         let mut first_channel_maximum = vec![0.0f64; bins];

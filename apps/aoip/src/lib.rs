@@ -76,7 +76,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// The SAP multicast groups and port. Why: AES67, RAVENNA and Dante (AES67 mode) announce their streams here.
 pub const SAP_GROUPS: [(&str, u16); 2] = [("239.255.255.255", 9875), ("224.2.127.254", 9875)];
@@ -215,7 +215,7 @@ pub fn start(stop: Arc<AtomicBool>) {
     if !wbs_common::profile::receive() {
         // Local only (Tap #9): no SAP/SIP/PTP sockets and no PTP sniffer. The snapshot says "local_only" so the
         // Timing tab shows why it is empty (and asks for no setcap). A switch back to a listening profile needs a restart.
-        wbs_log::info("aoip", "local only: not listening on the network (no SAP, SIP or PTP)");
+        wbs_log::information("aoip", "local only: not listening on the network (no SAP, SIP or PTP)");
         return;
     }
     let mut listeners: Vec<(&str, Vec<&'static str>, u16, Kind)> = vec![
@@ -294,7 +294,7 @@ pub(crate) fn host_interface() -> Option<String> {
             return name.clone();
         }
     }
-    let host = wbs_net::host_v4();
+    let host = wbs_net::host_ip_version_4();
     let name = apkaudio_ptp::net::list_interfaces().unwrap_or_default().into_iter().find(|(_, _, _, ip)| *ip == host).map(|(name, ..)| name);
     *last = Some((Instant::now(), name.clone()));
     name
@@ -305,7 +305,7 @@ pub(crate) fn host_interface() -> Option<String> {
 /// Why: GET /api/aoip, the receivers and the Discovery tab read it. The SAP sessions that this Tap announces have
 /// "own": true, because a receiver of one of them makes a loop.
 pub fn snapshot() -> Value {
-    let now = now_f64();
+    let now = now_seconds();
     let dante = dante_addresses();
     let mut snapshot = registry().snapshot_at(now, &dante);
     // Local only (Tap #9): nothing listens, so the Timing tab says why the lists are empty (no setcap prompt).
@@ -314,7 +314,7 @@ pub fn snapshot() -> Value {
     }
     let groups = wbs_plugin::services::aes67().groups();
     if let Some(sessions) = snapshot["sap"]["sessions"].as_array_mut() {
-        mark_own(sessions, &wbs_net::host_v4().to_string(), &groups);
+        mark_own(sessions, &wbs_net::host_ip_version_4().to_string(), &groups);
     }
     snapshot
 }
@@ -497,7 +497,7 @@ mod tests {
 
     /// Gives the snapshot of `r` now, without Dante IPs. Why: the tests read the snapshot.
     fn snapshot_of(registry: &mut Registry) -> Value {
-        registry.snapshot_at(now_f64(), &HashSet::new())
+        registry.snapshot_at(now_seconds(), &HashSet::new())
     }
 
     #[test]
@@ -540,7 +540,7 @@ mod tests {
     #[test]
     fn test_sap_deletion_drops_session() {
         let mut registry = registry_in_sockets_mode();
-        registry.handle_sap(&sap(SDP), "192.168.1.50", now_f64());
+        registry.handle_sap(&sap(SDP), "192.168.1.50", now_seconds());
         let snapshot = snapshot_of(&mut registry);
         let sessions = snapshot["sap"]["sessions"].as_array().unwrap();
         assert_eq!(sessions.len(), 1);
@@ -556,24 +556,24 @@ mod tests {
         let deletion_sdp = "v=0\r\no=- 1311738121 1311738121 IN IP4 192.168.1.50\r\n";
         let deletion = parse_sap(&sap_packet(deletion_sdp, true, 0xBEEF, [192, 168, 1, 50], true)).unwrap();
         assert_eq!(deletion["deletion"], true);
-        registry.handle_sap(&sap_packet(deletion_sdp, true, 0xBEEF, [192, 168, 1, 50], true), "192.168.1.50", now_f64());
+        registry.handle_sap(&sap_packet(deletion_sdp, true, 0xBEEF, [192, 168, 1, 50], true), "192.168.1.50", now_seconds());
         assert_eq!(snapshot_of(&mut registry)["sap"]["sessions"], json!([]));
     }
 
     #[test]
     fn test_sap_deletion_other_hash_matches_origin() {
         let mut registry = registry_in_sockets_mode();
-        registry.handle_sap(&sap(SDP), "192.168.1.50", now_f64());
+        registry.handle_sap(&sap(SDP), "192.168.1.50", now_seconds());
         let deletion_sdp = "v=0\r\no=- 1311738121 1311738121 IN IP4 192.168.1.50\r\n";
-        registry.handle_sap(&sap_packet(deletion_sdp, true, 0x1234, [192, 168, 1, 50], true), "192.168.1.50", now_f64());
+        registry.handle_sap(&sap_packet(deletion_sdp, true, 0x1234, [192, 168, 1, 50], true), "192.168.1.50", now_seconds());
         assert_eq!(snapshot_of(&mut registry)["sap"]["sessions"], json!([]));
     }
 
     #[test]
     fn test_sap_reannounce_counts() {
         let mut registry = registry_in_sockets_mode();
-        registry.handle_sap(&sap(SDP), "192.168.1.50", now_f64());
-        registry.handle_sap(&sap(SDP), "192.168.1.50", now_f64());
+        registry.handle_sap(&sap(SDP), "192.168.1.50", now_seconds());
+        registry.handle_sap(&sap(SDP), "192.168.1.50", now_seconds());
         assert_eq!(snapshot_of(&mut registry)["sap"]["sessions"][0]["announce_count"], 2);
     }
 
@@ -623,7 +623,7 @@ mod tests {
         assert_eq!(announce["current_utc_offset"], 37);
 
         let mut registry = registry_in_sockets_mode();
-        registry.handle_ptp(&ptp2_announce(GRANDMASTER_IDENTITY, GRANDMASTER_IDENTITY, 0), "192.168.1.70", now_f64());
+        registry.handle_ptp(&ptp2_announce(GRANDMASTER_IDENTITY, GRANDMASTER_IDENTITY, 0), "192.168.1.70", now_seconds());
         let snapshot = snapshot_of(&mut registry);
         let ptp = &snapshot["ptp"];
         let clock = &ptp["clocks"][0];
@@ -634,7 +634,7 @@ mod tests {
         assert_eq!(ptp["grandmasters"][0]["source_ip"], "192.168.1.70");
         assert_eq!(ptp["mode"], "sockets");
         let dante: HashSet<String> = ["192.168.1.70".to_string()].into_iter().collect();
-        assert_eq!(registry.snapshot_at(now_f64(), &dante)["ptp"]["clocks"][0]["network"], "dante (aes67 mode)");
+        assert_eq!(registry.snapshot_at(now_seconds(), &dante)["ptp"]["clocks"][0]["network"], "dante (aes67 mode)");
     }
 
     #[test]
@@ -663,7 +663,7 @@ mod tests {
         assert_eq!(sync["grandmaster_preferred"], true);
 
         let mut registry = registry_in_sockets_mode();
-        registry.handle_ptp(&ptp1_sync(), "192.168.1.80", now_f64());
+        registry.handle_ptp(&ptp1_sync(), "192.168.1.80", now_seconds());
         let snapshot = snapshot_of(&mut registry);
         let ptp = &snapshot["ptp"];
         let clock = &ptp["clocks"][0];
@@ -678,7 +678,7 @@ mod tests {
     #[test]
     fn test_ptp_clock_key_order() {
         let mut registry = registry_in_sockets_mode();
-        registry.handle_ptp(&ptp1_sync(), "192.168.1.80", now_f64());
+        registry.handle_ptp(&ptp1_sync(), "192.168.1.80", now_seconds());
         let snapshot = snapshot_of(&mut registry);
         let keys: Vec<&String> = snapshot["ptp"]["clocks"][0].as_object().unwrap().keys().collect();
         assert_eq!(
@@ -701,7 +701,7 @@ mod tests {
     #[test]
     fn test_ptp_expiry() {
         let mut registry = registry_in_sockets_mode();
-        registry.handle_ptp(&ptp1_sync(), "192.168.1.80", now_f64() - 31.0);
+        registry.handle_ptp(&ptp1_sync(), "192.168.1.80", now_seconds() - 31.0);
         assert_eq!(snapshot_of(&mut registry)["ptp"]["clocks"], json!([]));
     }
 
@@ -722,8 +722,8 @@ mod tests {
         assert_eq!(message["user_agent"], "WBS-Intercom/1.0");
         assert_eq!(message["cseq"], "1 REGISTER");
         let mut registry = registry_in_sockets_mode();
-        registry.handle_sip(SIP_REGISTER.as_bytes(), "192.168.1.60", now_f64());
-        registry.handle_sip(SIP_REGISTER.as_bytes(), "192.168.1.60", now_f64());
+        registry.handle_sip(SIP_REGISTER.as_bytes(), "192.168.1.60", now_seconds());
+        registry.handle_sip(SIP_REGISTER.as_bytes(), "192.168.1.60", now_seconds());
         let snapshot = snapshot_of(&mut registry);
         let messages = snapshot["sip"]["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 1);
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(pick_ptp_leader(&split, Some("enp5s0f0")).unwrap().0, "00-07-f5-ff-fe-00-54-72");
         assert_eq!(pick_ptp_leader(&split, Some("enp12s0")).unwrap().0, "00-07-f5-ff-fe-42-06-a2");
         assert_eq!(
-            wbs_net::refclk(pick_ptp_leader(&grandmasters, None)),
+            wbs_net::reference_clock(pick_ptp_leader(&grandmasters, None)),
             "ptp=IEEE1588-2008:00-0A-92-FF-FE-02-77-5B:0"
         );
     }

@@ -160,7 +160,7 @@ pub(crate) fn start_transmitter(state_table: &mut State, transmitter_index: usiz
     transmitter.blocked.store(false, Ordering::Relaxed);
     transmitter.impairments.reset();
     transmitter.running.store(true, Ordering::Release);
-    transmitter.started_at = Some(wbs_common::now_f64());
+    transmitter.started_at = Some(wbs_common::now_seconds());
     transmitter.information = sdp_information(&transmitter.specification, Quality::from_number(transmitter.quality.load(Ordering::Relaxed)));
     ensure_information_watch();
     let counters = Counters {
@@ -520,7 +520,7 @@ pub fn profile_changed(old: &wbs_common::profile::Gates, new: &wbs_common::profi
         }
         remembered::forget_waiting();
         remembered::persist(&state().lock().unwrap());
-        wbs_log::info("AES67", &format!("transmit off by the profile: {} stopped", was.len()));
+        wbs_log::information("AES67", &format!("transmit off by the profile: {} stopped", was.len()));
     } else if old.announce != new.announce {
         let mut state_table = state().lock().unwrap();
         for transmitter in state_table.transmitters.iter_mut().filter(|transmitter| transmitter.running.load(Ordering::Acquire)) {
@@ -564,7 +564,7 @@ pub(crate) fn test_mode_changed(on: bool) {
                 held_ids.push(state_table.transmitters[transmitter_index].id().to_string());
             }
         }
-        wbs_log::info("AES67", &format!("TEST MODE off: {} test transmitter(s) held", held_ids.len()));
+        wbs_log::information("AES67", &format!("TEST MODE off: {} test transmitter(s) held", held_ids.len()));
     }
 }
 

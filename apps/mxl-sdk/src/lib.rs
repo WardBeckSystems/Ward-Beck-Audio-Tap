@@ -82,7 +82,7 @@ pub fn set_writer_flows(flows: Vec<String>) {
     *WRITER_FLOWS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = flows;
 }
 
-/// The domain that the MXL writer writes into, under the MXL root (`wbs_common::shm_base()`).
+/// The domain that the MXL writer writes into, under the MXL root (`wbs_common::shared_memory_base()`).
 /// Why: the copies must not mix with the engine's own domain.
 pub const SDK_DOMAIN_FOLDER: &str = "domain-wbs-mxl-sdk";
 
@@ -99,7 +99,7 @@ pub fn set_reader(mxl: bool) -> Result<(), String> {
         return Err(no_sdk());
     }
     READER_MXL.store(mxl, Ordering::Relaxed);
-    wbs_log::info("MXL", &format!("reader in play: {}", if mxl { "MXL (SDK)" } else { "WBS" }));
+    wbs_log::information("MXL", &format!("reader in play: {}", if mxl { "MXL (SDK)" } else { "WBS" }));
     Ok(())
 }
 
@@ -116,7 +116,7 @@ pub fn set_writer(on: bool) -> Result<(), String> {
         return Err(no_sdk());
     }
     WRITER_ON.store(on, Ordering::Relaxed);
-    wbs_log::info("MXL", &format!("MXL (SDK) writer {}", if on { "on" } else { "off" }));
+    wbs_log::information("MXL", &format!("MXL (SDK) writer {}", if on { "on" } else { "off" }));
     #[cfg(unix)]
     sdk::writer_switched(on);
     Ok(())
@@ -232,7 +232,7 @@ impl wbs_plugin::services::MxlSdk for Service {
     }
     /// Gives the facts of a flow through the MXL reader. Why: the engine sizes its reads with them.
     #[cfg(unix)]
-    fn flow_info(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInfo> {
+    fn flow_information(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInformation> {
         sdk::reader(flow_id).map(|flow_reader| flow_reader.flow_information())
     }
     /// Gives the ring position of the head through the MXL reader. Why: the engine reads up to it.

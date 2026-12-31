@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use wbs_mxl::{engine, media_now, write_planar_at, MxlFlow};
-use wbs_rackio::{lock, RING_S};
+use wbs_rackio::{lock, RING_SECONDS};
 
 const RATE: u64 = SAMPLE_RATE as u64;
 /// The steady input plays this level for the whole test.
@@ -28,7 +28,7 @@ const LAG: u64 = RATE / 2;
 
 fn source(flow_id: &str) -> Arc<MxlFlow> {
     let mxl_engine = engine();
-    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, 1, SAMPLE_RATE as usize * RING_S, 256, "generator"));
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, 1, SAMPLE_RATE as usize * RING_SECONDS, 256, "generator"));
     flow.birth();
     wbs_mxl::register_flow(flow.clone());
     flow
@@ -54,7 +54,7 @@ fn head_on_clock(flow: &MxlFlow) -> u64 {
 
 #[test]
 fn a_stopped_input_leaves_the_others_unbroken_and_returns_without_old_audio() {
-    assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
+    assert!(std::path::Path::new(&engine().shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
     let (steady_flow, stopping_flow) = (source("wbs-test-stall-steady"), source("wbs-test-stall-stopping"));
     // Insert return 100, which no other test routes. Why: every worker of this test program (pass_tests.rs) writes each
     // OUT 1-12, routed or not, so the flow found there can be another worker's silence. A return is written only by the

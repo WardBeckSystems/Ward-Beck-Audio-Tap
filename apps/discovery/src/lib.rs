@@ -89,7 +89,7 @@ use std::net::Ipv4Addr;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 use store::{load, save};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 use wbs_plugin::services;
 use wrap::{add_wrapped, clean_name, reconcile, remove_wrapped, rename_wrapped, set_announce, set_nmos};
 
@@ -324,7 +324,7 @@ impl Wrapped {
             "double": self.double,
             "auto": self.auto,
             "dist": self.distribution_owner,
-            "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_v4(), rtsp_port(), sdp::percent_encode(&self.name))),
+            "rtsp": self.ravenna.then(|| format!("rtsp://{}:{}/by-name/{}", wbs_net::host_ip_version_4(), rtsp_port(), sdp::percent_encode(&self.name))),
             "error": self.error,
             "sdp": self.sdp,
         })
@@ -375,8 +375,8 @@ fn state() -> MutexGuard<'static, State> {
 ///
 /// Why: the message area shows each announcement in and out, as RAV2SAP did.
 fn event(st: &mut State, message: String) {
-    wbs_log::info("Discovery", &message);
-    st.events.push_back((now_f64(), message));
+    wbs_log::information("Discovery", &message);
+    st.events.push_back((now_seconds(), message));
     while st.events.len() > EVENTS {
         st.events.pop_front();
     }
@@ -444,7 +444,7 @@ fn mine() -> Vec<Value> {
 ///
 /// Why: the DISCOVERY tab polls it.
 pub fn status() -> Value {
-    let now = now_f64();
+    let now = now_seconds();
     let mine = mine();
     let st = state();
     let mut wild: Vec<&Wild> = st.wild.iter().collect();

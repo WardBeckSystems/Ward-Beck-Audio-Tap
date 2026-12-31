@@ -86,7 +86,7 @@ pub(crate) fn console() -> Console {
             flows.push(ConsoleFlow { id: id.into(), label: if label.is_empty() { id.into() } else { label.into() }, channels: channels.max(1), path: wbs_plugin::path::chain(id), app: wbs_plugin::path::hop(id).and_then(|hop| hop.app) });
         }
     }
-    let known = |id: &str| mxl_service.flow_info(id).map(|information| (information.label, information.channel_count)).unwrap_or_default();
+    let known = |id: &str| mxl_service.flow_information(id).map(|information| (information.label, information.channel_count)).unwrap_or_default();
     for id in mxl_service.flow_ids() {
         let (label_known, channels_known) = known(&id);
         add(&mut flows, &id, &label_known, channels_known);
@@ -137,9 +137,9 @@ pub(super) fn stamped(mut data: Value) -> Value {
     let content_hash = hasher.finish();
     let id = data["id"].as_str().unwrap_or("").to_string();
     let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = seen.entry(id).or_insert_with(|| (content_hash, version(wbs_common::now_f64())));
+    let entry = seen.entry(id).or_insert_with(|| (content_hash, version(wbs_common::now_seconds())));
     if entry.0 != content_hash {
-        *entry = (content_hash, version(wbs_common::now_f64()));
+        *entry = (content_hash, version(wbs_common::now_seconds()));
     }
     data["version"] = json!(entry.1);
     data

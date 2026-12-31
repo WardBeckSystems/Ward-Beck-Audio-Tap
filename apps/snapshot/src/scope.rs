@@ -10,7 +10,7 @@
 //! - test noise, a whole matrix preset key and the bank-wide `all_*` keys, which would overwrite the single settings,
 //! - the announcement settings of the transmitters (NMOS (Networked Media Open Specifications), RAVENNA (RAVENNA audio-over-IP technology), SAP (Session Announcement Protocol)).
 
-use wbs_plugin::params::{Kind, Param};
+use wbs_plugin::params::{Kind, Parameter};
 
 /// The parts of the console, as a recall scope or a recall safe names them.
 pub const PARTS: [&str; 6] = ["faders", "mutes", "routes", "eq", "buses", "monitor"];
@@ -29,7 +29,7 @@ fn is_route_word(word: &str) -> bool {
 
 /// Tells if a number parameter is a fader, which a fade can move: a level in decibels. Why: only faders move over a
 /// fade time; a switch, a route, an equaliser or a knob (the headphone level) changes at once.
-pub fn fades(parameter: &Param) -> bool {
+pub fn fades(parameter: &Parameter) -> bool {
     matches!(parameter.kind, Kind::Number { unit: "dB", .. }) && is_level_word(parameter.path.rsplit('/').next().unwrap_or(""))
 }
 
@@ -39,7 +39,7 @@ fn is_level_word(word: &str) -> bool {
 }
 
 /// Gives the part of the console that `parameter` belongs to, or None when no snapshot holds it.
-pub fn part_of(parameter: &Param) -> Option<&'static str> {
+pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
     if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.set.is_none() || parameter.get.is_none() {
         return None;
     }
@@ -75,8 +75,8 @@ mod tests {
     use super::*;
 
     /// Makes a settable number or boolean parameter for a test.
-    fn parameter(module: &'static str, path: &str, boolean: bool) -> Param {
-        let made = if boolean { Param::boolean(module, path, path) } else { Param::number(module, path, path, -80.0, 10.0, "dB", 0.1) };
+    fn parameter(module: &'static str, path: &str, boolean: bool) -> Parameter {
+        let made = if boolean { Parameter::boolean(module, path, path) } else { Parameter::number(module, path, path, -80.0, 10.0, "dB", 0.1) };
         made.read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#)
     }
 
@@ -105,6 +105,6 @@ mod tests {
         assert_eq!(part("faders", "faders/1/push", true), None);
         assert_eq!(part("racks", "racks/m1/all_mute", true), None);
         assert_eq!(part("coms", "coms/line/1/level", false), None);
-        assert_eq!(part_of(&Param::boolean("faders", "faders/1/on", "ON")), None, "a value that cannot be set");
+        assert_eq!(part_of(&Parameter::boolean("faders", "faders/1/on", "ON")), None, "a value that cannot be set");
     }
 }

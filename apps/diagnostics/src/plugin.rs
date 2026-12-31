@@ -4,7 +4,7 @@
 //! Why a separate file: the host contract (wbs_plugin) is one job, apart from the report. The host calls `plug` when it
 //! starts.
 
-use wbs_plugin::reply::qs_first;
+use wbs_plugin::reply::query_value;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 
 /// Diagnostics as a host plugin. Why: the host registers one value for each plugin.
@@ -27,7 +27,7 @@ impl Plugin for Diagnostics {
         Some(Ok(match path {
             "/api/diagnostics" => json_reply(&crate::report()),
             // ?clients=1 adds who holds each client (sound_clients.rs).
-            "/api/sound" if qs_first(query, "clients").is_some() => json_reply(&crate::sound::sound_with_clients()),
+            "/api/sound" if query_value(query, "clients").is_some() => json_reply(&crate::sound::sound_with_clients()),
             "/api/sound" => json_reply(&crate::sound::sound()),
             "/api/diagnostics/bundle" => Reply::Raw(
                 200,
@@ -49,7 +49,7 @@ impl Plugin for Diagnostics {
                 Err(error) => return Some(Err(format!("support zip: {error}"))),
             },
             "/api/log" => {
-                let since = qs_first(query, "since").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
+                let since = query_value(query, "since").and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
                 let (sequence, lines) = wbs_log::tail_since(since, 1000);
                 json_reply(&serde_json::json!({"seq": sequence, "lines": lines, "file": wbs_log::log_path().display().to_string()}))
             }

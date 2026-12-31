@@ -59,7 +59,7 @@ pub(crate) fn restore(body: &Map<String, Value>) -> Result<Value, String> {
         written.map_err(|error| format!("{name}: {error}"))?;
         wrote.push(name.clone());
     }
-    wbs_log::info("settings", &format!("restored {} state files: {}", wrote.len(), wrote.join(" ")));
+    wbs_log::information("settings", &format!("restored {} state files: {}", wrote.len(), wrote.join(" ")));
     let restart = body.get("restart").and_then(Value::as_bool).unwrap_or(true);
     if restart {
         wbs_common::spawn_named("relaunch", || {
@@ -77,7 +77,7 @@ pub(crate) fn restore(body: &Map<String, Value>) -> Result<Value, String> {
 fn relaunch() {
     let Ok(executable) = std::env::current_exe() else { return };
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    wbs_log::info("settings", "restarting to load the restored settings");
+    wbs_log::information("settings", "restarting to load the restored settings");
     // Remove the audio links and the child clients first, as a stop does, so that the new Tap starts clean.
     wbs_plugin::services::patchbay().abandon_ship();
     #[cfg(unix)]

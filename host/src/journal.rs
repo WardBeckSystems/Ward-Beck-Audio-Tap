@@ -461,7 +461,7 @@ fn begin(path: PathBuf) -> std::io::Result<()> {
     if let Some(journal) = state().open.as_mut() {
         journal.line("keyframe", at, json!({"state": routes}))?;
     }
-    wbs_log::info("journal", &format!("the commands of this take go to {}", path.display()));
+    wbs_log::information("journal", &format!("the commands of this take go to {}", path.display()));
     std::thread::spawn(move || add_parameters(path));
     Ok(())
 }
@@ -506,7 +506,7 @@ fn read_after(path: &Path, after: u64) -> Reading {
 /// the last one since the Tap started. From the start (no n, or 0) it also gives `opened`, the header line, and `state`,
 /// that of the keyframe.
 pub fn get(query: &str) -> Reply {
-    let after = wbs_plugin::reply::qs_first(query, "after").and_then(|text| text.parse().ok()).unwrap_or(0);
+    let after = wbs_plugin::reply::query_value(query, "after").and_then(|text| text.parse().ok()).unwrap_or(0);
     let (recording, journal) = {
         let state = state();
         match &state.open {

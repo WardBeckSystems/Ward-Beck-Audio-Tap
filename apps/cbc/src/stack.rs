@@ -72,7 +72,7 @@ pub fn refused() -> Option<String> {
 
 /// Gives the file that holds the user's POWER off (beside tap.json). Why: the hold must stay after a restart.
 fn stopped_file() -> PathBuf {
-    wbs_common::profile::config_path().with_file_name("cbc-stack.stopped")
+    wbs_common::profile::configuration_path().with_file_name("cbc-stack.stopped")
 }
 
 /// Tells if the user powered the stack off (and did not power it on again). Why: the supervision must not fight it.

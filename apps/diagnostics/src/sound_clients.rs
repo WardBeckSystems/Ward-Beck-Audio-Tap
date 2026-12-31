@@ -200,7 +200,7 @@ fn tap_root() -> u32 {
 /// Gives each client of the sound server with its process identifier, or None when the socket list cannot be read.
 #[cfg(target_os = "linux")]
 pub fn read_clients(socket_path: &str) -> Option<Vec<(Option<u32>, Client)>> {
-    let listing = wbs_common::run_cmd(&["ss", "-xpH"], std::time::Duration::from_secs(3))?;
+    let listing = wbs_common::run_command(&["ss", "-xpH"], std::time::Duration::from_secs(3))?;
     let root = tap_root();
     Some(client_processes(&listing, socket_path).into_iter().map(|process_id| (process_id, classify(process_id, root, &read_process))).collect())
 }

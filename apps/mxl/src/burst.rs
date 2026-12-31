@@ -5,7 +5,7 @@
 //! locked to TAI (International Atomic Time) is one job, apart from the capture itself (workers.rs). Why at all: Ward-Beck-Audio-Tap#62.
 
 use std::io::Read;
-use wbs_mxl::{clock_position, current_tai_ns, MxlFlow};
+use wbs_mxl::{clock_position, current_tai_nanoseconds, MxlFlow};
 
 /// The most frames that the edge bridge takes at once: 100 milliseconds.
 pub(crate) const BURST_MAXIMUM: usize = 4800;
@@ -114,7 +114,7 @@ impl Hold {
 /// Gives the place of the writer's head against the clock, in frames: less than 0 is behind. Why: `Hold::wrote`.
 pub(crate) fn off_clock(flow: &MxlFlow) -> f64 {
     let length = flow.buffer_length as i64;
-    let distance = (flow.write_head() as i64 - clock_position(current_tai_ns(), flow.sample_rate, flow.buffer_length) as i64).rem_euclid(length);
+    let distance = (flow.write_head() as i64 - clock_position(current_tai_nanoseconds(), flow.sample_rate, flow.buffer_length) as i64).rem_euclid(length);
     (if distance > length / 2 { distance - length } else { distance }) as f64
 }
 
@@ -177,7 +177,7 @@ mod tests {
             flow.set_clock_locked(true);
             flow.birth();
             write_planar(&flow, &vec![vec![0.0; 48]; 6]);
-            let now = wbs_mxl::clock_position(wbs_mxl::current_tai_ns(), 48000, 480_000);
+            let now = wbs_mxl::clock_position(wbs_mxl::current_tai_nanoseconds(), 48000, 480_000);
             flow.write_head.store((now + 480_000 - 2832) % 480_000, Release);
             blocks(&flow);
             let header = flow.header();

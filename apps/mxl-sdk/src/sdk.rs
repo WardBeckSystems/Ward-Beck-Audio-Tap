@@ -39,7 +39,7 @@ fn loaded() -> &'static Loaded {
                 Ok(api) => {
                     let version = mxl::get_version(&api).map(|version_details| version_details.full).unwrap_or_default();
                     let path = path_candidate.to_string_lossy().into_owned();
-                    wbs_log::info("MXL", &format!("MXL SDK loaded: libmxl {version} ({path})"));
+                    wbs_log::information("MXL", &format!("MXL SDK loaded: libmxl {version} ({path})"));
                     return Loaded { api: Some(api), path, error: String::new(), version };
                 }
                 Err(error) => tried.push(format!("{}: {error}", path_candidate.display())),
@@ -137,7 +137,7 @@ impl CloneHandle for mxl::MxlInstance {
 /// Why: the MXL reader must open a flow in its own domain, and the flow id does not give the domain.
 pub(crate) fn domain_of(flow_id: &str) -> Option<PathBuf> {
     let want = format!("{flow_id}.mxl-flow");
-    let root = PathBuf::from(wbs_common::shm_base());
+    let root = PathBuf::from(wbs_common::shared_memory_base());
     let mut folders = vec![root];
     for _depth in 0..2 {
         let mut next = Vec::new();

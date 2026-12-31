@@ -7,7 +7,7 @@
 //! all domains, and gives the flows to the router, the meters and the pages. The ring format itself is in the shell
 //! library wbs-mxl (utils/mxl), so that no plugin depends on this application.
 //!
-//! CONTRACT: other modules use the pub items. Keep their signatures. The layout on disk under wbs_common::shm_base() must
+//! CONTRACT: other modules use the pub items. Keep their signatures. The layout on disk under wbs_common::shared_memory_base() must
 //! stay byte-identical to the Python (domain_def.json, flow_def.json, 64-byte "MXL1" data header, planar Float32
 //! channels).
 //!
@@ -106,7 +106,7 @@ struct Inner {
     lock_files: Mutex<Vec<File>>,
     external_cache: Mutex<HashMap<String, ExternalEntry>>,
     external_rings: Mutex<HashMap<String, readout::RingEntry>>,
-    external_flows: Mutex<HashMap<String, (f64, ExtFlow)>>,
+    external_flows: Mutex<HashMap<String, (f64, ExternalFlow)>>,
     multi: multichannel::Generators,
 }
 
@@ -122,7 +122,7 @@ pub struct MxlEngine {
 /// Why: there is one engine for each Tap. The routes, the services and the generators share it.
 pub fn engine() -> &'static MxlEngine {
     static ENGINE: OnceLock<MxlEngine> = OnceLock::new();
-    ENGINE.get_or_init(|| MxlEngine::with_base(ENGINE_DOMAIN_ID, &util::shm_base()))
+    ENGINE.get_or_init(|| MxlEngine::with_base(ENGINE_DOMAIN_ID, &util::shared_memory_base()))
 }
 
 /// Gives true when the thread in `slot` runs. Why: the engine starts a thread only when none runs.
@@ -366,9 +366,9 @@ impl MxlEngine {
     /// these are the engine's own flows; with one process per rack, also those of the other racks.
     ///
     /// Why: a flow of another rack (a PL400 player, a fader output) is a flow of the Tap, as in one process
-    /// (docs/PROCESSES.md §3). The reads go through `external_flow` (wbs_mxl::ExtFlow::native).
+    /// (docs/PROCESSES.md §3). The reads go through `external_flow` (wbs_mxl::ExternalFlow::native).
     fn rack_flow_ids(&self) -> Vec<String> {
-        let Some(home) = std::path::Path::new(self.inner.master().flow_dir()).parent().map(|parent| parent.to_path_buf()) else { return Vec::new() };
+        let Some(home) = std::path::Path::new(self.inner.master().flow_folder()).parent().map(|parent| parent.to_path_buf()) else { return Vec::new() };
         let Ok(entries) = std::fs::read_dir(home) else { return Vec::new() };
         let id_of = |folder: std::path::PathBuf| -> Option<String> {
             let definition: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("flow_def.json")).ok()?).ok()?;
@@ -500,8 +500,8 @@ impl MxlEngine {
     /// Why: GET /api/mxl/rings shows the real ring state of each flow.
     pub fn get_rings(&self, bins: usize) -> Value {
         json!({
-            "tai_ns": current_tai_ns(),
-            "ntp_sec": json_number(util::now_f64()),
+            "tai_ns": current_tai_nanoseconds(),
+            "ntp_sec": json_number(util::now_seconds()),
             "flows": self.inner.flows.iter().chain(spitters::live_flows().iter()).map(|flow| flow.ring_snapshot(bins)).collect::<Vec<_>>(),
         })
     }
@@ -525,18 +525,18 @@ impl MxlEngine {
                     "buffer_length": flow.buffer_length,
                     "quantum": flow.quantum,
                     "write_head": header.write_head,
-                    "write_seq": header.write_seq,
-                    "tai_timestamp_ns": header.tai_timestamp_ns,
+                    "write_seq": header.write_sequence,
+                    "tai_timestamp_ns": header.tai_timestamp_nanoseconds,
                     "overrun_count": header.overrun_count,
                     "underrun_count": header.underrun_count,
-                    "shm_path": flow.flow_dir(),
+                    "shm_path": flow.flow_folder(),
                     "born": flow.is_born(),
                 })
             })
             .collect();
         let domains = self.scan_all_domains();
-        let tai = current_tai_ns();
-        let ntp_now = util::now_f64();
+        let tai = current_tai_nanoseconds();
+        let ntp_now = util::now_seconds();
         json!({
             "domain_id": self.inner.domain_id,
             "shm_base_dir": self.inner.base,

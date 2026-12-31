@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::lead::Lead;
-use wbs_rackio::{peaks, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{peaks, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 /// The sample rate of the changeover.
 const RATE: u32 = 48_000;
@@ -57,8 +57,8 @@ impl Input {
             return;
         }
         self.tried = Some(now);
-        let Some(reader) = Reader::open(&self.flow).filter(|reader| reader.rate() == RATE && (1..=MAX_CHANNELS).contains(&reader.channels())) else { return };
-        let (head, length) = (reader.head().unwrap_or(0), reader.len().max(1));
+        let Some(reader) = Reader::open(&self.flow).filter(|reader| reader.rate() == RATE && (1..=MAXIMUM_CHANNELS).contains(&reader.channels())) else { return };
+        let (head, length) = (reader.head().unwrap_or(0), reader.ring_length().max(1));
         self.head = head;
         self.probe_cursor = head;
         self.cursor = (head + length - CUSHION.min(length)) % length;
@@ -71,7 +71,7 @@ impl Input {
         let mut fed = false;
         if let Some(reader) = &self.reader {
             if let Some(head) = reader.head() {
-                let length = reader.len().max(1);
+                let length = reader.ring_length().max(1);
                 let new_frames = (head + length - self.probe_cursor) % length;
                 if head != self.head {
                     self.head = head;
@@ -98,11 +98,11 @@ impl Input {
     /// The new frames that the mix can take (None: not open). A late reader skips ahead.
     fn available(&mut self) -> Option<usize> {
         let reader = self.reader.as_ref()?;
-        let (head, length) = (reader.head()?, reader.len().max(1));
+        let (head, length) = (reader.head()?, reader.ring_length().max(1));
         let mut available = (head + length - self.cursor) % length;
-        if available > MAX_BLOCK {
-            self.cursor = (head + length - MAX_BLOCK) % length;
-            available = MAX_BLOCK;
+        if available > MAXIMUM_BLOCK {
+            self.cursor = (head + length - MAXIMUM_BLOCK) % length;
+            available = MAXIMUM_BLOCK;
         }
         Some(available)
     }
@@ -114,7 +114,7 @@ impl Input {
         let mut block: Vec<Vec<f64>> = match &self.reader {
             Some(reader) if count > 0 => {
                 let planar = reader.read(self.cursor, count);
-                self.cursor = (self.cursor + count) % reader.len().max(1);
+                self.cursor = (self.cursor + count) % reader.ring_length().max(1);
                 planar.into_iter().map(|channel| channel.into_iter().map(f64::from).collect()).collect()
             }
             _ => vec![Vec::new(); self.tail.len()],
@@ -160,9 +160,9 @@ impl Worker {
             flow.close();
         }
         let mxl_engine = engine();
-        let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), OUTPUT_FLOW, "CHANGEOVER", RATE, width, RATE as usize * RING_S, 256, "rack"));
+        let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), OUTPUT_FLOW, "CHANGEOVER", RATE, width, RATE as usize * RING_SECONDS, 256, "rack"));
         wbs_mxl::register_flow(flow.clone());
-        wbs_log::info("changeover", &format!("writing {OUTPUT_FLOW} ({width} channels)"));
+        wbs_log::information("changeover", &format!("writing {OUTPUT_FLOW} ({width} channels)"));
         self.output = Some(flow);
     }
 
@@ -236,12 +236,12 @@ impl Worker {
         self.ensure_output(width);
         let available: Vec<Option<usize>> = self.inputs.iter_mut().map(Input::available).collect();
         let was = self.lead.at();
-        let frame_count = self.lead.frames(&available, MAX_BLOCK, now);
+        let frame_count = self.lead.frames(&available, MAXIMUM_BLOCK, now);
         if let Some(clock) = self.lead.at().filter(|_| self.lead.at() != was) {
             // What waited in the new clock input is not time of the output.
             let input = &mut self.inputs[clock];
             if let (Some(available), Some(reader)) = (input.available(), &input.reader) {
-                input.cursor = (input.cursor + available.saturating_sub(frame_count)) % reader.len().max(1);
+                input.cursor = (input.cursor + available.saturating_sub(frame_count)) % reader.ring_length().max(1);
             }
         }
         if frame_count == 0 {

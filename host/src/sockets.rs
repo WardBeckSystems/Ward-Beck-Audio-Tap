@@ -30,7 +30,7 @@ pub(crate) fn ingest_socket(request: Request, mut stream: TcpStream, rest: Vec<u
     // The page can pause its audio. The socket waits, because the read timeout of the pool does not apply to it.
     let _ = stream.set_read_timeout(None);
     let mut socket = tungstenite::WebSocket::from_partially_read(stream, rest, tungstenite::protocol::Role::Server, None);
-    wbs_log::info("http", &format!("{path}: the page sends over a WebSocket"));
+    wbs_log::information("http", &format!("{path}: the page sends over a WebSocket"));
     loop {
         demand::want();
         match socket.read() {
@@ -80,13 +80,13 @@ pub(crate) fn egress_socket(request: Request, mut stream: TcpStream, rest: Vec<u
     let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut socket = tungstenite::WebSocket::from_partially_read(stream, rest, tungstenite::protocol::Role::Server, None);
-    wbs_log::info("http", &format!("{path}: the page listens over a WebSocket"));
+    wbs_log::information("http", &format!("{path}: the page listens over a WebSocket"));
     loop {
         demand::want();
         let sent = match source.next() {
-            Some(wbs_plugin::EgressMsg::Binary(bytes)) => socket.send(tungstenite::Message::Binary(bytes.into())),
-            Some(wbs_plugin::EgressMsg::Text(text)) => socket.send(tungstenite::Message::Text(text.into())),
-            Some(wbs_plugin::EgressMsg::Idle) => socket.flush(),
+            Some(wbs_plugin::EgressMessage::Binary(bytes)) => socket.send(tungstenite::Message::Binary(bytes.into())),
+            Some(wbs_plugin::EgressMessage::Text(text)) => socket.send(tungstenite::Message::Text(text.into())),
+            Some(wbs_plugin::EgressMessage::Idle) => socket.flush(),
             None => break,
         };
         if sent.is_err() {

@@ -27,7 +27,7 @@
 
 use serde_json::Value;
 use wbs_plugin::params::module_controls::{known, Known};
-use wbs_plugin::params::{declare, Param};
+use wbs_plugin::params::{declare, Parameter};
 
 /// An open range: the DSP checks the value itself. Why: a number without a known range still needs one.
 const OPEN: f64 = 1e9;
@@ -40,12 +40,12 @@ fn slug(id: &str) -> String {
 /// Gives the parameters of rack module `id` from its DSP's settings now (their keys and types).
 ///
 /// Why: lib.rs declares them when a module is made; a test checks them with no Tap.
-pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
+pub(crate) fn of(id: &str, settings: &Value) -> Vec<Parameter> {
     let model = crate::model_of(id);
     let base = format!("racks/{}", slug(id));
     let id_json = Value::String(id.to_string()).to_string();
     let name = crate::face_number(id);
-    let mut out = vec![Param::boolean("racks", format!("{base}/on"), format!("{name} · IN"))
+    let mut out = vec![Parameter::boolean("racks", format!("{base}/on"), format!("{name} · IN"))
         .read("/api/racks", format!("/racks/{id}/on"))
         .write("/api/racks", format!(r#"{{"id": {id_json}, "on": $v}}"#))];
     let Some(settings_map) = settings.as_object() else { return out };
@@ -55,21 +55,21 @@ pub(crate) fn of(id: &str, settings: &Value) -> Vec<Param> {
         let write = format!(r#"{{"id": {id_json}, "settings": {{"{key}": $v}}}}"#);
         let word = key.replace('_', " ").to_ascii_uppercase();
         let parameter = match known(model, key) {
-            Some(Known::Number(label, lowest, highest, unit, step)) => Param::number("racks", path, format!("{name} · {label}"), lowest, highest, unit, step),
-            Some(Known::Options(label, options)) => Param::options("racks", path, format!("{name} · {label}"), options),
-            Some(Known::Switch(label)) => Param::boolean("racks", path, format!("{name} · {label}")),
+            Some(Known::Number(label, lowest, highest, unit, step)) => Parameter::number("racks", path, format!("{name} · {label}"), lowest, highest, unit, step),
+            Some(Known::Options(label, options)) => Parameter::options("racks", path, format!("{name} · {label}"), options),
+            Some(Known::Switch(label)) => Parameter::boolean("racks", path, format!("{name} · {label}")),
             Some(Known::Action(label)) => {
-                out.push(Param::action("racks", path, format!("{name} · {label}")).write("/api/racks", format!(r#"{{"id": {id_json}, "settings": {{"{key}": true}}}}"#)));
+                out.push(Parameter::action("racks", path, format!("{name} · {label}")).write("/api/racks", format!(r#"{{"id": {id_json}, "settings": {{"{key}": true}}}}"#)));
                 continue;
             }
             // A reading is read only: it has no range of its own and no write.
             Some(Known::Reading(label, unit)) => {
-                out.push(Param::number("racks", path, format!("{name} · {label}"), -OPEN, OPEN, unit, 0.0).read("/api/racks", read));
+                out.push(Parameter::number("racks", path, format!("{name} · {label}"), -OPEN, OPEN, unit, 0.0).read("/api/racks", read));
                 continue;
             }
             None => match value {
-                Value::Bool(_) => Param::boolean("racks", path, format!("{name} · {word}")),
-                Value::Number(_) => Param::number("racks", path, format!("{name} · {word}"), -OPEN, OPEN, "", 0.0),
+                Value::Bool(_) => Parameter::boolean("racks", path, format!("{name} · {word}")),
+                Value::Number(_) => Parameter::number("racks", path, format!("{name} · {word}"), -OPEN, OPEN, "", 0.0),
                 _ => continue,
             },
         };

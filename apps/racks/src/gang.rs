@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use wbs_plugin::params::{declare, reply_value, Param};
+use wbs_plugin::params::{declare, reply_value, Parameter};
 use wbs_rackio::lock;
 
 /// The delay channels.
@@ -300,14 +300,14 @@ fn turn() {
 }
 
 /// The parameters of the controller: presets, the protocols and LOGIC set it by them.
-fn parameters() -> Vec<Param> {
-    let read = |parameter: Param, key: &str| {
+fn parameters() -> Vec<Parameter> {
+    let read = |parameter: Parameter, key: &str| {
         parameter.read("/api/racks/gang", format!("/{key}")).write("/api/racks/gang", format!(r#"{{"{key}": $v}}"#))
     };
     let number = |key: String, label: String, lowest: f64| {
-        read(Param::number("racks", format!("racks/gang/{key}"), format!("GANGED DELAY · {label}"), lowest, LONGEST_MILLISECONDS, "ms", 0.01), &key)
+        read(Parameter::number("racks", format!("racks/gang/{key}"), format!("GANGED DELAY · {label}"), lowest, LONGEST_MILLISECONDS, "ms", 0.01), &key)
     };
-    let flag = |key: String, label: String| read(Param::boolean("racks", format!("racks/gang/{key}"), format!("GANGED DELAY · {label}")), &key);
+    let flag = |key: String, label: String| read(Parameter::boolean("racks", format!("racks/gang/{key}"), format!("GANGED DELAY · {label}")), &key);
     let mut list = vec![number("master_milliseconds".into(), "MASTER".into(), 0.0)];
     for channel in 1..=CHANNELS {
         list.push(number(format!("offset_{channel}_milliseconds"), format!("DELAY {channel} OFFSET"), -LONGEST_MILLISECONDS));
@@ -317,9 +317,9 @@ fn parameters() -> Vec<Param> {
         list.push(number(format!("named_{index}_milliseconds"), format!("ALIGNMENT {index} TIME"), 0.0));
         list.push(flag(format!("named_{index}_engaged"), format!("ALIGNMENT {index}")));
         let key = format!("named_{index}_follow");
-        list.push(read(Param::options("racks", format!("racks/gang/{key}"), format!("GANGED DELAY · ALIGNMENT {index} FOLLOWS"), &FOLLOW_WORDS), &key));
+        list.push(read(Parameter::options("racks", format!("racks/gang/{key}"), format!("GANGED DELAY · ALIGNMENT {index} FOLLOWS"), &FOLLOW_WORDS), &key));
     }
-    list.push(Param::action("racks", "racks/gang/take_av_sync", "GANGED DELAY · TAKE AV SYNC").write("/api/racks/gang", r#"{"take_av_sync": true}"#));
+    list.push(Parameter::action("racks", "racks/gang/take_av_sync", "GANGED DELAY · TAKE AV SYNC").write("/api/racks/gang", r#"{"take_av_sync": true}"#));
     list
 }
 

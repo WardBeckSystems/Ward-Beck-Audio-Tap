@@ -52,7 +52,7 @@ pub fn post(body: &str) -> Reply {
         Ok(choice) => choice,
         Err(why) => return json_error(400, &why),
     };
-    wbs_log::info("modules", &format!("install choice saved: {}", if choice.limited() { choice.asked.join(", ") } else { "everything".into() }));
+    wbs_log::information("modules", &format!("install choice saved: {}", if choice.limited() { choice.asked.join(", ") } else { "everything".into() }));
     if apply.is_ok() {
         crate::racks::roll::request_choice();
     }

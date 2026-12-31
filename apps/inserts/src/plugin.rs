@@ -4,7 +4,7 @@
 //! Why a separate file: the host contract (wbs_plugin) is one job, apart from the chains. The host calls `plug` when it
 //! starts.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 /// The inserts as a host plugin. Why: the host registers one value for each plugin.
@@ -32,7 +32,7 @@ impl Plugin for InsertsPlugin {
     /// Answers POST /api/inserts. Why: the inserts face changes the chains with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/inserts" => Some(loads_obj(body).and_then(|body| crate::post(&body)).map(|status| json_reply(&status))),
+            "/api/inserts" => Some(loads_object(body).and_then(|body| crate::post(&body)).map(|status| json_reply(&status))),
             _ => None,
         }
     }

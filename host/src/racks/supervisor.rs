@@ -391,7 +391,7 @@ pub fn spawn(rack: &'static str) -> Result<(), String> {
     processes().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(rack, process);
     // The ready line may have come before the table knew the process id (a quick child).
     apply_ready(rack, process_id);
-    wbs_log::info("processes", &format!("bucket {rack}: started, pid {process_id}"));
+    wbs_log::information("processes", &format!("bucket {rack}: started, pid {process_id}"));
     Ok(())
 }
 
@@ -437,7 +437,7 @@ pub fn ready(rack: &'static str, process_id: u32, port: u16) {
     let plugin_count = plugins.len();
     let ready = Ready { port, plugins, services, version: catalogue["version"].as_str().unwrap_or("").to_string(), binary: catalogue["binary"].as_u64().unwrap_or(0) };
     readies().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(process_id, ready);
-    wbs_log::info("processes", &format!("bucket {rack}: ready, pid {process_id}, port {port}, {plugin_count} plugins"));
+    wbs_log::information("processes", &format!("bucket {rack}: ready, pid {process_id}, port {port}, {plugin_count} plugins"));
     apply_ready(rack, process_id);
 }
 
@@ -537,7 +537,7 @@ fn adopt() -> Vec<&'static str> {
         let _ = (rack, process_id, port, life, output_descriptor);
     }
     if !out.is_empty() {
-        wbs_log::info("processes", &format!("supervisor: new binary, {} processes taken over", out.len()));
+        wbs_log::information("processes", &format!("supervisor: new binary, {} processes taken over", out.len()));
     }
     out
 }
@@ -589,7 +589,7 @@ pub fn wake(rack: &str) -> Result<bool, String> {
         return Ok(false);
     }
     WANTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(rack);
-    wbs_log::info("processes", &format!("bucket {rack}: wanted, starts (lazy)"));
+    wbs_log::information("processes", &format!("bucket {rack}: wanted, starts (lazy)"));
     Ok(true)
 }
 
@@ -614,7 +614,7 @@ pub fn sleep(rack: &str) -> Result<bool, String> {
     let mut running = processes().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(process) = running.get_mut(rack) else { return Ok(false) };
     if was {
-        wbs_log::info("processes", &format!("bucket {rack}: no longer wanted, stops (lazy)"));
+        wbs_log::information("processes", &format!("bucket {rack}: no longer wanted, stops (lazy)"));
     }
     process.term();
     Ok(true)
@@ -698,9 +698,9 @@ fn boot(adopted: &[&'static str], due: &mut HashMap<&'static str, Instant>) {
     let lazy = super::plan::racks().into_iter().filter(|rack| super::plan::is_lazy(rack) && !adopted.contains(rack)).count();
     let choice = wbs_common::modules::current();
     if choice.limited() {
-        wbs_log::info("processes", &format!("supervisor: the install choice ({}): {} processes of the plan are left out", choice.asked.join(", "), super::plan::PLAN.len() - super::plan::racks().len()));
+        wbs_log::information("processes", &format!("supervisor: the install choice ({}): {} processes of the plan are left out", choice.asked.join(", "), super::plan::PLAN.len() - super::plan::racks().len()));
     }
-    wbs_log::info("processes", &format!("supervisor: boot started {count} processes in {:.1} s; {lazy} lazy ones start on their first want", boot_start.elapsed().as_secs_f64()));
+    wbs_log::information("processes", &format!("supervisor: boot started {count} processes in {:.1} s; {lazy} lazy ones start on their first want", boot_start.elapsed().as_secs_f64()));
 }
 
 /// Starts each rack, then watches them each 200 milliseconds and starts again a rack that stopped. It tells `taken` when it has
@@ -741,7 +741,7 @@ fn monitor(taken: std::sync::mpsc::Sender<()>) {
                     entry.port = None;
                     entry.process_id = None;
                 });
-                wbs_log::info("processes", &format!("bucket {rack}: asleep ({why}) after {:.1} s", up.as_secs_f64()));
+                wbs_log::information("processes", &format!("bucket {rack}: asleep ({why}) after {:.1} s", up.as_secs_f64()));
                 continue;
             }
             let restart_count = if up >= Duration::from_secs(60) { 0 } else { quick.get(rack).copied().unwrap_or(0) + 1 };
@@ -754,7 +754,7 @@ fn monitor(taken: std::sync::mpsc::Sender<()>) {
                 entry.port = None;
                 entry.process_id = None;
                 entry.restarts += 1;
-                entry.last_exit = Some((why.clone(), wbs_common::now_f64()));
+                entry.last_exit = Some((why.clone(), wbs_common::now_seconds()));
             });
             wbs_log::warn("processes", &format!("bucket {rack}: stopped ({why}) after {:.1} s; start again in {:.1} s", up.as_secs_f64(), wait.as_secs_f64()));
             due.insert(rack, Instant::now() + wait);

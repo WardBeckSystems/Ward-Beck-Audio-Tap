@@ -343,8 +343,8 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wbs_plugin::params::Param;
-    use wbs_plugin::reply::{loads_obj, Reply};
+    use wbs_plugin::params::Parameter;
+    use wbs_plugin::reply::{loads_object, Reply};
     use wbs_plugin::{json_reply, Plugin, RouteResult};
 
     /// A console of three settings that the registry reads and writes, in place of the FADERS module.
@@ -367,7 +367,7 @@ mod tests {
         /// Answers POST /api/test-desk {"name", "level"}.
         fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
             (path == "/api/test-desk").then(|| {
-                let fields = loads_obj(body)?;
+                let fields = loads_object(body)?;
                 set(fields["name"].as_str().unwrap(), fields["level"].as_f64().unwrap());
                 Ok(Reply::Json(200, b"{}".to_vec()))
             })
@@ -393,7 +393,7 @@ mod tests {
     fn one_undo_after_a_recall_restores_every_value_the_recall_changed() {
         wbs_plugin::register(&Desk);
         params::declare(["first", "second", "third"].iter().map(|name| {
-            Param::number("faders", format!("faders/{name}/level"), *name, -80.0, 10.0, "dB", 0.1)
+            Parameter::number("faders", format!("faders/{name}/level"), *name, -80.0, 10.0, "dB", 0.1)
                 .read("/api/test-desk", format!("/{name}"))
                 .write("/api/test-desk", format!(r#"{{"name": "{name}", "level": $v}}"#))
         }).collect());

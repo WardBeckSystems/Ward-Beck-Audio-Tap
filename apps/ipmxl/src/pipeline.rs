@@ -27,7 +27,7 @@ pub fn interface_of_host(host: Ipv4Addr) -> Option<String> {
     if !cfg!(target_os = "linux") {
         return None;
     }
-    let address_listing = wbs_common::run_cmd(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
+    let address_listing = wbs_common::run_command(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
     interface_in_address_listing(&address_listing, host)
 }
 

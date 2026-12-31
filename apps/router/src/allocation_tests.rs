@@ -14,8 +14,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use wbs_mxl::{engine, media_now, write_planar_at, ExtFlow, HeldRing, MxlFlow};
-use wbs_rackio::{lock, Reader, RING_S};
+use wbs_mxl::{engine, media_now, write_planar_at, ExternalFlow, HeldRing, MxlFlow};
+use wbs_rackio::{lock, Reader, RING_SECONDS};
 
 struct Counting;
 
@@ -56,9 +56,9 @@ const STEP: u64 = SAMPLE_RATE as u64 / 1000;
 #[test]
 fn a_warm_pass_allocates_nothing() {
     let mxl_engine = engine();
-    assert!(std::path::Path::new(&mxl_engine.shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
+    assert!(std::path::Path::new(&mxl_engine.shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
     let source = |flow_id: &str| {
-        let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, 2, SAMPLE_RATE as usize * RING_S, 256, "generator"));
+        let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, 2, SAMPLE_RATE as usize * RING_SECONDS, 256, "generator"));
         flow.set_clock_locked(false);
         flow.birth();
         flow
@@ -71,7 +71,7 @@ fn a_warm_pass_allocates_nothing() {
     let mut worker = Worker::new(table, wbs_rackio::dropouts::counter("router-allocation-test"));
     let start = media_now(SAMPLE_RATE);
     let started = Instant::now();
-    let external = ExtFlow::native(&other.flow_id, "OTHER", &mxl_engine.domain_id(), other.flow_dir().into()).expect("the ring of the other writer");
+    let external = ExternalFlow::native(&other.flow_id, "OTHER", &mxl_engine.domain_id(), other.flow_folder().into()).expect("the ring of the other writer");
     worker.hold_input(&other.flow_id, Reader::Ext(Box::new(HeldRing::new(external))));
     let level = vec![vec![0.25; STEP as usize]; 2];
     // The discovery on its own thread, one look when the test asks for it, so that the test sets the pace.

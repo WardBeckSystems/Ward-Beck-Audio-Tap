@@ -11,7 +11,7 @@ use crate::wrap::{add_wrapped, reconcile, remove_wrapped};
 use crate::{state, Auto, Wild, Wrapped, SAP_INTERVAL, SAP_WAIT};
 use std::sync::OnceLock;
 use std::time::Duration;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// Gives what AUTO wants to wrap now: (wild key, sap, ravenna) for each source that is not wrapped yet.
 ///
@@ -46,11 +46,11 @@ pub(crate) fn started() -> Option<f64> {
 /// Why: the wild list changes all the time. The announcer keeps AUTO, the DA outputs and the doubles in step, and
 /// SAP needs an announcement each SAP_INTERVAL (30 s).
 pub(crate) fn announcer() {
-    let started = *STARTED.get_or_init(now_f64);
+    let started = *STARTED.get_or_init(now_seconds);
     let mut last_sap = 0.0;
     while !wbs_common::is_shutting_down() {
         std::thread::sleep(Duration::from_secs(1));
-        let now = now_f64();
+        let now = now_seconds();
         let mut st = state();
         // Keep the owned streams (DISTRIBUTION's DA outputs) on the wire as their owners last asked.
         sync_owned(&mut st, now - started >= SAP_WAIT);

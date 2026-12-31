@@ -6,16 +6,16 @@
 
 use serde_json::{json, Value};
 
-use wbs_common::pactl::{run_cmd, run_mutating};
+use wbs_common::pactl::{run_command, run_mutating};
 
 /// Gives the system volume, which the volume keys of the keyboard move: the level (%) and the mute of the default
 /// output. While the Tap runs, the default output is its "To Tap" bus.
 ///
 /// Why: the MONITOR knob of the XTM-4 shows the system volume (GET /api/system_volume).
 pub fn system_volume() -> Value {
-    let volume_line = run_cmd(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"]).1;
-    let muted = run_cmd(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"]).1.contains("yes");
-    let sink = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    let volume_line = run_command(&["pactl", "get-sink-volume", "@DEFAULT_SINK@"]).1;
+    let muted = run_command(&["pactl", "get-sink-mute", "@DEFAULT_SINK@"]).1.contains("yes");
+    let sink = run_command(&["pactl", "get-default-sink"]).1.trim().to_string();
     json!({"percent": parse_percent(&volume_line), "muted": muted, "sink": sink})
 }
 

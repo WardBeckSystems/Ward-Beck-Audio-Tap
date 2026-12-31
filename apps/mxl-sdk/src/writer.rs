@@ -141,7 +141,7 @@ fn idle_heads() -> &'static Mutex<HashMap<String, Option<usize>>> {
 
 /// Gives the folder of the MXL writer's domain. Why: the writer makes its flows and options.json there.
 fn sdk_domain() -> PathBuf {
-    PathBuf::from(wbs_common::shm_base()).join(crate::SDK_DOMAIN_FOLDER)
+    PathBuf::from(wbs_common::shared_memory_base()).join(crate::SDK_DOMAIN_FOLDER)
 }
 
 /// Looks at the engine's own flows (the WBS writer's flows): it makes a copy for each new flow and removes the copy
@@ -170,7 +170,7 @@ fn rescan(copies: &mut Vec<Copy>) {
         if !moved {
             continue;
         }
-        let Some(flow_details) = services::mxl().flow_info(&id) else { continue };
+        let Some(flow_details) = services::mxl().flow_information(&id) else { continue };
         let mxl_id = mxl_flow_id(&id);
         let label = format!("{} · MXL", flow_details.label);
         let definition = json!({
@@ -194,7 +194,7 @@ fn rescan(copies: &mut Vec<Copy>) {
                 // The first index whose ring position is the WBS head's position. The copy keeps the TAI position of
                 // the WBS flow.
                 let next_index = now - ((now % ring_length) + ring_length - position as u64 % ring_length) % ring_length;
-                wbs_log::info("MXL", &format!("MXL writer: {} → {mxl_id}", flow_details.label));
+                wbs_log::information("MXL", &format!("MXL writer: {} → {mxl_id}", flow_details.label));
                 copies.push(Copy {
                     wbs_id: id,
                     mxl_id,

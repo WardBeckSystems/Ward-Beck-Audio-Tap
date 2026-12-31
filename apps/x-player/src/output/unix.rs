@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use wbs_mxl::{current_tai_ns, engine, MxlFlow};
+use wbs_mxl::{current_tai_nanoseconds, engine, MxlFlow};
 
 /// The history that the player's MXL (Media eXchange Layer) domain keeps, nanoseconds: half a second.
 const HISTORY_NANOSECONDS: u64 = 500_000_000;
@@ -44,7 +44,7 @@ fn load_library() -> Result<mxl::MxlInstance, String> {
         }
     }
     let api = candidates.iter().find_map(|path| mxl::load_api(path).ok()).ok_or("NO MXL SDK (libmxl)")?;
-    let domain = PathBuf::from(wbs_common::shm_base()).join(DOMAIN_FOLDER);
+    let domain = PathBuf::from(wbs_common::shared_memory_base()).join(DOMAIN_FOLDER);
     std::fs::create_dir_all(&domain).map_err(|error| error.to_string())?;
     let options = domain.join("options.json");
     if !options.exists() {
@@ -92,7 +92,7 @@ fn sound_definition(channel: usize) -> serde_json::Value {
 impl Writers {
     fn open(instance: &mxl::MxlInstance, channel: usize, format: VideoFormat) -> Result<Writers, String> {
         let text = |error: mxl::Error| error.to_string();
-        let domain = PathBuf::from(wbs_common::shm_base()).join(DOMAIN_FOLDER);
+        let domain = PathBuf::from(wbs_common::shared_memory_base()).join(DOMAIN_FOLDER);
         // a flow left by an earlier run or format keeps its old raster: these identifiers are the player's own
         for flow in [PICTURE_FLOWS[channel], SOUND_FLOWS[channel]] {
             let _ = std::fs::remove_dir_all(domain.join(format!("{flow}.mxl-flow")));
@@ -102,7 +102,7 @@ impl Writers {
         let (writer, _, _) = instance.create_flow_writer(&sound_definition(channel).to_string(), None).map_err(text)?;
         let sound = writer.to_samples_writer().map_err(text)?;
         let mxl_engine = engine();
-        let engine_flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &engine_flow(channel), LABELS[channel], SAMPLE_RATE as u32, 2, SAMPLE_RATE as usize * ENGINE_RING_SECONDS, 256, "generator"));
+        let engine_flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &engine_flow(channel), LABELS[channel], SAMPLE_RATE as u32, 2, SAMPLE_RATE as usize * ENGINE_RING_SECONDS, 256, "generator"));
         engine_flow.ensure_open();
         wbs_mxl::register_flow(engine_flow.clone());
         Ok(Writers { format, picture, sound, engine: engine_flow, pending: None })
@@ -172,7 +172,7 @@ fn run(instance: &mxl::MxlInstance) {
         }
         // whole seconds: the MXL clock is the system's TAI (International Atomic Time) clock, the engine's is UTC (Coordinated Universal Time) plus
         // a fixed offset, and they differ only where the system does not know that offset
-        let clock_samples = ((now as i128 - i128::from(current_tai_ns()) + 500_000_000).div_euclid(1_000_000_000) as i64) * SAMPLE_RATE as i64;
+        let clock_samples = ((now as i128 - i128::from(current_tai_nanoseconds()) + 500_000_000).div_euclid(1_000_000_000) as i64) * SAMPLE_RATE as i64;
         for index in last + 1..=frame {
             play_frame(instance, &mut writers, index, clock_samples);
         }

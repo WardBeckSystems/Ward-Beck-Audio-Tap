@@ -3,8 +3,8 @@
 //!
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
-use wbs_plugin::params::Param;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::params::Parameter;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct TelephonePlugin;
@@ -36,7 +36,7 @@ impl Plugin for TelephonePlugin {
         (path == "/api/telephone").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/telephone").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/telephone").then(|| loads_object(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
     }
     fn quiet_post(&self, path: &str, body: &str) -> bool {
         // the host logs each POST body: one with a password is not logged
@@ -56,7 +56,7 @@ pub fn plug() {
 }
 
 /// The keys and lamps of each line as parameters (IS-12, IS-07, LOGIC). What changes what is on air is `on_air`.
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     const MODULE: &str = "telephone";
     const API: &str = "/api/telephone";
     let mut parameters = Vec::new();
@@ -65,17 +65,17 @@ pub fn params() -> Vec<Param> {
         let path = |word: &str| format!("telephone/{number}/{word}");
         let title = |text: &str| format!("M447 · LINE {number} {text}");
         let body = |word: &str, value: &str| format!(r#"{{"line": {number}, "{word}": {value}}}"#);
-        parameters.push(Param::action(MODULE, path("answer"), title("ANSWER")).write(API, body("answer", "true")));
-        parameters.push(Param::action(MODULE, path("drop"), title("DROP")).write(API, body("drop", "true")).on_air());
-        parameters.push(Param::boolean(MODULE, path("on_air"), title("ON AIR")).read(API, format!("/lines/{index}/on_air")).write(API, body("on_air", "$v")).on_air());
-        parameters.push(Param::boolean(MODULE, path("hold"), title("HOLD")).read(API, format!("/lines/{index}/held")).write(API, body("hold", "$v")).on_air());
+        parameters.push(Parameter::action(MODULE, path("answer"), title("ANSWER")).write(API, body("answer", "true")));
+        parameters.push(Parameter::action(MODULE, path("drop"), title("DROP")).write(API, body("drop", "true")).on_air());
+        parameters.push(Parameter::boolean(MODULE, path("on_air"), title("ON AIR")).read(API, format!("/lines/{index}/on_air")).write(API, body("on_air", "$v")).on_air());
+        parameters.push(Parameter::boolean(MODULE, path("hold"), title("HOLD")).read(API, format!("/lines/{index}/held")).write(API, body("hold", "$v")).on_air());
         for key in crate::presets::KEYS {
-            parameters.push(Param::action(MODULE, path(&format!("preset_{}", key.to_ascii_lowercase())), title(&format!("PRESET {key}"))).write(API, body("recall_preset", &format!("\"{key}\""))));
+            parameters.push(Parameter::action(MODULE, path(&format!("preset_{}", key.to_ascii_lowercase())), title(&format!("PRESET {key}"))).write(API, body("recall_preset", &format!("\"{key}\""))));
         }
-        parameters.push(Param::text(MODULE, path("call"), title("CALL")).read(API, format!("/lines/{index}/call")));
-        parameters.push(Param::text(MODULE, path("caller"), title("CALLER")).read(API, format!("/lines/{index}/caller")));
-        parameters.push(Param::text(MODULE, path("registration"), title("REGISTRATION")).read(API, format!("/lines/{index}/registration")));
-        parameters.push(Param::text(MODULE, path("label"), title("LABEL")).read(API, format!("/lines/{index}/label")).write(API, body("label", "$v")));
+        parameters.push(Parameter::text(MODULE, path("call"), title("CALL")).read(API, format!("/lines/{index}/call")));
+        parameters.push(Parameter::text(MODULE, path("caller"), title("CALLER")).read(API, format!("/lines/{index}/caller")));
+        parameters.push(Parameter::text(MODULE, path("registration"), title("REGISTRATION")).read(API, format!("/lines/{index}/registration")));
+        parameters.push(Parameter::text(MODULE, path("label"), title("LABEL")).read(API, format!("/lines/{index}/label")).write(API, body("label", "$v")));
     }
     parameters
 }

@@ -8,7 +8,7 @@
 use crate::bonjour::{bonjour_register, bonjour_unregister};
 use crate::sap::send_sap;
 use crate::{event, nmos, quiet, sdp, State, Wild, Wrapped};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// Gives `want`, or "`want` (2)", "`want` (3)" … when another wrapped stream (not `except`) has the name.
 ///
@@ -43,7 +43,7 @@ pub(crate) fn add_wrapped(st: &mut State, text: &str, name: Option<String>, from
     let name = unique_name(st, &base, None);
     let id = format!("w{}", st.next_id);
     st.next_id += 1;
-    let wrapped = Wrapped { id: id.clone(), sdp: sdp::rename(&homogenized, &name), name, from, rtsp_source, sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto, version: 0, mdns: None, sap_sent: false, double: None, error: None, distribution_owner: None };
+    let wrapped = Wrapped { id: id.clone(), sdp: sdp::rename(&homogenized, &name), name, from, rtsp_source, sap: false, ravenna: false, nmos: false, nmos_at: now_seconds(), auto, version: 0, mdns: None, sap_sent: false, double: None, error: None, distribution_owner: None };
     event(st, format!("wrapped {} as {} ({})", wrapped.from, wrapped.name, wrapped.id));
     st.wrapped.push(wrapped);
     let index = st.wrapped.len() - 1;
@@ -139,7 +139,7 @@ pub(crate) fn set_nmos(st: &mut State, index: usize, on: bool) {
         return;
     }
     st.wrapped[index].nmos = on;
-    st.wrapped[index].nmos_at = now_f64();
+    st.wrapped[index].nmos_at = now_seconds();
     let name = st.wrapped[index].name.clone();
     if on && nmos::serving().is_none() && !quiet() {
         st.wrapped[index].error = Some(format!("NMOS off: port {} could not be opened", nmos::port()));
@@ -187,6 +187,6 @@ pub(crate) fn rename_wrapped(st: &mut State, index: usize, name: &str) {
     wrapped.name = name;
     wrapped.sdp = sdp::rename(&wrapped.sdp, &wrapped.name);
     wrapped.version = wrapped.version.wrapping_add(1);
-    wrapped.nmos_at = now_f64();
+    wrapped.nmos_at = now_seconds();
     set_announce(st, index, Some(sap), Some(ravenna));
 }

@@ -4,7 +4,7 @@
 //!
 //! Why a separate file: the connection to the host is one job, apart from the bucket (lib.rs). The host calls `plug`.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin. Why: the host finds the routes, the devices and the start through the `Plugin` trait.
@@ -29,7 +29,7 @@ impl Plugin for Multiviewer {
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/mv").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
+        (path == "/api/mv").then(|| loads_object(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
     }
 }
 
@@ -42,23 +42,23 @@ pub fn plug() {
 /// The IS-12 parameters: HEAD, TILE, LAYOUT, STORE / RECALL 1-8 (and which are stored), TSL (Television Systems Limited tally protocol) ON, TSL PORT, the address.
 ///
 /// Why: each control of the faces is an IS-12 parameter (issue #185); IS-07, Ember+, OSC (Open Sound Control) and LOGIC reach them too.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     const MODULE: &str = "mv";
     const POST_PATH: &str = "/api/mv";
     const KEYS_PATH: &str = "/api/mv/keys";
     let mut parameters = vec![
-        Param::number(MODULE, "mv/head", "X745 · HEAD", 1.0, 4.0, "", 1.0).read(KEYS_PATH, "/head").write(POST_PATH, r#"{"head": $v}"#),
-        Param::text(MODULE, "mv/layout", "X745 · LAYOUT").read(KEYS_PATH, "/layout").write(POST_PATH, r#"{"layout": $v}"#),
-        Param::number(MODULE, "mv/tile", "X746 · TILE", 1.0, crate::multiviewer::MAXIMUM_INPUTS as f64, "", 1.0).read(KEYS_PATH, "/tile").write(POST_PATH, r#"{"tile": $v}"#),
-        Param::boolean(MODULE, "mv/tsl", "X747 · TSL ON").read(KEYS_PATH, "/tsl").write(POST_PATH, r#"{"tsl": $v}"#),
-        Param::number(MODULE, "mv/tsl_port", "X747 · TSL PORT", 1024.0, 65534.0, "", 1.0).read(KEYS_PATH, "/tsl_port").write(POST_PATH, r#"{"tsl_port": $v}"#),
-        Param::text(MODULE, "mv/url", "X745 · MULTIVIEWER").read(KEYS_PATH, "/url").write(POST_PATH, r#"{"url": $v}"#),
+        Parameter::number(MODULE, "mv/head", "X745 · HEAD", 1.0, 4.0, "", 1.0).read(KEYS_PATH, "/head").write(POST_PATH, r#"{"head": $v}"#),
+        Parameter::text(MODULE, "mv/layout", "X745 · LAYOUT").read(KEYS_PATH, "/layout").write(POST_PATH, r#"{"layout": $v}"#),
+        Parameter::number(MODULE, "mv/tile", "X746 · TILE", 1.0, crate::multiviewer::MAXIMUM_INPUTS as f64, "", 1.0).read(KEYS_PATH, "/tile").write(POST_PATH, r#"{"tile": $v}"#),
+        Parameter::boolean(MODULE, "mv/tsl", "X747 · TSL ON").read(KEYS_PATH, "/tsl").write(POST_PATH, r#"{"tsl": $v}"#),
+        Parameter::number(MODULE, "mv/tsl_port", "X747 · TSL PORT", 1024.0, 65534.0, "", 1.0).read(KEYS_PATH, "/tsl_port").write(POST_PATH, r#"{"tsl_port": $v}"#),
+        Parameter::text(MODULE, "mv/url", "X745 · MULTIVIEWER").read(KEYS_PATH, "/url").write(POST_PATH, r#"{"url": $v}"#),
     ];
     for memory in 1..=crate::MEMORIES {
-        parameters.push(Param::boolean(MODULE, format!("mv/memory/{memory}/stored"), format!("X745 · MEMORY {memory} · STORED")).read(KEYS_PATH, format!("/memories/{}", memory - 1)));
-        parameters.push(Param::action(MODULE, format!("mv/memory/{memory}/store"), format!("X745 · MEMORY {memory} · STORE")).write(POST_PATH, format!(r#"{{"store": {memory}}}"#)));
-        parameters.push(Param::action(MODULE, format!("mv/memory/{memory}/recall"), format!("X745 · MEMORY {memory} · RECALL")).write(POST_PATH, format!(r#"{{"recall": {memory}}}"#)));
+        parameters.push(Parameter::boolean(MODULE, format!("mv/memory/{memory}/stored"), format!("X745 · MEMORY {memory} · STORED")).read(KEYS_PATH, format!("/memories/{}", memory - 1)));
+        parameters.push(Parameter::action(MODULE, format!("mv/memory/{memory}/store"), format!("X745 · MEMORY {memory} · STORE")).write(POST_PATH, format!(r#"{{"store": {memory}}}"#)));
+        parameters.push(Parameter::action(MODULE, format!("mv/memory/{memory}/recall"), format!("X745 · MEMORY {memory} · RECALL")).write(POST_PATH, format!(r#"{{"recall": {memory}}}"#)));
     }
     parameters
 }

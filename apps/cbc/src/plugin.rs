@@ -6,7 +6,7 @@
 //! the HTTP client. The host calls `plug` when it starts.
 
 use serde_json::{json, Map, Value};
-use wbs_plugin::reply::{loads, loads_obj};
+use wbs_plugin::reply::{loads, loads_object};
 use wbs_plugin::{json_reply, services, Plugin, Reply, RouteResult};
 
 use crate::{cbc_default_domain, cbc_request, poll_cbc_generator, post_raw};
@@ -74,7 +74,7 @@ impl Plugin for Cbc {
     /// generator with these routes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         if path == "/api/cbc/stack" {
-            return Some(loads_obj(body).and_then(|data| {
+            return Some(loads_object(body).and_then(|data| {
                 let on = data.get("power").and_then(Value::as_bool).ok_or("{\"power\": true|false}")?;
                 Ok(match crate::stack::power(on) { Ok(status) => json_reply(&status), Err(error) => Reply::Json(409, json!({"error": error}).to_string().into_bytes()) })
             }));
@@ -95,7 +95,7 @@ fn is_page(path: &str) -> bool {
 fn post(path: &str, body: &str) -> RouteResult {
     Ok(match path {
         "/api/cbc/pattern" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             let target = data.get("target").cloned().unwrap_or(json!("video"));
             let pattern = data.get("pattern").cloned().unwrap_or(json!(""));
             let url = if target == json!("video") {
@@ -148,7 +148,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             Reply::Json(status, response)
         }
         "/api/cbc/audio_level" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             let level_decibels = wbs_values::number_of(data.get("level_db").unwrap_or(&json!(-20.0)))?;
             cbc_post_reply("http://127.0.0.1:9600/audio/flow1/level", &json!({"level_db": level_decibels}))
         }

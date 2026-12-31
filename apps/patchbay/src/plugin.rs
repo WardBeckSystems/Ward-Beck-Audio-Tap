@@ -8,7 +8,7 @@
 
 use serde_json::{json, Map, Value};
 use wbs_common::state_lock;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, services, Plugin, Reply, RouteResult};
 
 use crate as tap;
@@ -95,7 +95,7 @@ fn version_payload() -> Value {
 fn post(path: &str, body: &str) -> RouteResult {
     Ok(match path {
         "/api/set_source" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             let new_source = data.get("source").cloned().unwrap_or(json!(""));
             let _state = state_lock();
             if let Some(name) = new_source.as_str() {
@@ -113,7 +113,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             Reply::Empty(200)
         }
         "/api/toggle" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             let route = data.get("route").cloned().unwrap_or(Value::Null);
             let _state = state_lock();
             tap::toggle_route(&route);
@@ -121,7 +121,7 @@ fn post(path: &str, body: &str) -> RouteResult {
         }
         "/api/heartbeat" => json_reply(&json!({"idle_limit_s": tap::client_timeout_seconds()})),
         "/api/toggle_test_tone" | "/api/test_tone" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             let specification = tap::ToneSpecification::from_body(&data)?;
             let restart = data.get("restart");
             // One reference of the four (0 … 3), alone: `{ref, restart: on / off (missing: toggle), listen?, its setting}`.
@@ -147,7 +147,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             json_reply(&tap::test_tone_json())
         }
         "/api/bitbuddy" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             // The page sends the whole setting. A missing field keeps its last value.
             let mut configuration = tap::bit_buddy_configuration();
             for (key, value) in data.iter() {
@@ -174,7 +174,7 @@ fn post(path: &str, body: &str) -> RouteResult {
             json_reply(&tap::bitbuddy_json())
         }
         "/api/bitbuddy/file" => {
-            let data = loads_obj(body)?;
+            let data = loads_object(body)?;
             let reply = tap::set_bit_buddy_file(&data)?;
             // A file source that plays starts again with the new file.
             if tap::bitbuddy_active() && tap::bit_buddy_configuration().get("pattern").and_then(|value| value.as_str()) == Some("file") {

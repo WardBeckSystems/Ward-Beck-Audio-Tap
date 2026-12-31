@@ -104,7 +104,7 @@ pub fn probe(name: &str) -> Value {
     let _ = socket.set_read_timeout(Some(COMMAND_TIMEOUT));
     let mut query = [0u8; 48];
     query[0] = 0x23; // LI 0, version 4, client mode.
-    let send_time = wbs_common::now_f64();
+    let send_time = wbs_common::now_seconds();
     let ntp_time = send_time + NTP_EPOCH;
     query[40..44].copy_from_slice(&(ntp_time as u32).to_be_bytes());
     query[44..48].copy_from_slice(&(((ntp_time.fract()) * 4_294_967_296.0) as u32).to_be_bytes());
@@ -114,7 +114,7 @@ pub fn probe(name: &str) -> Value {
     let mut answer_bytes = [0u8; 68];
     match socket.recv_from(&mut answer_bytes) {
         Ok((length, _)) => {
-            let receive_time = wbs_common::now_f64();
+            let receive_time = wbs_common::now_seconds();
             let mut answer = parse_sntp(&answer_bytes[..length], send_time, receive_time).unwrap_or_else(|| json!({"state": "bad answer"}));
             answer["address"] = json!(address.ip().to_string());
             answer["t"] = json!(receive_time);
@@ -140,7 +140,7 @@ pub fn probes_loop() {
         for name in names {
             let answer = probe(&name);
             if let Some(problem) = answer["state"].as_str().filter(|state| *state != "standby") {
-                wbs_log::info("ntp", &format!("standby {name}: {problem}"));
+                wbs_log::information("ntp", &format!("standby {name}: {problem}"));
             }
             PROBES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get_or_insert_with(Map::new).insert(name, answer);
         }

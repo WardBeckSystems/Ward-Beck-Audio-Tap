@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 
 pub const DEVICES: usize = 8;
 const ROUTE: &str = "/api/blackmagic";
@@ -309,11 +309,11 @@ pub fn status() -> Value {
 }
 
 /// The tallies and parameters of what a device says now: (tally path, label, value) and the parameters.
-fn published(number: usize, device: &Device) -> (Vec<(String, String, Value)>, Vec<Param>) {
+fn published(number: usize, device: &Device) -> (Vec<(String, String, Value)>, Vec<Parameter>) {
     let settings = &device.settings;
     let name = &settings.name;
     let mut tallies = vec![(format!("blackmagic/{number}/connected"), format!("{name} · CONNECTED"), json!(device.connected))];
-    let mut parameters = vec![Param::boolean(MODULE, format!("blackmagic/{number}/connected"), format!("{name} · CONNECTED")).read(ROUTE, format!("/by_number/{number}/connected"))];
+    let mut parameters = vec![Parameter::boolean(MODULE, format!("blackmagic/{number}/connected"), format!("{name} · CONNECTED")).read(ROUTE, format!("/by_number/{number}/connected"))];
     let pointer = |rest: &str| format!("/by_number/{number}/{rest}");
     let body = |rest: &str| format!(r#"{{"device": {number}, {rest}}}"#);
     match &device.said {
@@ -326,10 +326,10 @@ fn published(number: usize, device: &Device) -> (Vec<(String, String, Value)>, V
                     let label = format!("{name} · ME {place} {words}");
                     let source = if bus == "program" { switcher.buses[&mix_effect].0 } else { switcher.buses[&mix_effect].1 };
                     tallies.push((path.clone(), label.clone(), json!(source)));
-                    parameters.push(Param::number(MODULE, path, label, 0.0, 65535.0, "", 1.0).read(ROUTE, pointer(&format!("switcher/buses/{mix_effect}/{bus}"))).write(ROUTE, body(&format!(r#""mix_effect": {place}, "{bus}": $v"#))).on_air());
+                    parameters.push(Parameter::number(MODULE, path, label, 0.0, 65535.0, "", 1.0).read(ROUTE, pointer(&format!("switcher/buses/{mix_effect}/{bus}"))).write(ROUTE, body(&format!(r#""mix_effect": {place}, "{bus}": $v"#))).on_air());
                 }
                 for (key, words) in [("cut", "CUT"), ("auto", "AUTO")] {
-                    parameters.push(Param::boolean(MODULE, format!("blackmagic/{number}/me/{place}/{key}"), format!("{name} · ME {place} {words}")).write(ROUTE, body(&format!(r#""mix_effect": {place}, "{key}": $v"#))).on_air());
+                    parameters.push(Parameter::boolean(MODULE, format!("blackmagic/{number}/me/{place}/{key}"), format!("{name} · ME {place} {words}")).write(ROUTE, body(&format!(r#""mix_effect": {place}, "{key}": $v"#))).on_air());
                 }
             }
             for (&source, (long, _)) in switcher.inputs.iter().take(PARAMETER_PLACES) {
@@ -348,14 +348,14 @@ fn published(number: usize, device: &Device) -> (Vec<(String, String, Value)>, V
                 let path = format!("blackmagic/{number}/output/{place}/input");
                 let label = format!("{name} · OUT {place} {} · INPUT", router.output_labels.get(&output).map_or("", String::as_str));
                 tallies.push((path.clone(), label.clone(), json!(router.routes.get(&output).map_or(0, |input| input + 1))));
-                parameters.push(Param::number(MODULE, path, label, 1.0, router.input_count.max(1) as f64, "", 1.0).read(ROUTE, pointer(&format!("router/outputs/{output}/input"))).write(ROUTE, body(&format!(r#""output": {place}, "input": $v"#))).on_air());
+                parameters.push(Parameter::number(MODULE, path, label, 1.0, router.input_count.max(1) as f64, "", 1.0).read(ROUTE, pointer(&format!("router/outputs/{output}/input"))).write(ROUTE, body(&format!(r#""output": {place}, "input": $v"#))).on_air());
             }
         }
         Said::Deck(deck) => {
             let path = format!("blackmagic/{number}/transport");
             tallies.push((path.clone(), format!("{name} · TRANSPORT"), json!(deck.status)));
-            parameters.push(Param::options(MODULE, path, format!("{name} · TRANSPORT"), &["preview", "stopped", "play", "record"]).read(ROUTE, pointer("deck/status")).write(ROUTE, body(r#""transport": $v"#)).on_air());
-            parameters.push(Param::number(MODULE, format!("blackmagic/{number}/clip"), format!("{name} · CLIP"), 1.0, 100_000.0, "", 1.0).read(ROUTE, pointer("deck/clip")).write(ROUTE, body(r#""clip": $v"#)).on_air());
+            parameters.push(Parameter::options(MODULE, path, format!("{name} · TRANSPORT"), &["preview", "stopped", "play", "record"]).read(ROUTE, pointer("deck/status")).write(ROUTE, body(r#""transport": $v"#)).on_air());
+            parameters.push(Parameter::number(MODULE, format!("blackmagic/{number}/clip"), format!("{name} · CLIP"), 1.0, 100_000.0, "", 1.0).read(ROUTE, pointer("deck/clip")).write(ROUTE, body(r#""clip": $v"#)).on_air());
         }
     }
     (tallies, parameters)

@@ -30,7 +30,7 @@ pub fn restarts() -> u32 {
 /// Counts the stack's containers that run, or None when docker does not answer. Why: the check compares it.
 fn running() -> Option<usize> {
     let label = format!("label=com.docker.compose.project={PROJECT}");
-    let (out, code) = wbs_common::run_cmd_full(&["docker", "ps", "-q", "--filter", &label, "--filter", "status=running"], Duration::from_secs(10))?;
+    let (out, code) = wbs_common::run_command_full(&["docker", "ps", "-q", "--filter", &label, "--filter", "status=running"], Duration::from_secs(10))?;
     (code == 0).then(|| out.lines().filter(|line| !line.trim().is_empty()).count())
 }
 
@@ -73,9 +73,9 @@ pub fn start() {
             }
             if last.is_some() {
                 RESTARTS.fetch_add(1, Ordering::Relaxed);
-                wbs_log::info("cbc", &format!("the lab profile powers the CBC stack on again ({} of {} containers ran)", now.unwrap_or(0), up.unwrap_or(0)));
+                wbs_log::information("cbc", &format!("the lab profile powers the CBC stack on again ({} of {} containers ran)", now.unwrap_or(0), up.unwrap_or(0)));
             } else {
-                wbs_log::info("cbc", "the lab profile powers the CBC stack on");
+                wbs_log::information("cbc", "the lab profile powers the CBC stack on");
             }
             last = Some(Instant::now());
             if let Err(error) = crate::stack::start(true) {

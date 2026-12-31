@@ -4,7 +4,7 @@
 //! Why a separate file: the host contract (wbs_plugin) is one job, apart from the router. The host calls `plug` when it
 //! starts. The browser tab of the page (/api/ingest/browser-tab) is in wbs-browser, not here.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The router as a host plugin. Why: the host registers one value for each plugin.
@@ -39,7 +39,7 @@ impl Plugin for RouterPlugin {
     /// Answers POST /api/router. Why: the XTM ROUTER sets the routes with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/router" => Some(loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/router" => Some(loads_object(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }

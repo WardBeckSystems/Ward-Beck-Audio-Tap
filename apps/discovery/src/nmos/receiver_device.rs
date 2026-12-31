@@ -248,7 +248,7 @@ pub(super) fn patch(device_receivers: &ReceiverDevice, path: &str, body: &str, r
     let stream = if on { Some(stream_of(&staged).ok_or((400, "no SDP in transport_file and no multicast_ip + destination_port".to_string()))?) } else { None };
     let label = stream.as_deref().and_then(|sdp_text| crate::sdp::field(sdp_text, "s")).map(|name| format!("NMOS {}", name.trim())).unwrap_or_else(|| "NMOS".into());
     receivers_service.connect(&slot.name, stream.as_deref(), &label).map_err(|error| (500, error))?;
-    staged["activation"]["activation_time"] = json!(version(wbs_common::now_f64()));
+    staged["activation"]["activation_time"] = json!(version(wbs_common::now_seconds()));
     let mut active = staged.clone();
     // The reference that the receiver takes now, to see a later change on the XTM ("ip:port" has no transport file).
     active["urn:x-wbs:reference"] = json!(stream.clone().unwrap_or_default());

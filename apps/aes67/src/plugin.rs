@@ -5,7 +5,7 @@
 //! start, the plugin starts the transmitters that WBS_AES67 asks for.
 
 use serde_json::Value;
-use wbs_plugin::reply::{json_error, loads_obj, refused};
+use wbs_plugin::reply::{json_error, loads_object, refused};
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 /// The plugin and the aes67 service. Why: the host calls the `Plugin` and `services::Aes67` traits.
@@ -49,14 +49,14 @@ impl Plugin for Aes67 {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/aes67" => Some((|| {
-                let body_object = loads_obj(body)?;
+                let body_object = loads_object(body)?;
                 if let Some(why) = crate::refuse_start(&body_object) {
                     return Ok(refused(&why));
                 }
                 // "fields" / "flow" in the body: the answer carries only those (XTM#42).
                 Ok(json_reply(&crate::control_pick(&body_object, &crate::Pick::from_body(&body_object))?))
             })()),
-            "/api/batch" => Some(loads_obj(body).map(|body_object| {
+            "/api/batch" => Some(loads_object(body).map(|body_object| {
                 // The batch is a test rig: TEST MODE holds it too.
                 if let Some(why) = wbs_common::profile::refuse_test_signal().filter(|_| crate::batch_would_start(&body_object)) {
                     return refused(&why);

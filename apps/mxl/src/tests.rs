@@ -66,7 +66,7 @@ fn header_packing() {
     let unpacked = unpack_header(&header);
     assert_eq!(unpacked.magic, HEADER_MAGIC);
     assert_eq!(unpacked.write_head, 7936);
-    assert_eq!(unpacked.write_seq, 22531);
+    assert_eq!(unpacked.write_sequence, 22531);
     assert_eq!(unpacked.buffer_length, 480000);
 }
 
@@ -150,9 +150,9 @@ fn flow_ring_bins_and_slices() {
     flow.write_frames(&first_channel, &second_channel);
     flow.write_frames(&first_channel[..1000], &second_channel[..1000]); // It wraps: head 4000 -> 200.
     assert_eq!(flow.write_head(), 200);
-    assert_eq!(flow.write_seq(), 2);
+    assert_eq!(flow.write_sequence(), 2);
     let header = flow.header();
-    assert_eq!((header.write_head, header.write_seq), (200, 2));
+    assert_eq!((header.write_head, header.write_sequence), (200, 2));
 
     // A planar read at the ring end: frames 4790..4810 -> ch0[790..800] of the 2nd write, then ch0[800..810].
     let planar = flow.read_planar(4790, 20);
@@ -353,7 +353,7 @@ fn the_write_head_is_phase_locked_to_tai() {
     flow.set_clock_locked(true);
     let silence = vec![0.0f64; 480];
     flow.write_frames(&silence, &silence);
-    let now = clock_position(current_tai_ns(), 48000, 480_000);
+    let now = clock_position(current_tai_nanoseconds(), 48000, 480_000);
     let offset = (flow.write_head() as i64 - now as i64).rem_euclid(480_000);
     assert!(offset.min(480_000 - offset) < 2400, "head {} vs clock {}", flow.write_head(), now);
 }
@@ -397,7 +397,7 @@ fn external_flow_head_and_wrapping_planar_reads() {
     let flow = test_engine.external_flow(CBC_ID).expect("external flow");
     assert_eq!((flow.channel_count, flow.sample_rate, flow.quantum, flow.buffer_length), (2, 44100, 480, 1000));
     assert_eq!((flow.label.as_str(), flow.domain_id.as_str()), ("clip-player-audio", "CBC"));
-    assert_eq!(flow.dir, flow_folder);
+    assert_eq!(flow.folder, flow_folder);
     assert_eq!(flow.write_head(), Some(250)); // Absolute 7250 modulo 1000.
 
     // A plain read.
@@ -545,14 +545,14 @@ fn levels_of_an_unborn_flow_of_another_process_want_its_ring() {
     // The writer is another process: its flows are not this engine's. A listing (WBS_RINGS_LISTED) has only
     // flow_def.json with "unborn": true.
     let other = wbs_mxl::MxlFlow::new(&base, domain, "wbs-other-unborn", "OTHER", 48000, 2, 4800, 256, "generator");
-    let mut definition = other.flow_def();
+    let mut definition = other.flow_definition();
     definition["unborn"] = serde_json::Value::Bool(true);
-    fs::create_dir_all(other.flow_dir()).unwrap();
+    fs::create_dir_all(other.flow_folder()).unwrap();
     // (A test build may make every ring at once, WBS_RINGS_EAGER / unlocked-clock: take them away again.)
     for file_name in ["ring.header", "ring.data"] {
-        let _ = fs::remove_file(Path::new(&other.flow_dir()).join(file_name));
+        let _ = fs::remove_file(Path::new(&other.flow_folder()).join(file_name));
     }
-    fs::write(Path::new(&other.flow_dir()).join("flow_def.json"), serde_json::to_vec(&definition).unwrap()).unwrap();
+    fs::write(Path::new(&other.flow_folder()).join("flow_def.json"), serde_json::to_vec(&definition).unwrap()).unwrap();
     // A born ring of another process: read as it is, no ask.
     let born = wbs_mxl::MxlFlow::new(&base, domain, "wbs-other-born", "BORN", 48000, 2, 4800, 256, "generator");
     born.birth();
@@ -634,7 +634,7 @@ fn a_level_change_of_another_process_shows_within_100_milliseconds() {
     // A writer that stopped is silent after 1 second, not its last level for ever. A meter of it is still a reader:
     // its place reads the mark and starts again.
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    let mark = Path::new(writer_flow.flow_dir()).join("read.stamp");
+    let mark = Path::new(writer_flow.flow_folder()).join("read.stamp");
     let _ = fs::remove_file(&mark);
     assert!(peak(&test_engine) <= -120.0, "a stopped writer reads silent ({})", peak(&test_engine));
     assert!(mark.exists(), "a meter read of a stopped writer marks the flow");

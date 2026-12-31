@@ -4,7 +4,7 @@
 //! Why a separate file: to make the bytes of a packet is one job, apart from the pacing (sender.rs) and the
 //! announcer (sap.rs). The tests check each packet.
 
-use crate::{fnv, host_v4, ttl, PAYLOAD_TYPE};
+use crate::{fnv, host_ip_version_4, ttl, PAYLOAD_TYPE};
 use socket2::{Domain, Protocol, Socket, Type};
 
 /// Gives the SAP message id hash: the hash of the flow with the version in it.
@@ -21,7 +21,7 @@ pub fn sap_packet(flow_id: &str, version: u32, sdp: &str, delete: bool) -> Vec<u
     packet.push(if delete { 0x24 } else { 0x20 }); // V=1, A=0, R=0, T=delete, E=0, C=0.
     packet.push(0); // The authentication length.
     packet.extend_from_slice(&message_identifier_hash(flow_id, version).to_be_bytes());
-    packet.extend_from_slice(&host_v4().octets());
+    packet.extend_from_slice(&host_ip_version_4().octets());
     packet.extend_from_slice(b"application/sdp\0");
     packet.extend_from_slice(sdp.as_bytes());
     packet
@@ -61,7 +61,7 @@ pub(crate) fn multicast_socket() -> std::io::Result<Socket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_multicast_ttl_v4(ttl())?;
     socket.set_multicast_loop_v4(true)?; // Our own SAP listener and the local receivers hear it.
-    let host = host_v4();
+    let host = host_ip_version_4();
     if !host.is_loopback() {
         let _ = socket.set_multicast_if_v4(&host);
     }

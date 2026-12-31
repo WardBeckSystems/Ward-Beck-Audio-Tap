@@ -53,7 +53,7 @@ fn writers() -> &'static Mutex<HashMap<String, DataWriter>> {
 
 /// Gives the folder of the data domain under the MXL root. Why: the writers make their flows there.
 fn data_domain() -> PathBuf {
-    PathBuf::from(wbs_common::shm_base()).join(DATA_DOMAIN_FOLDER)
+    PathBuf::from(wbs_common::shared_memory_base()).join(DATA_DOMAIN_FOLDER)
 }
 
 /// Gives the flow definition of an ANC data flow (NMOS (Networked Media Open Specifications) Flow, as the SDK's lib/tests/data/data_flow.json).
@@ -97,7 +97,7 @@ pub(crate) fn write_in(domain: &Path, key: &str, label: &str, grain: &[u8]) -> R
             .create_flow_writer(&definition.to_string(), None)
             .and_then(|(flow_writer, _, _)| flow_writer.to_grain_writer())
             .map_err(|error| format!("cannot make the data flow {id}: {error}"))?;
-        wbs_log::info("MXL", &format!("MXL data flow: {label} → {id} ({})", domain.display()));
+        wbs_log::information("MXL", &format!("MXL data flow: {label} → {id} ({})", domain.display()));
         writers_by_key.insert(writer_key.clone(), DataWriter { id, label: label.to_string(), writer, instance_handle, last: 0, grains: 0 });
     }
     let data_writer = writers_by_key.get_mut(&writer_key).ok_or("no writer")?;
@@ -128,7 +128,7 @@ pub fn written() -> Value {
 /// Gives the ANC data flows (media_type video/smpte291) under the MXL root, at most three levels down:
 /// [{id, label, domain}]. It reads only the flow_def.json files. Why: `services::MxlSdk::data_flows`.
 pub fn data_flows() -> Vec<Value> {
-    flows_under(Path::new(&wbs_common::shm_base()))
+    flows_under(Path::new(&wbs_common::shared_memory_base()))
 }
 
 /// Gives the ANC data flows under `root` (see `data_flows`). Why: the test looks in a folder of its own.

@@ -246,7 +246,7 @@ pub fn master_sync() {
             if let Ok(parameters_response) = call("GET", &format!("/__rack/to/{rack}/params?from={from}"), Vec::new(), b"") {
                 let parameters = parameters_response.json();
                 let count = parameters["count"].as_u64().unwrap_or(0) as usize;
-                let list: Vec<wbs_plugin::params::Param> = parameters["params"].as_array().map(|declared| declared.iter().filter_map(wbs_plugin::params::Param::from_json).collect()).unwrap_or_default();
+                let list: Vec<wbs_plugin::params::Parameter> = parameters["params"].as_array().map(|declared| declared.iter().filter_map(wbs_plugin::params::Parameter::from_json).collect()).unwrap_or_default();
                 if !list.is_empty() {
                     wbs_plugin::params::declare(list);
                 }
@@ -254,7 +254,7 @@ pub fn master_sync() {
             }
         }
         if added > 0 && master {
-            wbs_log::info("processes", &format!("master: {added} plugins of other processes listed"));
+            wbs_log::information("processes", &format!("master: {added} plugins of other processes listed"));
         }
         if !master && all_up {
             return;

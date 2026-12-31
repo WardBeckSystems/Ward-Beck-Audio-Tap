@@ -8,8 +8,8 @@
 use crate::{catalog, Tsig};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
-use wbs_plugin::params::Param;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::params::Parameter;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The one controller of the Tap, its settings in tsig.json beside the Tap log.
@@ -48,7 +48,7 @@ impl Plugin for TsigPlugin {
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/tsig").then(|| {
-            loads_obj(body).and_then(|fields| tsig().post(&fields, &|| wbs_plugin::services::mxl().scan_all_domains())).map(|answer| json_reply(&answer))
+            loads_object(body).and_then(|fields| tsig().post(&fields, &|| wbs_plugin::services::mxl().scan_all_domains())).map(|answer| json_reply(&answer))
         })
     }
     fn check(&self) -> Result<String, String> {
@@ -68,29 +68,29 @@ pub fn plug() {
 /// kind, where GET /api/tsig holds it and how POST /api/tsig sets it.
 ///
 /// Why: XTM (Ward-Beck XTM console) #185: "each control is an IS-12 parameter of its Tap plugin; each lamp an IS-07 tally".
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     const MODULE: &str = "tsig";
     const API_PATH: &str = "/api/tsig";
     let write_body = |section: &str, field: &str| format!(r#"{{"{section}": {{"{field}": $v}}}}"#);
     vec![
-        Param::options(MODULE, "tsig/tsg/pattern", "X765 TSG · PATTERN", &catalog::pattern_ids()).read(API_PATH, "/tsg/pattern").write(API_PATH, write_body("tsg", "pattern")).on_air(),
-        Param::text(MODULE, "tsig/tsg/ident", "X765 TSG · IDENT").read(API_PATH, "/tsg/ident").write(API_PATH, write_body("tsg", "ident")).on_air(),
-        Param::boolean(MODULE, "tsig/tsg/on_air", "X765 TSG · ON AIR").read(API_PATH, "/tsg/on_air").write(API_PATH, write_body("tsg", "on_air")).on_air(),
-        Param::options(MODULE, "tsig/tsg/output", "X765 TSG · OUTPUT", &["1", "2"]).read(API_PATH, "/tsg/output").write(API_PATH, write_body("tsg", "output")),
-        Param::options(MODULE, "tsig/player/output", "X766 TEST PLAYER · OUTPUT", &["1", "2"]).read(API_PATH, "/player/output").write(API_PATH, write_body("player", "output")),
-        Param::options(MODULE, "tsig/player/format", "X766 TEST PLAYER · FORMAT", &catalog::FORMATS).read(API_PATH, "/player/format").write(API_PATH, write_body("player", "format")).on_air(),
-        Param::options(MODULE, "tsig/player/audio_channels", "X766 TEST PLAYER · AUDIO CH", &catalog::AUDIO_CHANNELS).read(API_PATH, "/player/audio_channels").write(API_PATH, write_body("player", "audio_channels")).on_air(),
-        Param::text(MODULE, "tsig/player/clip", "X766 TEST PLAYER · CLIP").read(API_PATH, "/player/clip").write(API_PATH, write_body("player", "clip")).on_air(),
-        Param::boolean(MODULE, "tsig/player/play", "X766 TEST PLAYER · PLAY").read(API_PATH, "/player/playing").write(API_PATH, write_body("player", "play")).on_air(),
-        Param::boolean(MODULE, "tsig/player/loop", "X766 TEST PLAYER · LOOP").read(API_PATH, "/player/loop").write(API_PATH, write_body("player", "loop")),
-        Param::boolean(MODULE, "tsig/avgen/generate", "X767 AV SYNC GEN · GENERATE").read(API_PATH, "/avgen/generate").write(API_PATH, write_body("avgen", "generate")).on_air(),
-        Param::number(MODULE, "tsig/avgen/offset_ms", "X767 AV SYNC GEN · OFFSET", -500.0, 500.0, "ms", 1.0).read(API_PATH, "/avgen/offset_ms").write(API_PATH, write_body("avgen", "offset_ms")).on_air(),
-        Param::boolean(MODULE, "tsig/avgen/muted", "X767 AV SYNC GEN · MUTE").read(API_PATH, "/avgen/muted").write(API_PATH, write_body("avgen", "muted")).on_air(),
-        Param::options(MODULE, "tsig/avgen/format", "X767 AV SYNC GEN · FORMAT", &catalog::AV_FORMATS).read(API_PATH, "/avgen/format"),
-        Param::text(MODULE, "tsig/avana/source", "X768 AV SYNC ANALYZER · ANALYZE").read(API_PATH, "/avana/source").write(API_PATH, write_body("avana", "source")),
-        Param::number(MODULE, "tsig/avana/offset_ms", "X768 AV SYNC ANALYZER · OFFSET", -1000.0, 1000.0, "ms", 0.1).read(API_PATH, "/avana/offset_ms"),
-        Param::number(MODULE, "tsig/avana/latency_ms", "X768 AV SYNC ANALYZER · LATENCY", -1000.0, 10000.0, "ms", 0.1).read(API_PATH, "/avana/latency_ms"),
-        Param::options(MODULE, "tsig/avana/grade", "X768 AV SYNC ANALYZER · GRADE", &["pass", "warn", "fail", "invalid", "off"]).read(API_PATH, "/avana/grade"),
-        Param::boolean(MODULE, "tsig/avana/pass", "X768 AV SYNC ANALYZER · PASS").read(API_PATH, "/avana/pass"),
+        Parameter::options(MODULE, "tsig/tsg/pattern", "X765 TSG · PATTERN", &catalog::pattern_ids()).read(API_PATH, "/tsg/pattern").write(API_PATH, write_body("tsg", "pattern")).on_air(),
+        Parameter::text(MODULE, "tsig/tsg/ident", "X765 TSG · IDENT").read(API_PATH, "/tsg/ident").write(API_PATH, write_body("tsg", "ident")).on_air(),
+        Parameter::boolean(MODULE, "tsig/tsg/on_air", "X765 TSG · ON AIR").read(API_PATH, "/tsg/on_air").write(API_PATH, write_body("tsg", "on_air")).on_air(),
+        Parameter::options(MODULE, "tsig/tsg/output", "X765 TSG · OUTPUT", &["1", "2"]).read(API_PATH, "/tsg/output").write(API_PATH, write_body("tsg", "output")),
+        Parameter::options(MODULE, "tsig/player/output", "X766 TEST PLAYER · OUTPUT", &["1", "2"]).read(API_PATH, "/player/output").write(API_PATH, write_body("player", "output")),
+        Parameter::options(MODULE, "tsig/player/format", "X766 TEST PLAYER · FORMAT", &catalog::FORMATS).read(API_PATH, "/player/format").write(API_PATH, write_body("player", "format")).on_air(),
+        Parameter::options(MODULE, "tsig/player/audio_channels", "X766 TEST PLAYER · AUDIO CH", &catalog::AUDIO_CHANNELS).read(API_PATH, "/player/audio_channels").write(API_PATH, write_body("player", "audio_channels")).on_air(),
+        Parameter::text(MODULE, "tsig/player/clip", "X766 TEST PLAYER · CLIP").read(API_PATH, "/player/clip").write(API_PATH, write_body("player", "clip")).on_air(),
+        Parameter::boolean(MODULE, "tsig/player/play", "X766 TEST PLAYER · PLAY").read(API_PATH, "/player/playing").write(API_PATH, write_body("player", "play")).on_air(),
+        Parameter::boolean(MODULE, "tsig/player/loop", "X766 TEST PLAYER · LOOP").read(API_PATH, "/player/loop").write(API_PATH, write_body("player", "loop")),
+        Parameter::boolean(MODULE, "tsig/avgen/generate", "X767 AV SYNC GEN · GENERATE").read(API_PATH, "/avgen/generate").write(API_PATH, write_body("avgen", "generate")).on_air(),
+        Parameter::number(MODULE, "tsig/avgen/offset_ms", "X767 AV SYNC GEN · OFFSET", -500.0, 500.0, "ms", 1.0).read(API_PATH, "/avgen/offset_ms").write(API_PATH, write_body("avgen", "offset_ms")).on_air(),
+        Parameter::boolean(MODULE, "tsig/avgen/muted", "X767 AV SYNC GEN · MUTE").read(API_PATH, "/avgen/muted").write(API_PATH, write_body("avgen", "muted")).on_air(),
+        Parameter::options(MODULE, "tsig/avgen/format", "X767 AV SYNC GEN · FORMAT", &catalog::AV_FORMATS).read(API_PATH, "/avgen/format"),
+        Parameter::text(MODULE, "tsig/avana/source", "X768 AV SYNC ANALYZER · ANALYZE").read(API_PATH, "/avana/source").write(API_PATH, write_body("avana", "source")),
+        Parameter::number(MODULE, "tsig/avana/offset_ms", "X768 AV SYNC ANALYZER · OFFSET", -1000.0, 1000.0, "ms", 0.1).read(API_PATH, "/avana/offset_ms"),
+        Parameter::number(MODULE, "tsig/avana/latency_ms", "X768 AV SYNC ANALYZER · LATENCY", -1000.0, 10000.0, "ms", 0.1).read(API_PATH, "/avana/latency_ms"),
+        Parameter::options(MODULE, "tsig/avana/grade", "X768 AV SYNC ANALYZER · GRADE", &["pass", "warn", "fail", "invalid", "off"]).read(API_PATH, "/avana/grade"),
+        Parameter::boolean(MODULE, "tsig/avana/pass", "X768 AV SYNC ANALYZER · PASS").read(API_PATH, "/avana/pass"),
     ]
 }

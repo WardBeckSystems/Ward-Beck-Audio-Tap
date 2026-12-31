@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use wbs_generators::shepard::{Direction, Shepard, LEVEL_RANGE, OCTAVE_S_RANGE, VOICES};
+use wbs_generators::shepard::{Direction, Shepard, LEVEL_RANGE, OCTAVE_SECONDS_RANGE, VOICES};
 
-use super::{current_tai_ns, sleep_until, MxlFlow};
+use super::{current_tai_nanoseconds, sleep_until, MxlFlow};
 
 /// The two generators: (the name in the API, the flow id, the label, the direction). Why: the one list of both.
 const BOTH: [(&str, &str, &str, Direction); 2] = [
@@ -58,7 +58,7 @@ impl ShepardSettings {
             Some(value) => value.as_f64().map(|number| number.clamp(lowest, highest)).ok_or_else(|| format!("{key}: a number")),
         };
         self.level_decibels = number_in("level_db", LEVEL_RANGE, self.level_decibels)?;
-        self.octave_seconds = number_in("octave_s", OCTAVE_S_RANGE, self.octave_seconds)?;
+        self.octave_seconds = number_in("octave_s", OCTAVE_SECONDS_RANGE, self.octave_seconds)?;
         match fields.get("active") {
             None | Some(Value::Null) => {}
             Some(Value::Bool(active)) => self.active = *active,
@@ -280,7 +280,7 @@ impl ShepardOutput {
     fn worker(&self) {
         let settings = *self.settings.lock().unwrap();
         let mut synthesizer = Shepard::new(RATE, BOTH[self.generator_index].3, settings.level_decibels, settings.octave_seconds);
-        synthesizer.set_position(((current_tai_ns() as u128 * RATE as u128) / 1_000_000_000u128) as u64);
+        synthesizer.set_position(((current_tai_nanoseconds() as u128 * RATE as u128) / 1_000_000_000u128) as u64);
         let mut voice_buffers = vec![vec![0.0f64; QUANTUM]; VOICES];
         let interval = QUANTUM as f64 / RATE as f64;
         let mut start = Instant::now();

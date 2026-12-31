@@ -29,14 +29,14 @@ pub use volume::{parse_percent, set_system_volume, system_volume};
 
 use serde_json::{json, Value};
 
-use wbs_common::pactl::{run_cmd, run_mutating};
+use wbs_common::pactl::{run_command, run_mutating};
 
 /// The mark in the arguments of each link made here. Why: the teardown removes it and `apply_routes` leaves it.
 const MARK: &str = "sink_input_properties=media.name=wbs_hwout";
 
 /// Gives the JSON (JavaScript Object Notation) list of `pactl -f json list <what>`, or an empty list. Why: the scan reads the sinks and sources.
 fn pactl_json(what: &str) -> Vec<Value> {
-    let (code, out, _) = run_cmd(&["pactl", "-f", "json", "list", what]);
+    let (code, out, _) = run_command(&["pactl", "-f", "json", "list", what]);
     if code != 0 {
         return Vec::new();
     }
@@ -109,7 +109,7 @@ fn sync_links(loopback_rows: &[(String, String, String, bool)]) {
 /// Scans the sinks, the sources and the loopbacks, and gives GET /api/hw. It also refreshes the card cache.
 /// Why: the hardware grid of the XTM (Ward-Beck XTM console) shows it.
 pub fn status() -> Value {
-    let default_sink = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    let default_sink = run_command(&["pactl", "get-default-sink"]).1.trim().to_string();
     let outputs: Vec<Value> = pactl_json("sinks")
         .iter()
         .filter(|sink| !string_field(sink, "name").starts_with("wbs_"))
@@ -146,7 +146,7 @@ pub fn status() -> Value {
         let (card, card_name) = card(&source);
         sources.push(json!({"name": name, "label": string_field(&source, "description"), "card": card, "card_name": card_name, "kind": "input"}));
     }
-    let module_list = run_cmd(&["pactl", "list", "short", "modules"]).1;
+    let module_list = run_command(&["pactl", "list", "short", "modules"]).1;
     let loopback_rows = loopbacks(&module_list);
     sync_links(&loopback_rows);
     let links: Vec<Value> = loopback_rows
@@ -164,7 +164,7 @@ pub fn set(source: &str, sink: &str, on: bool) -> Result<Value, String> {
     if !ok(source) || !ok(sink) {
         return Err("bad source or sink name".into());
     }
-    let module_list = run_cmd(&["pactl", "list", "short", "modules"]).1;
+    let module_list = run_command(&["pactl", "list", "short", "modules"]).1;
     let existing: Vec<String> = loopbacks(&module_list)
         .into_iter()
         .filter(|(_, loopback_source, loopback_sink, _)| loopback_source == source && loopback_sink == sink)

@@ -70,15 +70,15 @@ fn is12_device(plugin: &str, parameters: &[Entry]) -> wbs_nmos_model::model::Dev
     let endpoints = wbs_plugin::plugins().into_iter().find(|found| found.name() == plugin).filter(|_| wbs_plugin::endpoints_served(plugin)).map(|found| found.endpoints()).unwrap_or_default();
     let paths: Vec<(&str, bool, bool)> = endpoints.iter().map(|endpoint| (endpoint.path.as_str(), endpoint.get, endpoint.post)).collect();
     let mut device = wbs_nmos_model::model::Device::new(plugin, "uuid", "serial", "version", &paths);
-    let of_plugin: Vec<wbs_plugin::params::Param> = parameters.iter().map(|entry| entry.param.clone()).collect();
-    device.add_params(&of_plugin);
+    let of_plugin: Vec<wbs_plugin::params::Parameter> = parameters.iter().map(|entry| entry.param.clone()).collect();
+    device.add_parameters(&of_plugin);
     device
 }
 
 /// Gives the paths of the parameter objects of an IS-12 device, with their object ids (oid).
 fn is12_paths(device: &wbs_nmos_model::model::Device) -> BTreeMap<String, u32> {
     device
-        .objs
+        .objects
         .values()
         .filter_map(|object| match &object.kind {
             wbs_nmos_model::model::Kind::Param(parameter) => Some((parameter.path.clone(), object.oid)),

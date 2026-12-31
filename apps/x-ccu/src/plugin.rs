@@ -4,7 +4,7 @@
 //! Why a separate file: the connection to the host is one job, apart from the CCU (lib.rs). The host calls `plug`.
 
 use crate::model::{CAMS, CONTROLS, RCPS, SCENES, SWITCHES};
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The CCU's plugin. Why: the host finds the routes, the devices and the start through the `Plugin` trait.
@@ -41,37 +41,37 @@ pub fn plug() {
 /// its CAM. Paths `ccu/<cam>/<key>`, `ccu/rcp/<a|b>/cam`.
 ///
 /// Why: issue #185: each control an IS-12 parameter (and so an IS-07 tally, a LOGIC block, an API (Application Programming Interface) card row).
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     let mut parameters = Vec::new();
     for camera in 1..=CAMS {
         let index = camera - 1;
         for control in CONTROLS {
             parameters.push(
-                Param::number("ccu", format!("ccu/{camera}/{}", control.key), format!("CCU CAM {camera} · {}", control.label), control.minimum, control.maximum, control.unit, control.step)
+                Parameter::number("ccu", format!("ccu/{camera}/{}", control.key), format!("CCU CAM {camera} · {}", control.label), control.minimum, control.maximum, control.unit, control.step)
                     .read("/api/ccu", format!("/cams/{index}/paint/{}", control.key))
                     .write("/api/ccu", format!(r#"{{"cam": {camera}, "set": {{"{}": $v}}}}"#, control.key)),
             );
         }
         for (key, label) in SWITCHES {
             parameters.push(
-                Param::boolean("ccu", format!("ccu/{camera}/{key}"), format!("CCU CAM {camera} · {label}"))
+                Parameter::boolean("ccu", format!("ccu/{camera}/{key}"), format!("CCU CAM {camera} · {label}"))
                     .read("/api/ccu", format!("/cams/{index}/paint/{key}"))
                     .write("/api/ccu", format!(r#"{{"cam": {camera}, "set": {{"{key}": $v}}}}"#)),
             );
         }
-        parameters.push(Param::action("ccu", format!("ccu/{camera}/auto_wb"), format!("CCU CAM {camera} · AUTO WB")).write("/api/ccu", format!(r#"{{"cam": {camera}, "auto_wb": true}}"#)));
+        parameters.push(Parameter::action("ccu", format!("ccu/{camera}/auto_wb"), format!("CCU CAM {camera} · AUTO WB")).write("/api/ccu", format!(r#"{{"cam": {camera}, "auto_wb": true}}"#)));
         for scene in 1..=SCENES {
-            parameters.push(Param::action("ccu", format!("ccu/{camera}/scene/{scene}/recall"), format!("CCU CAM {camera} · SCENE {scene}")).write("/api/ccu", format!(r#"{{"cam": {camera}, "scene": {scene}}}"#)));
+            parameters.push(Parameter::action("ccu", format!("ccu/{camera}/scene/{scene}/recall"), format!("CCU CAM {camera} · SCENE {scene}")).write("/api/ccu", format!(r#"{{"cam": {camera}, "scene": {scene}}}"#)));
             parameters.push(
-                Param::action("ccu", format!("ccu/{camera}/scene/{scene}/store"), format!("CCU CAM {camera} · SCENE {scene} STORE"))
+                Parameter::action("ccu", format!("ccu/{camera}/scene/{scene}/store"), format!("CCU CAM {camera} · SCENE {scene} STORE"))
                     .write("/api/ccu", format!(r#"{{"cam": {camera}, "scene": {scene}, "store": true}}"#)),
             );
         }
-        parameters.push(Param::text("ccu", format!("ccu/{camera}/name"), format!("CCU CAM {camera} · NAME")).read("/api/ccu", format!("/cams/{index}/name")).write("/api/ccu", format!(r#"{{"cam": {camera}, "name": $v}}"#)));
+        parameters.push(Parameter::text("ccu", format!("ccu/{camera}/name"), format!("CCU CAM {camera} · NAME")).read("/api/ccu", format!("/cams/{index}/name")).write("/api/ccu", format!(r#"{{"cam": {camera}, "name": $v}}"#)));
     }
     for (index, panel) in RCPS.iter().enumerate() {
         parameters.push(
-            Param::number("ccu", format!("ccu/rcp/{}/cam", panel.to_lowercase()), format!("CCU RCP {panel} · CAM"), 1.0, CAMS as f64, "", 1.0)
+            Parameter::number("ccu", format!("ccu/rcp/{}/cam", panel.to_lowercase()), format!("CCU RCP {panel} · CAM"), 1.0, CAMS as f64, "", 1.0)
                 .read("/api/ccu", format!("/rcps/{index}/cam"))
                 .write("/api/ccu", format!(r#"{{"rcp": "{panel}", "pick": $v}}"#)),
         );

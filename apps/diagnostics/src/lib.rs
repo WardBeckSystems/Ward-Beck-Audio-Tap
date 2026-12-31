@@ -86,7 +86,7 @@ fn capabilities() -> Value {
         return Value::Null;
     }
     let executable = std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default();
-    json!(util::run_cmd(&["getcap", &executable], std::time::Duration::from_secs(2)).unwrap_or_default().trim())
+    json!(util::run_command(&["getcap", &executable], std::time::Duration::from_secs(2)).unwrap_or_default().trim())
 }
 
 /// Gives GET /api/diagnostics: the Tap, the profile, the tools, the capabilities, the sound server, the clients, PTP,
@@ -108,7 +108,7 @@ pub fn report() -> Value {
     let ptp = &aoip["ptp"];
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| util::run_cmd(&["hostname"], std::time::Duration::from_secs(2)).unwrap_or_default().trim().to_string());
+        .unwrap_or_else(|_| util::run_command(&["hostname"], std::time::Duration::from_secs(2)).unwrap_or_default().trim().to_string());
     let mut report = json!({
         "tap": {
             "version": env!("CARGO_PKG_VERSION"),
@@ -120,7 +120,7 @@ pub fn report() -> Value {
             "exe": std::env::current_exe().map(|path| path.display().to_string()).unwrap_or_default(),
             "log_file": wbs_log::log_path().display().to_string(),
             "audio_backend": audio_backend(),
-            "shm_base": util::shm_base(),
+            "shm_base": util::shared_memory_base(),
             "features": services::aoip().features(),
             "site": util::site::json(),
             "tap_page": util::tap_page::source(),
@@ -169,7 +169,7 @@ pub fn bundle() -> String {
 /// Why: a log from a tester then starts with the version, the operating system, the port and the missing tools.
 pub fn startup_banner() {
     mark_start();
-    let log = |line: &str| wbs_log::info("start", line);
+    let log = |line: &str| wbs_log::information("start", line);
     log(&format!(
         "Ward-Beck Audio Tap {} on {} {} · port {} · audio: {}",
         env!("CARGO_PKG_VERSION"),
@@ -179,7 +179,7 @@ pub fn startup_banner() {
         audio_backend()
     ));
     log(&format!("log file: {}", wbs_log::log_path().display()));
-    log(&format!("MXL shared memory: {}", util::shm_base()));
+    log(&format!("MXL shared memory: {}", util::shared_memory_base()));
     if let Value::Object(found_tools) = tools() {
         let missing: Vec<&String> = found_tools.iter().filter(|(_, found)| *found == &json!(false)).map(|(tool_name, _)| tool_name).collect();
         let found: Vec<&String> = found_tools.iter().filter(|(_, found)| *found == &json!(true)).map(|(tool_name, _)| tool_name).collect();

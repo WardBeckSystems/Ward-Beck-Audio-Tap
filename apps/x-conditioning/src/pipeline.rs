@@ -118,7 +118,7 @@ pub fn sink_arguments(source: &Flow, flow_id: &str, label: &str) -> Vec<String> 
 /// Every video flow under the MXL root, to four folders down, by label.
 pub fn flows() -> Vec<Flow> {
     let mut flows = Vec::new();
-    let mut folders = vec![(PathBuf::from(wbs_common::shm_base()), 0)];
+    let mut folders = vec![(PathBuf::from(wbs_common::shared_memory_base()), 0)];
     while let Some((folder, depth)) = folders.pop() {
         for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -280,7 +280,7 @@ impl Runner {
                 self.running = arguments.to_vec();
                 self.source_made = made(source);
                 self.still = 0;
-                wbs_log::info("conditioning", &format!("{}: started", self.name));
+                wbs_log::information("conditioning", &format!("{}: started", self.name));
             }
             Err(error) => self.fault = format!("NOT STARTED: {error}"),
         }

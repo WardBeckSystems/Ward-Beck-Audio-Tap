@@ -317,25 +317,25 @@ pub fn internal(connection: &mut Connection, request: Request, path: &str, query
             }
         }
         "/__rack/hop" => {
-            let flow = wbs_plugin::reply::qs_first(query, "flow").unwrap_or_default();
+            let flow = wbs_plugin::reply::query_value(query, "flow").unwrap_or_default();
             json(connection, &request, 200, &hop(&flow, from.as_deref()))
         }
         "/__rack/wake" => {
-            let rack = wbs_plugin::reply::qs_first(query, "rack").unwrap_or_default();
+            let rack = wbs_plugin::reply::query_value(query, "rack").unwrap_or_default();
             match super::supervisor::wake(&rack) {
                 Ok(started) => json(connection, &request, 200, &serde_json::json!({"rack": rack, "running": true, "started": started})),
                 Err(wake_error) => json(connection, &request, 409, &serde_json::json!({"rack": rack, "running": false, "error": wake_error})),
             }
         }
         "/__rack/sleep" => {
-            let rack = wbs_plugin::reply::qs_first(query, "rack").unwrap_or_default();
+            let rack = wbs_plugin::reply::query_value(query, "rack").unwrap_or_default();
             match super::supervisor::sleep(&rack) {
                 Ok(stopped) => json(connection, &request, 200, &serde_json::json!({"rack": rack, "stopped": stopped})),
                 Err(sleep_error) => json(connection, &request, 409, &serde_json::json!({"rack": rack, "error": sleep_error})),
             }
         }
         "/__rack/birth" => {
-            let flow = wbs_plugin::reply::qs_first(query, "flow").unwrap_or_default();
+            let flow = wbs_plugin::reply::query_value(query, "flow").unwrap_or_default();
             json(connection, &request, 200, &queue_birth(flow, from))
         }
         "/__rack/svc" => {
@@ -417,7 +417,7 @@ fn birth_lane() -> &'static SyncSender<(String, Option<String>)> {
                 let born = birth(&flow, from.as_deref());
                 births_in_flight().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&flow);
                 if search_start.elapsed() > Duration::from_secs(1) {
-                    wbs_log::info("processes", &format!("birth of {flow}: {} after {} ms", born["born"].as_str().unwrap_or("no writer"), search_start.elapsed().as_millis()));
+                    wbs_log::information("processes", &format!("birth of {flow}: {} after {} ms", born["born"].as_str().unwrap_or("no writer"), search_start.elapsed().as_millis()));
                 }
             });
         }
@@ -484,7 +484,7 @@ fn tally_birth_ask(flow: &str, from: Option<&str>) {
     tally.logged = Some(now);
     let line = birth_line(&tally);
     drop(tally);
-    wbs_log::info("processes", &line);
+    wbs_log::information("processes", &line);
 }
 
 /// Gives the tally line: the asks, the flows, the most asked flow with its askers, and the worst 2 second window.
@@ -609,8 +609,8 @@ pub fn pulse() {
         }
         if now_held != held {
             match &now_held {
-                Some(holder) => wbs_log::info("processes", &format!("all buckets awake: held by {holder}")),
-                None => wbs_log::info("processes", "no bucket holds the Tap awake"),
+                Some(holder) => wbs_log::information("processes", &format!("all buckets awake: held by {holder}")),
+                None => wbs_log::information("processes", "no bucket holds the Tap awake"),
             }
         }
         held = now_held;

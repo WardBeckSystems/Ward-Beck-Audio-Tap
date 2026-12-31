@@ -13,7 +13,7 @@ pub(crate) fn pattern_words(pair: &Pair8) -> String {
         "sweep" => "Sweep 20 Hz-20 kHz".into(),
         "sweepdown" => "Sweep 20 kHz-20 Hz".into(),
         "sweeplin" => "Linear sweep 20 Hz-20 kHz".into(),
-        "tone" => format!("Tone {} Hz", pair.tone_hz),
+        "tone" => format!("Tone {} Hz", pair.tone_hertz),
         "pink" => "Pink noise".into(),
         "white" => "White noise".into(),
         "brown" => "Brown noise".into(),
@@ -52,8 +52,8 @@ pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -
         let (first_channel, second_channel) = (2 * (channel_index / 2) + 1, 2 * (channel_index / 2) + 2);
         let side = if channels == 1 { "" } else if channel_index % 2 == 0 { " A" } else { " B" };
         let pair_label = if channels == 1 { "AES 1".to_string() } else { format!("AES {first_channel}/{second_channel}") };
-        let level = pair_settings.level_db.map(|level_decibels| format!("{level_decibels} dBFS")).unwrap_or_else(|| "Off".into());
-        let second_of_pair_words = match pair_settings.ch_b.as_str() {
+        let level = pair_settings.level_decibels.map(|level_decibels| format!("{level_decibels} dBFS")).unwrap_or_else(|| "Off".into());
+        let second_of_pair_words = match pair_settings.second_channel.as_str() {
             "same" => "same as A",
             "cycle" => "cycle",
             "invert" => "Ø 180°",
@@ -61,7 +61,7 @@ pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -
             other => other,
         };
         let what = pattern_words(pair_settings);
-        let mut information = if pair_settings.level_db.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
+        let mut information = if pair_settings.level_decibels.is_none() { format!("{what}, level Off") } else { format!("{what} at {level}") };
         if channel_index % 2 == 1 {
             information.push_str(&format!(", channel B {second_of_pair_words}"));
         }
@@ -72,7 +72,7 @@ pub(crate) fn describe_pairs(source: String, channels: usize, pairs: &[Pair8]) -
             information,
             params: format!(
                 "Pattern={}; Level={}; Tone={} Hz; ChB={}; Fault={}",
-                pair_settings.pattern, level, pair_settings.tone_hz, pair_settings.ch_b, pair_settings.fault
+                pair_settings.pattern, level, pair_settings.tone_hertz, pair_settings.second_channel, pair_settings.fault
             ),
         });
     }

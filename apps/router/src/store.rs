@@ -23,7 +23,7 @@ pub(crate) fn save() {
     let saved: Vec<Value> = locked.outputs.iter().enumerate().map(|(index, output)| { let (kind, number) = destination_kind(index + 1); json!({"kind": kind, "n": number, "inputs": output.inputs, "label": output.label, "gain_decibels": output.gain_decibels}) }).collect();
     drop(locked);
     if let Err(error) = std::fs::write(file(), serde_json::to_string_pretty(&json!({"outputs": saved})).unwrap_or_default()) {
-        wbs_log::info("router", &format!("router.json not saved: {error}"));
+        wbs_log::information("router", &format!("router.json not saved: {error}"));
     }
 }
 

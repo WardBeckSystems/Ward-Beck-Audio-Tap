@@ -26,7 +26,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use wbs_common as util;
-use wbs_generators::arpeggio::{ArpSynth, Note, Song, Wave, BARS, OCTAVES, PITCHES, STEPS, TRACKS};
+use wbs_generators::arpeggio::{ArpeggioSynthesizer, Note, Song, Wave, BARS, OCTAVES, PITCHES, STEPS, TRACKS};
 
 use super::{sleep_until, MxlFlow};
 
@@ -145,12 +145,12 @@ pub(crate) fn song_json(song: &Song) -> Value {
             let mut track_json = json!({
                 "name": track.name,
                 "wave": track.wave.name(),
-                "level_db": track.level_db,
-                "notes": track.notes.iter().map(|note| json!([note.step, note.len, note.pitch, (note.vel * 100.0).round() / 100.0])).collect::<Vec<_>>(),
+                "level_db": track.level_decibels,
+                "notes": track.notes.iter().map(|note| json!([note.step, note.length, note.pitch, (note.velocity * 100.0).round() / 100.0])).collect::<Vec<_>>(),
             });
             if track.wave.is_drum() {
-                track_json["tune_hz"] = json!(track.tune_hz);
-                track_json["decay_ms"] = json!(track.decay_ms);
+                track_json["tune_hz"] = json!(track.tune_hertz);
+                track_json["decay_ms"] = json!(track.decay_milliseconds);
             }
             track_json
         }).collect::<Vec<_>>(),
@@ -195,8 +195,8 @@ pub(crate) fn merge(song: &mut Song, fields: &Map<String, Value>) -> Result<(), 
                 track.set_drum(tune, decay);
                 match track_fields.get("level_db") {
                     None => {}
-                    Some(Value::Null) => track.level_db = None,
-                    Some(value) => track.level_db = Some(value.as_f64().ok_or_else(|| format!("tracks[{track_index}].level_db: number or null"))?.clamp(-60.0, 0.0)),
+                    Some(Value::Null) => track.level_decibels = None,
+                    Some(value) => track.level_decibels = Some(value.as_f64().ok_or_else(|| format!("tracks[{track_index}].level_db: number or null"))?.clamp(-60.0, 0.0)),
                 }
                 if let Some(notes_given) = track_fields.get("notes") {
                     let notes_given = notes_given.as_array().ok_or_else(|| format!("tracks[{track_index}].notes: a list"))?;
@@ -269,7 +269,7 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
         let mut state = arpeggio_output.state.lock().unwrap();
         let mut song = state.song.clone();
         if let Some(seed) = body.get("generate") {
-            let seed = seed.as_u64().unwrap_or_else(|| (util::now_f64() * 1000.0) as u64 % 1_000_000 + 1);
+            let seed = seed.as_u64().unwrap_or_else(|| (util::now_seconds() * 1000.0) as u64 % 1_000_000 + 1);
             song = Song::generate(seed);
         }
         if body.get("clear").and_then(|value| value.as_bool()) == Some(true) {
@@ -351,7 +351,7 @@ impl ArpeggioOutput {
             let state = self.state.lock().unwrap();
             (state.song.clone(), state.revision)
         };
-        let mut synthesizer = ArpSynth::new(song, RATE as f64);
+        let mut synthesizer = ArpeggioSynthesizer::new(song, RATE as f64);
         let mut channel_buffers: Vec<Vec<f64>> = Vec::new();
         let interval = QUANTUM as f64 / RATE as f64;
         let mut start = Instant::now();
@@ -396,11 +396,11 @@ pub fn describe(flow_id: &str) -> Option<wbs_plugin::services::FlowDescription> 
         .iter()
         .enumerate()
         .map(|(track_index, track)| {
-            let level = track.level_db.map(|level_decibels| format!("{level_decibels} dBFS")).unwrap_or_else(|| "muted".into());
+            let level = track.level_decibels.map(|level_decibels| format!("{level_decibels} dBFS")).unwrap_or_else(|| "muted".into());
             if track.wave.is_drum() {
                 let voice = track.wave.label();
-                let tune = if track.tune_hz >= 1000.0 { format!("{} kHz", (track.tune_hz / 100.0).round() / 10.0) } else { format!("{} Hz", track.tune_hz.round()) };
-                let decay = format!("{} ms", track.decay_ms.round());
+                let tune = if track.tune_hertz >= 1000.0 { format!("{} kHz", (track.tune_hertz / 100.0).round() / 10.0) } else { format!("{} Hz", track.tune_hertz.round()) };
+                let decay = format!("{} ms", track.decay_milliseconds.round());
                 let who = if track.name.eq_ignore_ascii_case(voice) { voice.to_string() } else { format!("{} ({voice})", track.name) };
                 return ChannelDescription {
                     label: track.name.clone(),
@@ -440,7 +440,7 @@ mod tests {
         assert_eq!((back.bpm, back.base_midi, back.seed), (song.bpm, song.base_midi, song.seed));
         assert!(merge(&mut back, json!({"tracks": [{"wave": "kazoo"}]}).as_object().unwrap()).is_err());
         merge(&mut back, json!({"tracks": [null, {"level_db": null}]}).as_object().unwrap()).unwrap();
-        assert_eq!(back.tracks[1].level_db, None);
+        assert_eq!(back.tracks[1].level_decibels, None);
     }
 
     /// Checks the drum fields and the load of a song saved before the drums. Why: old saves must still load.
@@ -448,8 +448,8 @@ mod tests {
     fn drums_read_back_and_old_songs_load() {
         let mut song = Song::generate(9);
         merge(&mut song, json!({"tracks": [null, null, null, null, {"tune_hz": 64, "decay_ms": 420}, {"wave": "hat_open"}]}).as_object().unwrap()).unwrap();
-        assert_eq!((song.tracks[4].tune_hz, song.tracks[4].decay_ms), (64.0, 420.0));
-        assert_eq!((song.tracks[5].wave, song.tracks[5].tune_hz), (Wave::HatOpen, 8000.0), "a new drum takes its defaults");
+        assert_eq!((song.tracks[4].tune_hertz, song.tracks[4].decay_milliseconds), (64.0, 420.0));
+        assert_eq!((song.tracks[5].wave, song.tracks[5].tune_hertz), (Wave::HatOpen, 8000.0), "a new drum takes its defaults");
         let song_value = song_json(&song);
         assert_eq!(song_value["tracks"][4]["tune_hz"], json!(64.0));
         assert!(song_value["tracks"][0].get("tune_hz").is_none(), "a tone has no tune");
@@ -468,7 +468,7 @@ mod tests {
             {"name": "Stabs", "wave": "saw", "level_db": -14.0, "notes": [[2, 1, 24, 0.6]]}]});
         let mut old_song = Song::empty();
         merge(&mut old_song, old.as_object().unwrap()).unwrap();
-        assert!(old_song.tracks.iter().all(|track| !track.wave.is_drum() && track.tune_hz == 0.0));
+        assert!(old_song.tracks.iter().all(|track| !track.wave.is_drum() && track.tune_hertz == 0.0));
         assert_eq!((old_song.tracks[4].name.as_str(), old_song.tracks[4].notes.len(), old_song.tracks[7].wave), ("Pad 5th", 1, Wave::Saw));
         assert!(merge(&mut old_song, json!({"tracks": [{"tune_hz": "high"}]}).as_object().unwrap()).is_err());
     }

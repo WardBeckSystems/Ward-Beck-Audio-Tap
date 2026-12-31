@@ -38,7 +38,7 @@ pub(crate) struct Sources<'a> {
 /// Gives the zip of this Tap. Why: the route of plugin.rs.
 pub fn support_zip() -> Result<Vec<u8>, String> {
     let log_file = wbs_log::log_path();
-    let configuration_file = wbs_common::profile::config_path();
+    let configuration_file = wbs_common::profile::configuration_path();
     zip_of(Sources {
         report: crate::report(),
         log_file: &log_file,

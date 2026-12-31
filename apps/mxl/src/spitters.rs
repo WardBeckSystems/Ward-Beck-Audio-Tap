@@ -407,9 +407,9 @@ impl SpitterOut {
 fn pair_json(pair: &Pair8) -> Value {
     json!({
         "pattern": pair.pattern,
-        "level_db": pair.level_db,
-        "tone_hz": pair.tone_hz,
-        "ch_b": pair.ch_b,
+        "level_db": pair.level_decibels,
+        "tone_hz": pair.tone_hertz,
+        "ch_b": pair.second_channel,
         "fault": pair.fault,
     })
 }
@@ -430,18 +430,18 @@ fn merge_pair(pair: &mut Pair8, fields: &Map<String, Value>) -> Result<(), Strin
         pair.pattern = text;
     }
     if let Some(text) = pick("ch_b", &SECOND_CHANNEL_MODES)? {
-        pair.ch_b = text;
+        pair.second_channel = text;
     }
     if let Some(text) = pick("fault", &FAULTS)? {
         pair.fault = text;
     }
     match fields.get("level_db") {
         None => {}
-        Some(Value::Null) => pair.level_db = None,
-        Some(value) => pair.level_db = Some(value.as_f64().ok_or("level_db: not a number or null")?.clamp(-100.0, 0.0)),
+        Some(Value::Null) => pair.level_decibels = None,
+        Some(value) => pair.level_decibels = Some(value.as_f64().ok_or("level_db: not a number or null")?.clamp(-100.0, 0.0)),
     }
     if let Some(value) = fields.get("tone_hz") {
-        pair.tone_hz = value.as_f64().ok_or("tone_hz: not a number")?.clamp(10.0, 20_000.0);
+        pair.tone_hertz = value.as_f64().ok_or("tone_hz: not a number")?.clamp(10.0, 20_000.0);
     }
     Ok(())
 }

@@ -34,7 +34,7 @@ use std::net::{TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 use wbs_tsl::{Colour, Display, Stream};
 
 pub const INPUTS: usize = 8;
@@ -435,21 +435,21 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
 }
 
 /// The parameters of one display. Why: "one IS-12 object for each display".
-fn parameters_of(key: Key) -> Vec<Param> {
+fn parameters_of(key: Key) -> Vec<Parameter> {
     let (screen, index) = key;
     let parameter_path = |field: &str| format!("tsl/{screen}/{index}/{field}");
     let label = |field: &str| format!("TSL {screen}.{index} · {field}");
     let pointer = |field: &str| format!("/displays/{screen}.{index}/{field}");
     let body = |field: &str| format!(r#"{{"display": "{screen}.{index}", "{field}": $v}}"#);
     let mut parameters = vec![
-        Param::text(MODULE, parameter_path("text"), label("TEXT")).read(ROUTE, pointer("text")).write(ROUTE, body("text")).on_air(),
-        Param::number(MODULE, parameter_path("brightness"), label("BRIGHTNESS"), 0.0, 3.0, "", 1.0).read(ROUTE, pointer("brightness")).write(ROUTE, body("brightness")).on_air(),
-        Param::text(MODULE, parameter_path("source"), label("SOURCE")).read(ROUTE, pointer("source")),
-        Param::boolean(MODULE, parameter_path("stale"), label("STALE")).read(ROUTE, pointer("stale")),
-        Param::number(MODULE, parameter_path("heard"), label("LAST HEARD"), 0.0, 1e11, "s", 1.0).read(ROUTE, pointer("heard")),
+        Parameter::text(MODULE, parameter_path("text"), label("TEXT")).read(ROUTE, pointer("text")).write(ROUTE, body("text")).on_air(),
+        Parameter::number(MODULE, parameter_path("brightness"), label("BRIGHTNESS"), 0.0, 3.0, "", 1.0).read(ROUTE, pointer("brightness")).write(ROUTE, body("brightness")).on_air(),
+        Parameter::text(MODULE, parameter_path("source"), label("SOURCE")).read(ROUTE, pointer("source")),
+        Parameter::boolean(MODULE, parameter_path("stale"), label("STALE")).read(ROUTE, pointer("stale")),
+        Parameter::number(MODULE, parameter_path("heard"), label("LAST HEARD"), 0.0, 1e11, "s", 1.0).read(ROUTE, pointer("heard")),
     ];
     for (field, name) in [("left", "LEFT LAMP"), ("text_lamp", "TEXT LAMP"), ("right", "RIGHT LAMP")] {
-        parameters.push(Param::options(MODULE, parameter_path(field), label(name), &["off", "red", "green", "amber"]).read(ROUTE, pointer(field)).write(ROUTE, body(field)).on_air());
+        parameters.push(Parameter::options(MODULE, parameter_path(field), label(name), &["off", "red", "green", "amber"]).read(ROUTE, pointer(field)).write(ROUTE, body(field)).on_air());
     }
     parameters
 }

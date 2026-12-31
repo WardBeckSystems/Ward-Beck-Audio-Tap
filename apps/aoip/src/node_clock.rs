@@ -160,7 +160,7 @@ pub fn status() -> Value {
     let snapshot = crate::snapshot();
     let heard = heard_grandmaster(&snapshot["ptp"], crate::host_interface().as_deref());
     let mut tracker = TRACKER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    tracker.get_or_insert_with(Tracker::default).observe(heard, Instant::now(), wbs_common::now_f64())
+    tracker.get_or_insert_with(Tracker::default).observe(heard, Instant::now(), wbs_common::now_seconds())
 }
 
 /// Gives the row of another node, from its IS-04 node resource and the address it was found at.

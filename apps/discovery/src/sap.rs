@@ -13,7 +13,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 use wbs_plugin::services;
 
 /// Tells if the SAP listener joined the group (unset until it tried). Why: GET /api/discovery shows `listening`.
@@ -52,7 +52,7 @@ fn sap_socket_out() -> std::io::Result<Socket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     socket.set_multicast_ttl_v4(std::env::var("WBS_AES67_TTL").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(16))?;
     socket.set_multicast_loop_v4(true)?;
-    let host = wbs_net::host_v4();
+    let host = wbs_net::host_ip_version_4();
     if !host.is_loopback() {
         let _ = socket.set_multicast_if_v4(&host);
     }
@@ -69,7 +69,7 @@ pub(crate) fn send_sap(wrapped: &Wrapped, delete: bool) {
     }
     match sap_socket_out() {
         Ok(socket) => {
-            let packet = sdp::sap_packet(wrapped.hash(), wbs_net::host_v4(), &wrapped.sdp, delete);
+            let packet = sdp::sap_packet(wrapped.hash(), wbs_net::host_ip_version_4(), &wrapped.sdp, delete);
             if let Err(error) = socket.send_to(&packet, &SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT))) {
                 wbs_log::warn("Discovery", &format!("SAP {}: {error}", wrapped.name));
             }
@@ -93,13 +93,13 @@ pub(crate) fn sap_listener() {
         for group in SAP_GROUPS {
             let mut joined = 0;
             for (interface_index, _) in wbs_sys::interfaces() {
-                if wbs_net::join_v4(&socket, &group, socket2::InterfaceIndexOrAddress::Index(interface_index)).is_ok() {
+                if wbs_net::join_multicast_version_4(&socket, &group, socket2::InterfaceIndexOrAddress::Index(interface_index)).is_ok() {
                     joined += 1;
                 }
             }
             if joined == 0 {
                 // the first group must be joined; the old one is a bonus
-                if let Err(error) = wbs_net::join_v4(&socket, &group, socket2::InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED)) {
+                if let Err(error) = wbs_net::join_multicast_version_4(&socket, &group, socket2::InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED)) {
                     if group == SAP_GROUP {
                         return Err(error);
                     }
@@ -124,21 +124,21 @@ pub(crate) fn sap_listener() {
     }
     let mut buffer = vec![0u8; 65536];
     let mut limiter = SourceLimiter::new(SAP_SOURCE_BURST, SAP_SOURCE_PER_SECOND);
-    let mut pruned_at = now_f64();
+    let mut pruned_at = now_seconds();
     // A live switch to the profile `local` stops the listener (and leaves the groups) within 1 s.
     while !wbs_common::is_shutting_down() && wbs_common::profile::receive() {
         let received = socket.recv_from(&mut buffer);
         // Also with a packet: a steady stream of packets must not keep the old sessions.
-        if (now_f64() - pruned_at).abs() >= 1.0 {
-            pruned_at = now_f64();
+        if (now_seconds() - pruned_at).abs() >= 1.0 {
+            pruned_at = now_seconds();
             prune();
         }
         let Ok((byte_count, source)) = received else { continue };
-        if !limiter.admit(&source.ip().to_string(), now_f64()) {
+        if !limiter.admit(&source.ip().to_string(), now_seconds()) {
             continue;
         }
         if let Some((origin, hash, delete, text)) = sdp::parse_sap(&buffer[..byte_count]) {
-            heard_sap(&origin, hash, delete, &text, now_f64());
+            heard_sap(&origin, hash, delete, &text, now_seconds());
         }
     }
     if !wbs_common::is_shutting_down() {
@@ -151,7 +151,7 @@ pub(crate) fn sap_listener() {
 /// Why: the listener and the tests call it. An announcement of this Tap (a wrapped stream or a transmitter) does not
 /// go into the wild list: it lights the UPSTREAM lamp.
 pub fn heard_sap(origin: &str, hash: u16, delete: bool, text: &str, now: f64) {
-    let host = wbs_net::host_v4().to_string();
+    let host = wbs_net::host_ip_version_4().to_string();
     let mut st = state();
     // Our own wrapped streams and our own transmitters are not wild. When the Tap hears them, they light UPSTREAM.
     if origin == host {
@@ -231,7 +231,7 @@ fn has_room(st: &State, origin: &str) -> bool {
 
 /// Removes the old SAP sessions now. Why: the listener calls it each second.
 fn prune() {
-    remove_old(&mut state(), now_f64());
+    remove_old(&mut state(), now_seconds());
 }
 
 /// Removes the SAP sessions that were not heard for SAP_TIMEOUT (300 s) at the time `now`.

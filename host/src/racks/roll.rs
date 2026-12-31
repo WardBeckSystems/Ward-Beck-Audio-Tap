@@ -94,7 +94,7 @@ fn apply_choice() {
             entry.port = None;
         });
     }
-    if let Err(execute_error) = execute_supervisor(&[], "a new install choice", wbs_common::now_f64()) {
+    if let Err(execute_error) = execute_supervisor(&[], "a new install choice", wbs_common::now_seconds()) {
         wbs_log::warn("roll", &format!("the new install choice waits for a restart of the Tap: {execute_error}"));
         for rack in restart {
             if let Err(spawn_error) = supervisor::spawn(rack) {
@@ -332,8 +332,8 @@ fn begin() {
     state.log.clear();
     state.result = "rolling".into();
     state.why = why.clone();
-    state.started = wbs_common::now_f64();
-    wbs_log::info("roll", &format!("rolling upgrade ({why}): {} processes one at a time, then the supervisor; PID generation {}", plan::racks().len(), generation()));
+    state.started = wbs_common::now_seconds();
+    wbs_log::information("roll", &format!("rolling upgrade ({why}): {} processes one at a time, then the supervisor; PID generation {}", plan::racks().len(), generation()));
 }
 
 /// Starts the step of `rack`: its new process beside the old one, or (stop-first) the old one stops and the new one
@@ -341,7 +341,7 @@ fn begin() {
 fn start_step(rack: &'static str) {
     let stop_first = plan::stops_first(rack);
     let old_process_id = table::all().iter().find(|entry| entry.name == rack).and_then(|entry| entry.process_id);
-    let mut step = Step { rack, stop_first, old_process_id, new_process_id: None, begun: Instant::now(), start: wbs_common::now_f64() };
+    let mut step = Step { rack, stop_first, old_process_id, new_process_id: None, begun: Instant::now(), start: wbs_common::now_seconds() };
     {
         let mut state = STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(roll) = state.roll.as_mut() {
@@ -350,7 +350,7 @@ fn start_step(rack: &'static str) {
     }
     let old_text = old_process_id.map(|process_id| process_id.to_string()).unwrap_or("-".into());
     if stop_first {
-        wbs_log::info("roll", &format!("{rack}: stop pid {old_text} first (it holds a port, the rings or a device), then start the new one"));
+        wbs_log::information("roll", &format!("{rack}: stop pid {old_text} first (it holds a port, the rings or a device), then start the new one"));
         table::update(rack, |entry| entry.rolling = true);
         if let Some(address) = table::address(rack) {
             client::forget(address);
@@ -361,7 +361,7 @@ fn start_step(rack: &'static str) {
         });
         if let Some(old) = supervisor::take_process(rack) {
             let exit = supervisor::stop_process(rack, old);
-            wbs_log::info("roll", &format!("{rack}: old process stopped ({exit})"));
+            wbs_log::information("roll", &format!("{rack}: old process stopped ({exit})"));
         }
         match supervisor::spawn(rack) {
             Ok(()) => step.new_process_id = table::all().iter().find(|entry| entry.name == rack).and_then(|entry| entry.process_id),
@@ -375,7 +375,7 @@ fn start_step(rack: &'static str) {
             Ok(process) => {
                 let process_id = process.process_id;
                 step.new_process_id = Some(process_id);
-                wbs_log::info("roll", &format!("{rack}: new process pid {process_id} starts beside pid {old_text}"));
+                wbs_log::information("roll", &format!("{rack}: new process pid {process_id} starts beside pid {old_text}"));
                 *PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Pending { rack, process: Some(process), ready: None });
                 supervisor::apply_ready(rack, process_id);
             }
@@ -438,7 +438,7 @@ fn progress() {
                 std::thread::sleep(Duration::from_secs(1));
                 let process_id = old.process_id;
                 let exit = supervisor::stop_process(rack, old);
-                wbs_log::info("roll", &format!("{rack}: old process pid {process_id} stopped ({exit})"));
+                wbs_log::information("roll", &format!("{rack}: old process pid {process_id} stopped ({exit})"));
                 STOPPING_OLD.fetch_sub(1, Ordering::AcqRel);
             });
         }
@@ -474,13 +474,13 @@ fn done(step: Step, ok: bool, note: &str) {
         old_process_id: step.old_process_id,
         new_process_id: step.new_process_id,
         start: step.start,
-        end: wbs_common::now_f64(),
+        end: wbs_common::now_seconds(),
         ok,
         note: note.to_string(),
     };
     if ok {
         let text = |process_id: Option<u32>| process_id.map(|process_id| process_id.to_string()).unwrap_or("-".into());
-        wbs_log::info("roll", &format!("{}: replaced, pid {} → {} in {:.1} s", finished.name, text(finished.old_process_id), text(finished.new_process_id), finished.end - finished.start));
+        wbs_log::information("roll", &format!("{}: replaced, pid {} → {} in {:.1} s", finished.name, text(finished.old_process_id), text(finished.new_process_id), finished.end - finished.start));
     }
     STATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).log.push(finished);
 }
@@ -505,7 +505,7 @@ fn finish() {
         state.result = "children done; the supervisor runs its new binary".into();
         (state.log.clone(), state.why.clone(), state.started)
     };
-    wbs_log::info("roll", &format!("all {} processes replaced; the supervisor runs its new binary now (same PID, same port)", log.len()));
+    wbs_log::information("roll", &format!("all {} processes replaced; the supervisor runs its new binary now (same PID, same port)", log.len()));
     match execute_supervisor(&log, &why, started) {
         Ok(()) => {}
         Err(execute_error) => {
@@ -602,7 +602,7 @@ pub fn adopted() -> Vec<(&'static str, u32, u16, i32, i32)> {
         state.started = carried["started"].as_f64().unwrap_or(0.0);
         let ok = state.log.iter().filter(|step| step.ok).count();
         state.result = format!("done: {ok} processes and the supervisor replaced");
-        wbs_log::info("roll", &format!("rolling upgrade done: {ok} processes and the supervisor (pid {}) run the new binary", std::process::id()));
+        wbs_log::information("roll", &format!("rolling upgrade done: {ok} processes and the supervisor (pid {}) run the new binary", std::process::id()));
     }
     let list = std::env::var("WBS_ADOPT").unwrap_or_default();
     for variable in ["WBS_ADOPT", "WBS_ROLL_GEN", "WBS_ROLL_LOG"] {

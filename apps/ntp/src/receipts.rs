@@ -50,8 +50,8 @@ pub fn receipts_loop() {
         let daemon_status = status();
         if let Some(key) = receipt_key(&daemon_status) {
             if last.as_deref() != Some(key.as_str()) {
-                let receipt = receipt_of(&daemon_status, wbs_common::now_f64(), last.is_none());
-                wbs_log::info(
+                let receipt = receipt_of(&daemon_status, wbs_common::now_seconds(), last.is_none());
+                wbs_log::information(
                     "ntp",
                     &format!(
                         "{} {} offset {} delay {} (stratum {})",

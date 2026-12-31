@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::block_loop::BlockWorker;
-use wbs_rackio::{lock, Reader, RING_S};
+use wbs_rackio::{lock, Reader, RING_SECONDS};
 
 /// Gives a registered flow that has its ring and keeps its own place.
 fn source_flow(id: &str) -> Arc<MxlFlow> {
     let media_engine = engine();
-    let flow = Arc::new(MxlFlow::new(&media_engine.shm_base_dir(), &media_engine.domain_id(), id, id, 48_000, 2, 48_000 * RING_S, 256, "rack"));
+    let flow = Arc::new(MxlFlow::new(&media_engine.shared_memory_base_folder(), &media_engine.domain_id(), id, id, 48_000, 2, 48_000 * RING_SECONDS, 256, "rack"));
     flow.birth();
     flow.set_clock_locked(false);
     wbs_mxl::register_flow(flow.clone());

@@ -5,7 +5,7 @@
 //! LOGIC is also an IS-12 device of its own: an outside controller can read the programs. With IS-12 CONTROL on, the
 //! controller can arm or fire a program. The host calls `plug` when it starts.
 
-use wbs_plugin::reply::{json_error, loads_obj, qs_int};
+use wbs_plugin::reply::{json_error, loads_object, query_integer};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// LOGIC as a host plugin. Why: the host registers one value for each plugin.
@@ -28,14 +28,14 @@ impl Plugin for Logic {
     /// Answers GET /api/logic[?since=rev]. Why: the XTM (Ward-Beck XTM console)'s LOGIC canvas polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/logic").then(|| {
-            let since = qs_int(query, "since", 0)?.max(0) as u64;
+            let since = query_integer(query, "since", 0)?.max(0) as u64;
             Ok(json_reply(&crate::status(since)))
         })
     }
     /// Answers POST /api/logic. A bad request gives status 400. Why: the canvas saves and arms programs with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/logic").then(|| {
-            let object = loads_obj(body)?;
+            let object = loads_object(body)?;
             Ok(match crate::control(&object) {
                 Ok(value) => json_reply(&value),
                 Err(error) => json_error(400, &error),

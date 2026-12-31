@@ -4,8 +4,8 @@
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
 use crate::player::{player, DECK, LOOP};
-use wbs_plugin::params::Param;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::params::Parameter;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 const MODULE: &str = "avplayer";
@@ -38,7 +38,7 @@ impl Plugin for PlayerPlugin {
         (path == "/api/avplayer").then(|| Ok(json_reply(&crate::api::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/avplayer").then(|| loads_obj(body).and_then(|request| crate::api::post(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/avplayer").then(|| loads_object(body).and_then(|request| crate::api::post(&request)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -68,26 +68,26 @@ pub fn plug() {
 }
 
 /// Gives every control as a parameter: `avplayer/play`, `avplayer/loop`, `avplayer/loop_player/play`.
-pub fn parameters() -> Vec<Param> {
+pub fn parameters() -> Vec<Parameter> {
     let body = |key: &str, value: &str| format!(r#"{{"{key}": {value}}}"#);
     let mut parameters = Vec::new();
     for (key, label) in [("play", "PLAY"), ("next", "NEXT"), ("stop", "STOP")] {
-        parameters.push(Param::action(MODULE, format!("{MODULE}/{key}"), format!("A/V PLAYER · {label}")).write(API, body(key, "true")).on_air());
+        parameters.push(Parameter::action(MODULE, format!("{MODULE}/{key}"), format!("A/V PLAYER · {label}")).write(API, body(key, "true")).on_air());
     }
-    parameters.push(Param::number(MODULE, format!("{MODULE}/cue_number"), "A/V PLAYER · CUE (ENTRY)", 0.0, 500.0, "", 1.0).read(API, "/deck/cued/number").write(API, body("cue_number", "$v")));
+    parameters.push(Parameter::number(MODULE, format!("{MODULE}/cue_number"), "A/V PLAYER · CUE (ENTRY)", 0.0, 500.0, "", 1.0).read(API, "/deck/cued/number").write(API, body("cue_number", "$v")));
     for (key, label) in [("auto", "AUTO"), ("loop", "LOOP"), ("repeat", "REPEAT PLAYLIST"), ("match", "MATCH -23 LUFS")] {
-        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{key}"), format!("A/V PLAYER · {label}")).read(API, format!("/{key}")).write(API, body(key, "$v")));
+        parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/{key}"), format!("A/V PLAYER · {label}")).read(API, format!("/{key}")).write(API, body(key, "$v")));
     }
     let formats = crate::timeline::format_names();
-    parameters.push(Param::options(MODULE, format!("{MODULE}/format"), "A/V PLAYER · FORMAT", &formats).read(API, "/format").write(API, body("format", "$v")));
+    parameters.push(Parameter::options(MODULE, format!("{MODULE}/format"), "A/V PLAYER · FORMAT", &formats).read(API, "/format").write(API, body("format", "$v")));
     for (part, pointer, label) in [("", "deck", "A/V PLAYER"), ("loop_player/", "loop_player", "A/V LOOP PLAYER")] {
-        parameters.push(Param::text(MODULE, format!("{MODULE}/{part}state"), format!("{label} · STATE")).read(API, format!("/{pointer}/state")));
-        parameters.push(Param::text(MODULE, format!("{MODULE}/{part}name"), format!("{label} · ON AIR")).read(API, format!("/{pointer}/name")));
-        parameters.push(Param::text(MODULE, format!("{MODULE}/{part}cued"), format!("{label} · CUED")).read(API, format!("/{pointer}/cued/name")));
-        parameters.push(Param::number(MODULE, format!("{MODULE}/{part}remaining"), format!("{label} · REMAINING"), 0.0, crate::media::LONGEST_FILE_SECONDS, "s", 0.04).read(API, format!("/{pointer}/remaining")));
+        parameters.push(Parameter::text(MODULE, format!("{MODULE}/{part}state"), format!("{label} · STATE")).read(API, format!("/{pointer}/state")));
+        parameters.push(Parameter::text(MODULE, format!("{MODULE}/{part}name"), format!("{label} · ON AIR")).read(API, format!("/{pointer}/name")));
+        parameters.push(Parameter::text(MODULE, format!("{MODULE}/{part}cued"), format!("{label} · CUED")).read(API, format!("/{pointer}/cued/name")));
+        parameters.push(Parameter::number(MODULE, format!("{MODULE}/{part}remaining"), format!("{label} · REMAINING"), 0.0, crate::media::LONGEST_FILE_SECONDS, "s", 0.04).read(API, format!("/{pointer}/remaining")));
     }
     for (key, label) in [("loop_play", "PLAY"), ("loop_stop", "STOP")] {
-        parameters.push(Param::action(MODULE, format!("{MODULE}/loop_player/{}", label.to_lowercase()), format!("A/V LOOP PLAYER · {label}")).write(API, body(key, "true")).on_air());
+        parameters.push(Parameter::action(MODULE, format!("{MODULE}/loop_player/{}", label.to_lowercase()), format!("A/V LOOP PLAYER · {label}")).write(API, body(key, "true")).on_air());
     }
     parameters
 }

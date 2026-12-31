@@ -183,7 +183,7 @@ fn run() {
         if !current.enabled || refused.is_some() {
             if let Some(mut transmitter) = sender.take() {
                 transmitter.terminate_all();
-                wbs_log::info("meter-sacn", "SACN off: the streams are terminated");
+                wbs_log::information("meter-sacn", "SACN off: the streams are terminated");
             }
             rig = None;
             previous_universes.clear();
@@ -222,7 +222,7 @@ fn run() {
             let cid = wbs_sacn::Cid::parse(&current.cid).unwrap_or_else(wbs_sacn::Cid::random);
             match wbs_sacn::Sender::new(cid, &current.name, destination) {
                 Ok(transmitter) => {
-                    wbs_log::info("meter-sacn", &format!("SACN on: universe {} …, {:?}, interface {}", current.universe, destination, if current.interface.is_empty() { "system" } else { &current.interface }));
+                    wbs_log::information("meter-sacn", &format!("SACN on: universe {} …, {:?}, interface {}", current.universe, destination, if current.interface.is_empty() { "system" } else { &current.interface }));
                     sender = Some(transmitter);
                 }
                 Err(error) => {
@@ -312,7 +312,7 @@ fn run() {
     }
     if let Some(mut transmitter) = sender {
         transmitter.terminate_all();
-        wbs_log::info("meter-sacn", "the Tap stops: the streams are terminated");
+        wbs_log::information("meter-sacn", "the Tap stops: the streams are terminated");
     }
 }
 

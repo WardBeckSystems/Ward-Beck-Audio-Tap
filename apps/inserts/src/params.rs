@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use wbs_insert_dsp::Chains;
 use wbs_plugin::params::module_controls::{known, Known};
-use wbs_plugin::params::{declare, Param};
+use wbs_plugin::params::{declare, Parameter};
 
 /// An open range, for a number with no known range: the DSP (Digital Signal Processing) checks the value itself.
 const OPEN: f64 = 1e9;
@@ -72,12 +72,12 @@ pub(crate) fn position(chains: &Chains, slot: &str, module: &str, copy: usize) -
 }
 
 /// Gives the parameters of one insert from its settings now (their keys and types).
-fn of(slot: &str, module: &str, copy: usize, settings: &Value) -> Vec<Param> {
+fn of(slot: &str, module: &str, copy: usize, settings: &Value) -> Vec<Parameter> {
     let word = slug(module, copy);
     let base = format!("inserts/{slot}/{word}");
     let name = format!("{} INSERTS · {}", slot.to_ascii_uppercase(), word.to_ascii_uppercase());
     let address = format!(r#""slot": {}, "module": {}, "copy": {copy}"#, json!(slot), json!(module));
-    let mut list = vec![Param::boolean("inserts", format!("{base}/on"), format!("{name} · IN"))
+    let mut list = vec![Parameter::boolean("inserts", format!("{base}/on"), format!("{name} · IN"))
         .read("/api/inserts", format!("/by_module/{slot}/{word}/on"))
         .write("/api/inserts", format!(r#"{{{address}, "on": $v}}"#))];
     let Some(settings) = settings.as_object() else { return list };
@@ -87,21 +87,21 @@ fn of(slot: &str, module: &str, copy: usize, settings: &Value) -> Vec<Param> {
         let plain = key.replace('_', " ").to_ascii_uppercase();
         let write = format!(r#"{{{address}, "settings": {{"{key}": $v}}}}"#);
         let parameter = match known(module, key) {
-            Some(Known::Number(label, lowest, highest, unit, step)) => Param::number("inserts", path, title(label), lowest, highest, unit, step),
-            Some(Known::Options(label, options)) => Param::options("inserts", path, title(label), options),
-            Some(Known::Switch(label)) => Param::boolean("inserts", path, title(label)),
+            Some(Known::Number(label, lowest, highest, unit, step)) => Parameter::number("inserts", path, title(label), lowest, highest, unit, step),
+            Some(Known::Options(label, options)) => Parameter::options("inserts", path, title(label), options),
+            Some(Known::Switch(label)) => Parameter::boolean("inserts", path, title(label)),
             Some(Known::Action(label)) => {
-                list.push(Param::action("inserts", path, title(label)).write("/api/inserts", format!(r#"{{{address}, "settings": {{"{key}": true}}}}"#)));
+                list.push(Parameter::action("inserts", path, title(label)).write("/api/inserts", format!(r#"{{{address}, "settings": {{"{key}": true}}}}"#)));
                 continue;
             }
             // A reading is read only: it has no range of its own and no write.
             Some(Known::Reading(label, unit)) => {
-                list.push(Param::number("inserts", path, title(label), -OPEN, OPEN, unit, 0.0).read("/api/inserts", format!("/by_module/{slot}/{word}/settings/{key}")));
+                list.push(Parameter::number("inserts", path, title(label), -OPEN, OPEN, unit, 0.0).read("/api/inserts", format!("/by_module/{slot}/{word}/settings/{key}")));
                 continue;
             }
             None => match value {
-                Value::Bool(_) => Param::boolean("inserts", path, title(&plain)),
-                Value::Number(_) => Param::number("inserts", path, title(&plain), -OPEN, OPEN, "", 0.0),
+                Value::Bool(_) => Parameter::boolean("inserts", path, title(&plain)),
+                Value::Number(_) => Parameter::number("inserts", path, title(&plain), -OPEN, OPEN, "", 0.0),
                 _ => continue,
             },
         };
@@ -111,7 +111,7 @@ fn of(slot: &str, module: &str, copy: usize, settings: &Value) -> Vec<Param> {
 }
 
 /// Gives the parameters of each insert that is in a chain now.
-pub(crate) fn all(chains: &Chains) -> Vec<Param> {
+pub(crate) fn all(chains: &Chains) -> Vec<Parameter> {
     chains
         .slots
         .iter()

@@ -102,7 +102,7 @@ fn devices_of(chains: &Chains) -> Vec<wbs_plugin::Device> {
 /// Applies one POST and saves inserts.json. Gives the whole status. Why: the inserts face changes the chains with it.
 pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
     let what = apply(&mut lock(), body).inspect_err(|error| wbs_log::warn("inserts", error))?;
-    wbs_log::info("inserts", &what);
+    wbs_log::information("inserts", &what);
     params::declare_chains(&lock());
     save();
     Ok(status())
@@ -157,7 +157,7 @@ fn load() -> Chains {
     }
     for (slot, chain) in &chains.chains {
         if !chain.is_empty() {
-            wbs_log::info("inserts", &format!("{slot}: {}", chain.iter().map(|insert| format!("{}{}", insert.module, if insert.on { "" } else { " (out)" })).collect::<Vec<_>>().join(" → ")));
+            wbs_log::information("inserts", &format!("{slot}: {}", chain.iter().map(|insert| format!("{}{}", insert.module, if insert.on { "" } else { " (out)" })).collect::<Vec<_>>().join(" → ")));
         }
     }
     chains

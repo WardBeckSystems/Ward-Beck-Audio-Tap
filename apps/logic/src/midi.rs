@@ -66,7 +66,7 @@ pub fn listen(on: fn(&str, &[u8])) {
         let label = name.clone();
         match midi_input.connect(&port, "LOGIC in", move |_, bytes, _| on(&label, bytes), ()) {
             Ok(connection) => {
-                wbs_log::info("logic", &format!("MIDI in: listening to {name}"));
+                wbs_log::information("logic", &format!("MIDI in: listening to {name}"));
                 midi_state.inputs.insert(name, connection);
             }
             Err(error) => midi_state.error = Some(format!("MIDI in {name}: {error}")),

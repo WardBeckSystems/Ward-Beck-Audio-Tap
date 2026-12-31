@@ -5,12 +5,12 @@
 //! Why a separate file: to write the SDP is one job. transmitters.rs makes the SDP of each transmitter; sap.rs announces it;
 //! ravenna.rs serves it on RTSP (Real Time Streaming Protocol).
 
-use crate::{fnv, host_v4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
+use crate::{fnv, host_ip_version_4, port, ptime_text, ttl, Engine, PAYLOAD_TYPE};
 use std::net::Ipv4Addr;
 use wbs_plugin::{path, services};
 
 /// The ts-refclk value of the SDP (RFC 7273) from the PTP (Precision Time Protocol) leader. Why: `SessionDescription` names the clock of the stream.
-pub use wbs_net::refclk;
+pub use wbs_net::reference_clock;
 
 /// Builds the SDP (RFC 4566 with the AES67 / RFC 7273 clock attributes) of one transmitter.
 ///
@@ -86,13 +86,13 @@ impl<'a> SessionDescription<'a> {
         let reference_clock = match self.reference_clock {
             Some(reference_clock) => reference_clock,
             None => {
-                unknown_clock = refclk(None);
+                unknown_clock = reference_clock(None);
                 &unknown_clock
             }
         };
         let no_information = SdpInformation::default();
         let information = self.information.unwrap_or(&no_information);
-        let host = host_v4();
+        let host = host_ip_version_4();
         let session_identifier = fnv(transmitter_identifier);
         let (port, ttl) = (port(), ttl());
         let ptime = ptime_text(frames, sample_rate);

@@ -232,7 +232,7 @@ pub fn watch(flow_id: &str) -> Result<String, String> {
             }
         })
         .map_err(|error| error.to_string())?;
-    wbs_log::info("bpm", &format!("watching {flow_id}"));
+    wbs_log::information("bpm", &format!("watching {flow_id}"));
     Ok(flow_id.to_string())
 }
 

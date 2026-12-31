@@ -50,7 +50,7 @@ pub(super) fn browse_registries(service_type: &'static str) {
                 }
                 let priority = get("pri").and_then(|text| text.parse().ok()).unwrap_or(100);
                 let url = format!("http://{ip}:{}", info.get_port());
-                wbs_log::info("Discovery", &format!("NMOS registry found: {url} (pri {priority})"));
+                wbs_log::information("Discovery", &format!("NMOS registry found: {url} (pri {priority})"));
                 registries().lock().unwrap().insert(info.get_fullname().to_string(), Registry { url, priority });
             }
             mdns_sd::ServiceEvent::ServiceRemoved(_, full) => {
@@ -105,7 +105,7 @@ pub(super) fn registrar() {
         if (on.is_empty() && console_built.is_empty() && receivers_built.is_empty()) || quitting || crate::announce_off() {
             if let Some(url) = current.take() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
-                wbs_log::info("Discovery", &format!("NMOS node left {url}"));
+                wbs_log::information("Discovery", &format!("NMOS node left {url}"));
             }
             sent.clear();
             *REGISTERED.lock().unwrap() = None;
@@ -214,7 +214,7 @@ pub(super) fn registrar() {
             // Registered and heard: the next time, the list starts from the top again.
             failed.clear();
             if REGISTERED.lock().unwrap().as_deref() != Some(url.as_str()) {
-                wbs_log::info("Discovery", &format!("NMOS node registered with {url}"));
+                wbs_log::information("Discovery", &format!("NMOS node registered with {url}"));
             }
             *REGISTERED.lock().unwrap() = Some(url.clone());
             // Registered: v1.3 nodes do not advertise themselves.

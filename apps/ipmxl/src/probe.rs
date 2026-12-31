@@ -73,17 +73,17 @@ fn probe_now() -> Probe {
     };
     let timeout = Duration::from_secs(5);
     let launch_text = launch.to_string_lossy().to_string();
-    let version = wbs_common::run_cmd(&[&launch_text, "--version"], timeout)
+    let version = wbs_common::run_command(&[&launch_text, "--version"], timeout)
         .and_then(|output| output.lines().find(|line| line.starts_with("GStreamer ")).map(|line| line.trim_start_matches("GStreamer ").trim().to_string()));
     let inspect = launch.with_file_name(INSPECT).to_string_lossy().to_string();
     let missing = ELEMENTS
         .iter()
-        .filter(|element| wbs_common::run_cmd_full(&[&inspect, element], timeout).map(|(_, code)| code != 0).unwrap_or(true))
+        .filter(|element| wbs_common::run_command_full(&[&inspect, element], timeout).map(|(_, code)| code != 0).unwrap_or(true))
         .map(|element| element.to_string())
         .collect::<Vec<_>>();
     let probe_result = Probe { launch: Some(launch), version, missing, at: Some(Instant::now()) };
     if probe_result.ok() {
-        wbs_log::info("ipMXL", &format!("GStreamer {} at {}", probe_result.version.as_deref().unwrap_or("?"), launch_text));
+        wbs_log::information("ipMXL", &format!("GStreamer {} at {}", probe_result.version.as_deref().unwrap_or("?"), launch_text));
     } else {
         wbs_log::warn("ipMXL", &format!("GStreamer at {launch_text} lacks {}", probe_result.missing.join(", ")));
     }

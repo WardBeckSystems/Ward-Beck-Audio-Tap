@@ -184,7 +184,7 @@ fn switch(id: &str, leg: &str) -> Result<(), String> {
         document["srt"]["remote_host"] = json!(host);
         document["srt"]["remote_port"] = json!(port);
     })?;
-    wbs_log::info("x-encoder", &format!("{id}: {} {address}", leg.to_uppercase()));
+    wbs_log::information("x-encoder", &format!("{id}: {} {address}", leg.to_uppercase()));
     Ok(())
 }
 
@@ -259,11 +259,11 @@ pub fn post(value: &Value) -> Result<EncoderState, String> {
                 document["srt"]["passphrase"] = json!(if on { pass.as_str() } else { "" });
                 document["srt"]["pbkeylen"] = json!(if on { 32 } else { 0 });
             })?;
-            wbs_log::info("x-encoder", &format!("{id}: DRM {}", if on { "AES-256" } else { "CLEAR" }));
+            wbs_log::information("x-encoder", &format!("{id}: DRM {}", if on { "AES-256" } else { "CLEAR" }));
         }
         if let Some(on) = body.on_air {
             edit(&id, |document| document["enabled"] = json!(on))?;
-            wbs_log::info("x-encoder", &format!("{id}: {}", if on { "ON AIR" } else { "OFF" }));
+            wbs_log::information("x-encoder", &format!("{id}: {}", if on { "ON AIR" } else { "OFF" }));
         }
     }
     state::save();
@@ -286,30 +286,30 @@ pub fn tick(now: Instant) -> bool {
     drop(state);
     match driven().and_then(|id| switch(&id, "secondary")) {
         Ok(()) => {
-            wbs_log::info("x-encoder", "AUTO: PRIMARY down, on SECONDARY");
+            wbs_log::information("x-encoder", "AUTO: PRIMARY down, on SECONDARY");
             true
         }
         Err(error) => {
-            wbs_log::info("x-encoder", &format!("AUTO: {error}"));
+            wbs_log::information("x-encoder", &format!("AUTO: {error}"));
             false
         }
     }
 }
 
 /// Gives the parameters of the X755.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     let module = "x-encoder";
     let route = "/api/x-encoder";
     vec![
-        Param::boolean(module, "x-encoder/online", "X755 ENCODER · LINK").read(route, "/link/online"),
-        Param::number(module, "x-encoder/dest", "X755 ENCODER · DESTINATION", 0.0, 99.0, "", 1.0).read(route, "/dest").write(route, r#"{"dest": $v}"#),
-        Param::options(module, "x-encoder/leg", "X755 ENCODER · PRIMARY / SECONDARY", &["primary", "secondary"]).read(route, "/leg").write(route, r#"{"leg": $v}"#).on_air(),
-        Param::boolean(module, "x-encoder/auto", "X755 ENCODER · AUTO FAILOVER").read(route, "/auto").write(route, r#"{"auto": $v}"#),
-        Param::number(module, "x-encoder/failover", "X755 ENCODER · FAILOVER", 1.0, 30.0, "s", 1.0).read(route, "/failover_s").write(route, r#"{"failover_s": $v}"#),
-        Param::boolean(module, "x-encoder/drm", "X755 ENCODER · DRM").read(route, "/drm").write(route, r#"{"drm": $v}"#).on_air(),
-        Param::boolean(module, "x-encoder/on_air", "X755 ENCODER · ON AIR").read(route, "/on_air").write(route, r#"{"on_air": $v}"#).on_air(),
-        Param::boolean(module, "x-encoder/connected", "X755 ENCODER · CONNECTED").read(route, "/connected"),
-        Param::number(module, "x-encoder/egress", "X755 ENCODER · EGRESS", -1.0, 10000.0, "Mbps", 0.1).read(route, "/egress_mbps"),
+        Parameter::boolean(module, "x-encoder/online", "X755 ENCODER · LINK").read(route, "/link/online"),
+        Parameter::number(module, "x-encoder/dest", "X755 ENCODER · DESTINATION", 0.0, 99.0, "", 1.0).read(route, "/dest").write(route, r#"{"dest": $v}"#),
+        Parameter::options(module, "x-encoder/leg", "X755 ENCODER · PRIMARY / SECONDARY", &["primary", "secondary"]).read(route, "/leg").write(route, r#"{"leg": $v}"#).on_air(),
+        Parameter::boolean(module, "x-encoder/auto", "X755 ENCODER · AUTO FAILOVER").read(route, "/auto").write(route, r#"{"auto": $v}"#),
+        Parameter::number(module, "x-encoder/failover", "X755 ENCODER · FAILOVER", 1.0, 30.0, "s", 1.0).read(route, "/failover_s").write(route, r#"{"failover_s": $v}"#),
+        Parameter::boolean(module, "x-encoder/drm", "X755 ENCODER · DRM").read(route, "/drm").write(route, r#"{"drm": $v}"#).on_air(),
+        Parameter::boolean(module, "x-encoder/on_air", "X755 ENCODER · ON AIR").read(route, "/on_air").write(route, r#"{"on_air": $v}"#).on_air(),
+        Parameter::boolean(module, "x-encoder/connected", "X755 ENCODER · CONNECTED").read(route, "/connected"),
+        Parameter::number(module, "x-encoder/egress", "X755 ENCODER · EGRESS", -1.0, 10000.0, "Mbps", 0.1).read(route, "/egress_mbps"),
     ]
 }

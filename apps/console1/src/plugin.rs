@@ -3,7 +3,7 @@
 //! the worker.
 
 use crate::connection;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct Console1;
@@ -24,7 +24,7 @@ impl Plugin for Console1 {
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/console1").then(|| loads_obj(body).and_then(|request| connection::control(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/console1").then(|| loads_object(body).and_then(|request| connection::control(&request)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -35,13 +35,13 @@ pub fn plug() {
 }
 
 /// Gives the four port choices as parameters.
-fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     const PATH: &str = "/api/console1";
     let mut list = Vec::new();
     for (unit, label) in [("strip", "CONSOLE 1"), ("fader", "CONSOLE 1 FADER")] {
         for (side, word) in [("in", "INPUT"), ("out", "OUTPUT")] {
-            list.push(Param::text("console1", format!("console1/{unit}/{side}"), format!("{label} · {word}")).read(PATH, format!("/{unit}/{side}")).write(PATH, format!(r#"{{"unit": "{unit}", "{side}": $v}}"#)));
+            list.push(Parameter::text("console1", format!("console1/{unit}/{side}"), format!("{label} · {word}")).read(PATH, format!("/{unit}/{side}")).write(PATH, format!(r#"{{"unit": "{unit}", "{side}": $v}}"#)));
         }
     }
     list

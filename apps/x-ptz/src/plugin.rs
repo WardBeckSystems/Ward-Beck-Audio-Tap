@@ -6,7 +6,7 @@
 use crate::{api, engine::Engine};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
-use wbs_plugin::reply::{json_error, loads_obj};
+use wbs_plugin::reply::{json_error, loads_object};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The IS-12 parameter slots declared at plug time: cameras 1 … 8 (the CAMERA SELECT module's eight keys, #189).
@@ -48,7 +48,7 @@ impl Plugin for PtzPlugin {
         match path {
             "/api/ptz" => {
                 // ?watch=1: a face shows, so the heads are read back (lazy off screen); a controller's poll is not
-                if wbs_plugin::reply::qs_first(query, "watch").as_deref() == Some("1") {
+                if wbs_plugin::reply::query_value(query, "watch").as_deref() == Some("1") {
                     engine().watch();
                 }
                 Some(Ok(json_reply(&api::status(engine()))))
@@ -62,7 +62,7 @@ impl Plugin for PtzPlugin {
         if path != "/api/ptz" && !path.starts_with("/api/ptz/") {
             return None;
         }
-        let body = match loads_obj(body) {
+        let body = match loads_object(body) {
             Ok(body) => body,
             Err(error) => return Some(Ok(json_error(400, &error))),
         };
@@ -158,14 +158,14 @@ pub fn declare_cameras(engine: &Engine) {
 /// The IS-12 parameters: the bucket's (camera, FLY, PATH) and, for cameras 1 … 8, `pan tilt zoom focus iris ped dolly`
 /// `rate preset autoiris autofocus` (#188); cameras past 8 get theirs from `declare_cameras`. Why: IS-07, IS-12, the
 /// API card and LOGIC drive the bucket through these.
-pub fn parameters() -> Vec<wbs_plugin::params::Param> {
+pub fn parameters() -> Vec<wbs_plugin::params::Parameter> {
     use crate::engine::FLY_MAXIMUM_SECONDS;
-    use wbs_plugin::params::Param;
+    use wbs_plugin::params::Parameter;
     let mut parameters = vec![
-        Param::number("ptz", "ptz/camera", "PTZ · CAMERA", 1.0, 64.0, "", 1.0).read("/api/ptz", "/selected").write("/api/ptz", r#"{"select": $v}"#),
-        Param::number("ptz", "ptz/fly", "PTZ PRESETS · FLY", 0.0, FLY_MAXIMUM_SECONDS, "s", 0.1).read("/api/ptz", "/fly_s").write("/api/ptz", r#"{"fly_s": $v}"#),
-        Param::boolean("ptz", "ptz/path", "PTZ PRESETS · PATH").read("/api/ptz", "/path_on").write("/api/ptz", r#"{"path": $v}"#),
-        Param::boolean("ptz", "ptz/dmx", "PTZ PED / DOLLY · DMX").read("/api/ptz", "/dmx_on").write("/api/ptz", r#"{"dmx": {"enabled": $v}}"#),
+        Parameter::number("ptz", "ptz/camera", "PTZ · CAMERA", 1.0, 64.0, "", 1.0).read("/api/ptz", "/selected").write("/api/ptz", r#"{"select": $v}"#),
+        Parameter::number("ptz", "ptz/fly", "PTZ PRESETS · FLY", 0.0, FLY_MAXIMUM_SECONDS, "s", 0.1).read("/api/ptz", "/fly_s").write("/api/ptz", r#"{"fly_s": $v}"#),
+        Parameter::boolean("ptz", "ptz/path", "PTZ PRESETS · PATH").read("/api/ptz", "/path_on").write("/api/ptz", r#"{"path": $v}"#),
+        Parameter::boolean("ptz", "ptz/dmx", "PTZ PED / DOLLY · DMX").read("/api/ptz", "/dmx_on").write("/api/ptz", r#"{"dmx": {"enabled": $v}}"#),
     ];
     for number in 1..=PARAMETER_SLOTS {
         parameters.extend(camera_parameters(number));
@@ -174,24 +174,24 @@ pub fn parameters() -> Vec<wbs_plugin::params::Param> {
 }
 
 /// The eleven IS-12 parameters of camera `number`. Why: the slots of `parameters` and the late ones of `declare_cameras`.
-pub fn camera_parameters(number: u32) -> Vec<wbs_plugin::params::Param> {
+pub fn camera_parameters(number: u32) -> Vec<wbs_plugin::params::Parameter> {
     use crate::engine::{PAN_RANGE, RATE_MAXIMUM, RATE_MINIMUM, TILT_RANGE};
     use crate::visca::{APERTURE_OPEN, APERTURE_SHUT};
-    use wbs_plugin::params::Param;
+    use wbs_plugin::params::Parameter;
     let mut parameters = Vec::new();
     let pointer = |key: &str| format!("/cameras/{number}/{key}");
     let move_route = format!("/api/ptz/{number}/move");
     let label = |key: &str| format!("PTZ CAM {number} · {key}");
-    parameters.push(Param::number("ptz", format!("ptz/{number}/pan"), label("PAN"), -PAN_RANGE, PAN_RANGE, "°", 0.1).read("/api/ptz", pointer("pan")).write(&move_route, r#"{"pan": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/tilt"), label("TILT"), -TILT_RANGE, TILT_RANGE, "°", 0.1).read("/api/ptz", pointer("tilt")).write(&move_route, r#"{"tilt": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/zoom"), label("ZOOM"), 0.0, 100.0, "%", 0.1).read("/api/ptz", pointer("zoom")).write(&move_route, r#"{"zoom": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/focus"), label("FOCUS"), 0.0, 100.0, "%", 0.1).read("/api/ptz", pointer("focus")).write(&move_route, r#"{"focus": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/iris"), label("IRIS"), APERTURE_OPEN, APERTURE_SHUT, "f", 0.1).read("/api/ptz", pointer("iris")).write(&move_route, r#"{"iris": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/ped"), label("PED"), -1.0, 1.0, "", 0.01).read("/api/ptz", pointer("ped")).write(&move_route, r#"{"ped": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/dolly"), label("DOLLY"), -1.0, 1.0, "", 0.01).read("/api/ptz", pointer("dolly")).write(&move_route, r#"{"dolly": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/rate"), label("RATE"), RATE_MINIMUM, RATE_MAXIMUM, "×", 0.1).read("/api/ptz", pointer("rate")).write(&move_route, r#"{"rate": $v}"#));
-    parameters.push(Param::number("ptz", format!("ptz/{number}/preset"), label("PRESET"), 1.0, crate::engine::PRESETS as f64, "", 1.0).read("/api/ptz", pointer("going_to")).write(&format!("/api/ptz/{number}/preset"), r#"{"recall": $v}"#));
-    parameters.push(Param::boolean("ptz", format!("ptz/{number}/autoiris"), label("AUTO IRIS")).read("/api/ptz", pointer("autoiris")).write(&move_route, r#"{"autoiris": $v}"#));
-    parameters.push(Param::boolean("ptz", format!("ptz/{number}/autofocus"), label("AF")).read("/api/ptz", pointer("autofocus")).write(&move_route, r#"{"autofocus": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/pan"), label("PAN"), -PAN_RANGE, PAN_RANGE, "°", 0.1).read("/api/ptz", pointer("pan")).write(&move_route, r#"{"pan": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/tilt"), label("TILT"), -TILT_RANGE, TILT_RANGE, "°", 0.1).read("/api/ptz", pointer("tilt")).write(&move_route, r#"{"tilt": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/zoom"), label("ZOOM"), 0.0, 100.0, "%", 0.1).read("/api/ptz", pointer("zoom")).write(&move_route, r#"{"zoom": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/focus"), label("FOCUS"), 0.0, 100.0, "%", 0.1).read("/api/ptz", pointer("focus")).write(&move_route, r#"{"focus": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/iris"), label("IRIS"), APERTURE_OPEN, APERTURE_SHUT, "f", 0.1).read("/api/ptz", pointer("iris")).write(&move_route, r#"{"iris": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/ped"), label("PED"), -1.0, 1.0, "", 0.01).read("/api/ptz", pointer("ped")).write(&move_route, r#"{"ped": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/dolly"), label("DOLLY"), -1.0, 1.0, "", 0.01).read("/api/ptz", pointer("dolly")).write(&move_route, r#"{"dolly": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/rate"), label("RATE"), RATE_MINIMUM, RATE_MAXIMUM, "×", 0.1).read("/api/ptz", pointer("rate")).write(&move_route, r#"{"rate": $v}"#));
+    parameters.push(Parameter::number("ptz", format!("ptz/{number}/preset"), label("PRESET"), 1.0, crate::engine::PRESETS as f64, "", 1.0).read("/api/ptz", pointer("going_to")).write(&format!("/api/ptz/{number}/preset"), r#"{"recall": $v}"#));
+    parameters.push(Parameter::boolean("ptz", format!("ptz/{number}/autoiris"), label("AUTO IRIS")).read("/api/ptz", pointer("autoiris")).write(&move_route, r#"{"autoiris": $v}"#));
+    parameters.push(Parameter::boolean("ptz", format!("ptz/{number}/autofocus"), label("AF")).read("/api/ptz", pointer("autofocus")).write(&move_route, r#"{"autofocus": $v}"#));
     parameters
 }

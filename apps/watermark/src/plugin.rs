@@ -5,7 +5,7 @@
 //! it starts.
 
 use serde_json::json;
-use wbs_plugin::reply::{json_error, loads_obj, qs_int};
+use wbs_plugin::reply::{json_error, loads_object, query_integer};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The watermark watcher as a host plugin. Why: the host registers one value for each plugin.
@@ -24,7 +24,7 @@ impl Plugin for Watermark {
     /// Answers GET /api/watermark[?since=ms]. Why: the watermark face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/watermark").then(|| {
-            let since = qs_int(query, "since", 0)?.max(0) as u64;
+            let since = query_integer(query, "since", 0)?.max(0) as u64;
             Ok(json_reply(&crate::snapshot(since)))
         })
     }
@@ -32,7 +32,7 @@ impl Plugin for Watermark {
     /// Why: the face starts and stops watches.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/watermark").then(|| {
-            let fields = loads_obj(body)?;
+            let fields = loads_object(body)?;
             let field = |key: &str| fields.get(key).and_then(|value| value.as_str()).map(str::trim).filter(|text| !text.is_empty());
             let result = if let Some(id) = field("stop") {
                 if crate::stop(id) { Ok(id.to_string()) } else { Err(format!("no watch {id}")) }

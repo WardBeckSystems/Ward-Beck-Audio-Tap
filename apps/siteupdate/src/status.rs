@@ -202,7 +202,7 @@ pub fn update_now() -> Result<Value, String> {
     })?;
     wbs_common::spawn_named("siteupdate-now", move || match update(&release) {
         Ok(()) => {
-            wbs_log::info("siteupdate", &format!("site updated to XTM {} ({}); the one before is kept for a rollback", release.version, release.tag));
+            wbs_log::information("siteupdate", &format!("site updated to XTM {} ({}); the one before is kept for a rollback", release.version, release.tag));
             set_state("done", None);
         }
         Err(error) => {
@@ -218,7 +218,7 @@ pub fn rollback() -> Result<Value, String> {
     let site = wbs_common::site::current().ok_or("no site")?;
     swap::rollback(&site)?;
     wbs_common::site::repoint(&site);
-    wbs_log::info("siteupdate", &format!("site rolled back to XTM {}", current_version()));
+    wbs_log::information("siteupdate", &format!("site rolled back to XTM {}", current_version()));
     set_state("done", None);
     Ok(json())
 }

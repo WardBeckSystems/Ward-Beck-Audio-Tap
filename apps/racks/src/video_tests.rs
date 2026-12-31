@@ -211,7 +211,7 @@ mod real {
         }
         fn take(&mut self) {
             let Some(head) = self.reader.head() else { return };
-            let length = self.reader.len();
+            let length = self.reader.ring_length();
             let available = (head + length - self.cursor) % length;
             if available > 0 {
                 let channels = self.reader.read(self.cursor, available);

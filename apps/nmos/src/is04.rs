@@ -8,7 +8,7 @@ use serde_json::{json, Map, Value};
 use std::net::{IpAddr, UdpSocket};
 use std::time::Duration;
 
-use wbs_common::{now_f64, run_cmd_full, state_lock};
+use wbs_common::{now_seconds, run_command_full, state_lock};
 use wbs_plugin::services;
 
 use crate::registries;
@@ -76,7 +76,7 @@ pub fn discover_nmos_nodes() {
 
     // 1. Look for _nmos-node._tcp by mDNS.
     // (Windows has no avahi-browse: it would only log the same missing-tool error each time.)
-    let mut nodes_found = match run_cmd_full(&["avahi-browse", "-r", "-t", "-p", "_nmos-node._tcp"], Duration::from_secs(2)).filter(|_| !cfg!(windows)) {
+    let mut nodes_found = match run_command_full(&["avahi-browse", "-r", "-t", "-p", "_nmos-node._tcp"], Duration::from_secs(2)).filter(|_| !cfg!(windows)) {
         Some((out, 0)) => parse_avahi(&out),
         _ => Vec::new(),
     };
@@ -130,7 +130,7 @@ pub fn discover_nmos_nodes() {
         record.insert("sources".into(), Value::Array(std::mem::take(&mut lists[0])));
         record.insert("flows".into(), Value::Array(std::mem::take(&mut lists[1])));
         record.insert("senders".into(), Value::Array(std::mem::take(&mut lists[2])));
-        record.insert("last_seen".into(), json!(now_f64()));
+        record.insert("last_seen".into(), json!(now_seconds()));
         // Several nodes can share one address (a Tap has one for Discovery, one for IS-07 and one for IS-12). Keep the
         // one that tells its PTP (Precision Time Protocol) reference.
         if discovered.get(&ip).is_some_and(|kept| follows_ptp(&kept["node"])) && !follows_ptp(&record["node"]) {

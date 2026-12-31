@@ -40,7 +40,7 @@ struct Memory {
 
 /// Gives the path of the file: `receivers.json` beside `tap.json`. Why: one folder holds the settings of the Tap.
 fn file_path() -> PathBuf {
-    wbs_common::profile::config_path().with_file_name("receivers.json")
+    wbs_common::profile::configuration_path().with_file_name("receivers.json")
 }
 
 /// Reads the file: the remembered receivers wait for their restore. A missing file is empty; a bad one is logged.
@@ -129,10 +129,10 @@ pub(crate) fn restore_pending(mut start: impl FnMut(usize, &Kept)) {
             continue;
         }
         if entry.kind != "mxl" && !wbs_common::profile::receive() {
-            wbs_log::info(&name, "was on: not allowed now");
+            wbs_log::information(&name, "was on: not allowed now");
             continue;
         }
-        wbs_log::info(&name, "was on: started again");
+        wbs_log::information(&name, "was on: started again");
         start(slot, entry);
     }
 }

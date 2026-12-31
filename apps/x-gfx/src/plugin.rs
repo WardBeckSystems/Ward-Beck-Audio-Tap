@@ -4,8 +4,8 @@
 //!
 //! Why a separate file: the connection to the host is one job, apart from the bucket (lib.rs). The host calls `plug`.
 
-use wbs_plugin::params::Param;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::params::Parameter;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, Reply, RouteResult};
 
 /// The clock / timer graphic page. Why: the X771's browser source loads it from the Tap.
@@ -41,7 +41,7 @@ impl Plugin for GraphicsPlugin {
         }
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/gfx").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
+        (path == "/api/gfx").then(|| loads_object(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer)))
     }
 }
 
@@ -52,37 +52,37 @@ pub fn plug() {
 }
 
 /// Gives every control of the three modules as a parameter. Why: IS-12, IS-07, the API card and LOGIC drive them.
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     use crate::model::{FACES, LAYERS, SPEED_MAXIMUM, STYLES, ZONES};
     const MODULE: &str = "gfx";
     const API_PATH: &str = "/api/gfx";
-    let act = |path: &str, label: &str, body: &str| Param::action(MODULE, path, label).write(API_PATH, body);
+    let act = |path: &str, label: &str, body: &str| Parameter::action(MODULE, path, label).write(API_PATH, body);
     vec![
         // X770 CG
-        Param::number(MODULE, "gfx/cg/layer", "X770 CG · LAYER", 1.0, LAYERS as f64, "", 1.0).read(API_PATH, "/cg/layer").write(API_PATH, r#"{"cg": {"layer": $v}}"#),
-        Param::text(MODULE, "gfx/cg/template", "X770 CG · TEMPLATE").read(API_PATH, "/cg/template").write(API_PATH, r#"{"cg": {"template": $v}}"#),
-        Param::text(MODULE, "gfx/cg/field", "X770 CG · FIELD").read(API_PATH, "/cg/field").write(API_PATH, r#"{"cg": {"field": $v}}"#),
-        Param::text(MODULE, "gfx/cg/value", "X770 CG · FIELD TEXT").read(API_PATH, "/cg/value").write(API_PATH, r#"{"cg": {"value": $v}}"#),
+        Parameter::number(MODULE, "gfx/cg/layer", "X770 CG · LAYER", 1.0, LAYERS as f64, "", 1.0).read(API_PATH, "/cg/layer").write(API_PATH, r#"{"cg": {"layer": $v}}"#),
+        Parameter::text(MODULE, "gfx/cg/template", "X770 CG · TEMPLATE").read(API_PATH, "/cg/template").write(API_PATH, r#"{"cg": {"template": $v}}"#),
+        Parameter::text(MODULE, "gfx/cg/field", "X770 CG · FIELD").read(API_PATH, "/cg/field").write(API_PATH, r#"{"cg": {"field": $v}}"#),
+        Parameter::text(MODULE, "gfx/cg/value", "X770 CG · FIELD TEXT").read(API_PATH, "/cg/value").write(API_PATH, r#"{"cg": {"value": $v}}"#),
         act("gfx/cg/take", "X770 CG · TAKE", r#"{"cg": {"take": true}}"#).on_air(),
         act("gfx/cg/next", "X770 CG · NEXT", r#"{"cg": {"next": true}}"#).on_air(),
         act("gfx/cg/clear", "X770 CG · CLEAR", r#"{"cg": {"clear": true}}"#).on_air(),
-        Param::boolean(MODULE, "gfx/cg/on_air", "X770 CG · ON AIR").read(API_PATH, "/cg/on_air"),
+        Parameter::boolean(MODULE, "gfx/cg/on_air", "X770 CG · ON AIR").read(API_PATH, "/cg/on_air"),
         // X771 CLOCK / TIMER GRAPHICS
-        Param::options(MODULE, "gfx/clock/face", "X771 CLOCK GFX · FACE", FACES).read(API_PATH, "/clock/face").write(API_PATH, r#"{"clock": {"face": $v}}"#),
-        Param::options(MODULE, "gfx/clock/zone", "X771 CLOCK GFX · ZONE", ZONES).read(API_PATH, "/clock/zone").write(API_PATH, r#"{"clock": {"zone": $v}}"#),
-        Param::options(MODULE, "gfx/clock/style", "X771 CLOCK GFX · STYLE", STYLES).read(API_PATH, "/clock/style").write(API_PATH, r#"{"clock": {"style": $v}}"#),
+        Parameter::options(MODULE, "gfx/clock/face", "X771 CLOCK GFX · FACE", FACES).read(API_PATH, "/clock/face").write(API_PATH, r#"{"clock": {"face": $v}}"#),
+        Parameter::options(MODULE, "gfx/clock/zone", "X771 CLOCK GFX · ZONE", ZONES).read(API_PATH, "/clock/zone").write(API_PATH, r#"{"clock": {"zone": $v}}"#),
+        Parameter::options(MODULE, "gfx/clock/style", "X771 CLOCK GFX · STYLE", STYLES).read(API_PATH, "/clock/style").write(API_PATH, r#"{"clock": {"style": $v}}"#),
         act("gfx/clock/page", "X771 CLOCK GFX · PAGE", r#"{"clock": {"page": true}}"#).on_air(),
-        Param::boolean(MODULE, "gfx/clock/shows_page", "X771 CLOCK GFX · PAGE LAMP").read(API_PATH, "/clock/shows_page"),
+        Parameter::boolean(MODULE, "gfx/clock/shows_page", "X771 CLOCK GFX · PAGE LAMP").read(API_PATH, "/clock/shows_page"),
         // X772 PROMPTER
-        Param::number(MODULE, "gfx/prompter/speed", "X772 PROMPTER · SPEED", 0.0, SPEED_MAXIMUM, "px/s", 5.0).read(API_PATH, "/prompter/speed").write(API_PATH, r#"{"prompter": {"speed": $v}}"#),
-        Param::number(MODULE, "gfx/prompter/size", "X772 PROMPTER · SIZE", 24.0, 120.0, "px", 1.0).read(API_PATH, "/prompter/size").write(API_PATH, r#"{"prompter": {"size": $v}}"#),
-        Param::boolean(MODULE, "gfx/prompter/playing", "X772 PROMPTER · PLAY").read(API_PATH, "/prompter/playing").write(API_PATH, r#"{"prompter": {"play": $v}}"#),
-        Param::boolean(MODULE, "gfx/prompter/mirror", "X772 PROMPTER · MIRROR").read(API_PATH, "/prompter/mirror").write(API_PATH, r#"{"prompter": {"mirror": $v}}"#),
-        Param::boolean(MODULE, "gfx/prompter/uppercase", "X772 PROMPTER · UPPERCASE").read(API_PATH, "/prompter/uppercase").write(API_PATH, r#"{"prompter": {"uppercase": $v}}"#),
-        Param::text(MODULE, "gfx/prompter/script", "X772 PROMPTER · SCRIPT").read(API_PATH, "/prompter/script").write(API_PATH, r#"{"prompter": {"script": $v}}"#),
+        Parameter::number(MODULE, "gfx/prompter/speed", "X772 PROMPTER · SPEED", 0.0, SPEED_MAXIMUM, "px/s", 5.0).read(API_PATH, "/prompter/speed").write(API_PATH, r#"{"prompter": {"speed": $v}}"#),
+        Parameter::number(MODULE, "gfx/prompter/size", "X772 PROMPTER · SIZE", 24.0, 120.0, "px", 1.0).read(API_PATH, "/prompter/size").write(API_PATH, r#"{"prompter": {"size": $v}}"#),
+        Parameter::boolean(MODULE, "gfx/prompter/playing", "X772 PROMPTER · PLAY").read(API_PATH, "/prompter/playing").write(API_PATH, r#"{"prompter": {"play": $v}}"#),
+        Parameter::boolean(MODULE, "gfx/prompter/mirror", "X772 PROMPTER · MIRROR").read(API_PATH, "/prompter/mirror").write(API_PATH, r#"{"prompter": {"mirror": $v}}"#),
+        Parameter::boolean(MODULE, "gfx/prompter/uppercase", "X772 PROMPTER · UPPERCASE").read(API_PATH, "/prompter/uppercase").write(API_PATH, r#"{"prompter": {"uppercase": $v}}"#),
+        Parameter::text(MODULE, "gfx/prompter/script", "X772 PROMPTER · SCRIPT").read(API_PATH, "/prompter/script").write(API_PATH, r#"{"prompter": {"script": $v}}"#),
         act("gfx/prompter/home", "X772 PROMPTER · HOME", r#"{"prompter": {"home": true}}"#),
         act("gfx/prompter/page", "X772 PROMPTER · PAGE", r#"{"prompter": {"page": true}}"#).on_air(),
-        Param::number(MODULE, "gfx/prompter/line", "X772 PROMPTER · LINE", 0.0, 1e6, "", 1.0).read(API_PATH, "/prompter/line"),
+        Parameter::number(MODULE, "gfx/prompter/line", "X772 PROMPTER · LINE", 0.0, 1e6, "", 1.0).read(API_PATH, "/prompter/line"),
     ]
 }
 

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::Thread;
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, Reader, MAX_CHANNELS};
+use wbs_rackio::{lock, Reader, MAXIMUM_CHANNELS};
 
 use crate::{DESTINATIONS, SAMPLE_RATE};
 
@@ -68,7 +68,7 @@ pub(crate) struct Discovery {
 fn open_input(flow_id: &str) -> Result<Reader, String> {
     match Reader::open(flow_id) {
         Some(reader) if reader.rate() != SAMPLE_RATE => Err(format!("{flow_id}: {} Hz (the router runs at 48 kHz)", reader.rate())),
-        Some(reader) if !(1..=MAX_CHANNELS).contains(&reader.channels()) => Err(format!("{flow_id}: {} channels", reader.channels())),
+        Some(reader) if !(1..=MAXIMUM_CHANNELS).contains(&reader.channels()) => Err(format!("{flow_id}: {} channels", reader.channels())),
         Some(reader) => Ok(reader),
         None => Err(format!("{flow_id} not found")),
     }

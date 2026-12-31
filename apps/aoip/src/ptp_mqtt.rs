@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// Encodes an MQTT string (a 2-byte length, then the bytes). Why: CONNECT and SUBSCRIBE.
 pub(crate) fn mqtt_string(text: &str) -> Vec<u8> {
@@ -187,7 +187,7 @@ fn mqtt_session(stop: &AtomicBool, backoff: &mut f64) -> Result<(), String> {
         rows.truncate(PTP_MAXIMUM_CLOCKS);
         registry_guard.mqtt_rows = rows;
         registry_guard.mqtt.messages += 1;
-        registry_guard.mqtt.updated = Some(now_f64());
+        registry_guard.mqtt.updated = Some(now_seconds());
     }
     Ok(())
 }

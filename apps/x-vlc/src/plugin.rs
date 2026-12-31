@@ -3,7 +3,7 @@
 //!
 //! Why: a separate file: the connection to the host is one job. The host calls `plug`.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin. Why: the host finds its route through the trait.
@@ -19,7 +19,7 @@ impl Plugin for VlcPlugin {
         (path == "/api/vlc").then(|| Ok(json_reply(&serde_json::json!({"relay": true}))))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/vlc").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/vlc").then(|| loads_object(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
     }
     /// The host does not log these requests. Why: each one carries the password of VLC, and the page polls.
     fn quiet_post(&self, path: &str, _body: &str) -> bool {

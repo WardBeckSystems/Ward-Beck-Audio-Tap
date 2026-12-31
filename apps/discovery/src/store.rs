@@ -6,7 +6,7 @@
 
 use crate::{Auto, State, Wrapped};
 use serde_json::{json, Value};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// Gives the path of discovery.json: the WBS_DISCOVERY_FILE environment variable, else discovery.json beside the log.
 ///
@@ -39,7 +39,7 @@ pub(crate) fn load() -> (Vec<Wrapped>, Auto, u64, Value) {
                         sap: flag(wild_entry, "sap"),
                         ravenna: flag(wild_entry, "ravenna"),
                         nmos: flag(wild_entry, "nmos"),
-                        nmos_at: now_f64(),
+                        nmos_at: now_seconds(),
                         auto: false,
                         version: wild_entry["version"].as_u64().unwrap_or(0) as u32,
                         mdns: None,

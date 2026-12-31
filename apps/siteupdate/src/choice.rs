@@ -79,7 +79,7 @@ impl Choice {
 
 /// Reads the choice from tap.json. Why: the check and the routes read it each time, so a hand edit counts.
 pub fn load() -> Choice {
-    Choice::from_json(wbs_common::profile::config().rest.get("site_update").unwrap_or(&Value::Null))
+    Choice::from_json(wbs_common::profile::configuration().rest.get("site_update").unwrap_or(&Value::Null))
 }
 
 /// Saves the choice in tap.json. Why: the choice stays after a restart.
@@ -90,7 +90,7 @@ pub fn save(choice: Choice) -> Result<(), String> {
 /// Gives the time now in Unix seconds; `WBS_SITE_UPDATE_NOW` (Unix seconds) fakes it.
 /// Why: a tester checks "later asks again the next day" without a wait of one day.
 pub fn now() -> f64 {
-    std::env::var("WBS_SITE_UPDATE_NOW").ok().and_then(|text| text.trim().parse().ok()).unwrap_or_else(wbs_common::now_f64)
+    std::env::var("WBS_SITE_UPDATE_NOW").ok().and_then(|text| text.trim().parse().ok()).unwrap_or_else(wbs_common::now_seconds)
 }
 
 #[cfg(test)]

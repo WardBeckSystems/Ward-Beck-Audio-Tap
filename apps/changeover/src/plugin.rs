@@ -4,8 +4,8 @@
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
 use crate::engine::{Condition, ReturnMode, Side, Transition};
-use wbs_plugin::params::Param;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::params::Parameter;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin. Why: the host finds the routes, the device and the start through the trait.
@@ -39,7 +39,7 @@ impl Plugin for ChangeoverPlugin {
         (path == "/api/changeover").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/changeover").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/changeover").then(|| loads_object(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -57,36 +57,36 @@ pub fn plug() {
 
 /// Every control and lamp as a parameter (IS-12, IS-07, LOGIC). A take and the AUTO key change the programme, so they
 /// are `on_air` (LOGIC needs ARM).
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     const MODULE: &str = "changeover";
     const API: &str = "/api/changeover";
     let title = |text: &str| format!("M445 · {text}");
     let (holds, transitions) = (crate::HOLD_SECONDS, crate::TRANSITION_SECONDS);
     let mut parameters = vec![
-        Param::action(MODULE, "changeover/take_primary", title("PRIMARY")).write(API, r#"{"take": "primary"}"#).on_air(),
-        Param::action(MODULE, "changeover/take_secondary", title("SECONDARY")).write(API, r#"{"take": "secondary"}"#).on_air(),
-        Param::boolean(MODULE, "changeover/automatic", title("AUTO")).read(API, "/automatic").write(API, r#"{"automatic": $v}"#).on_air(),
-        Param::boolean(MODULE, "changeover/on_secondary", title("SECONDARY ON AIR")).read(API, "/on_secondary"),
-        Param::boolean(MODULE, "changeover/return_ready", title("PRIMARY READY")).read(API, "/return_ready"),
-        Param::options(MODULE, "changeover/return", title("RETURN"), &ReturnMode::WORDS).read(API, "/return").write(API, r#"{"return": $v}"#),
-        Param::number(MODULE, "changeover/return_hold", title("RETURN HOLD"), holds.0, holds.1, "s", 1.0).read(API, "/return_hold_s").write(API, r#"{"return_hold_s": $v}"#),
-        Param::options(MODULE, "changeover/transition", title("TRANSITION"), &Transition::WORDS).read(API, "/transition").write(API, r#"{"transition": $v}"#),
-        Param::number(MODULE, "changeover/transition_time", title("TRANSITION TIME"), transitions.0, transitions.1, "s", 0.05).read(API, "/transition_s").write(API, r#"{"transition_s": $v}"#),
-        Param::number(MODULE, "changeover/clear", title("CLEAR TIME"), holds.0, holds.1, "s", 0.5).read(API, "/clear_s").write(API, r#"{"clear_s": $v}"#),
+        Parameter::action(MODULE, "changeover/take_primary", title("PRIMARY")).write(API, r#"{"take": "primary"}"#).on_air(),
+        Parameter::action(MODULE, "changeover/take_secondary", title("SECONDARY")).write(API, r#"{"take": "secondary"}"#).on_air(),
+        Parameter::boolean(MODULE, "changeover/automatic", title("AUTO")).read(API, "/automatic").write(API, r#"{"automatic": $v}"#).on_air(),
+        Parameter::boolean(MODULE, "changeover/on_secondary", title("SECONDARY ON AIR")).read(API, "/on_secondary"),
+        Parameter::boolean(MODULE, "changeover/return_ready", title("PRIMARY READY")).read(API, "/return_ready"),
+        Parameter::options(MODULE, "changeover/return", title("RETURN"), &ReturnMode::WORDS).read(API, "/return").write(API, r#"{"return": $v}"#),
+        Parameter::number(MODULE, "changeover/return_hold", title("RETURN HOLD"), holds.0, holds.1, "s", 1.0).read(API, "/return_hold_s").write(API, r#"{"return_hold_s": $v}"#),
+        Parameter::options(MODULE, "changeover/transition", title("TRANSITION"), &Transition::WORDS).read(API, "/transition").write(API, r#"{"transition": $v}"#),
+        Parameter::number(MODULE, "changeover/transition_time", title("TRANSITION TIME"), transitions.0, transitions.1, "s", 0.05).read(API, "/transition_s").write(API, r#"{"transition_s": $v}"#),
+        Parameter::number(MODULE, "changeover/clear", title("CLEAR TIME"), holds.0, holds.1, "s", 0.5).read(API, "/clear_s").write(API, r#"{"clear_s": $v}"#),
     ];
     for condition in Condition::ALL {
         let word = condition.word();
         let name = word.to_uppercase().replace('_', " ");
         let path = |setting: &str| format!("changeover/{word}/{setting}");
-        parameters.push(Param::boolean(MODULE, path("on"), title(&format!("{name} ON"))).read(API, format!("/conditions/{word}/on")).write(API, format!(r#"{{"condition": "{word}", "on": $v}}"#)));
-        parameters.push(Param::number(MODULE, path("hold"), title(&format!("{name} HOLD")), holds.0, holds.1, "s", 0.5).read(API, format!("/conditions/{word}/hold_s")).write(API, format!(r#"{{"condition": "{word}", "hold_s": $v}}"#)));
+        parameters.push(Parameter::boolean(MODULE, path("on"), title(&format!("{name} ON"))).read(API, format!("/conditions/{word}/on")).write(API, format!(r#"{{"condition": "{word}", "on": $v}}"#)));
+        parameters.push(Parameter::number(MODULE, path("hold"), title(&format!("{name} HOLD")), holds.0, holds.1, "s", 0.5).read(API, format!("/conditions/{word}/hold_s")).write(API, format!(r#"{{"condition": "{word}", "hold_s": $v}}"#)));
         if let Some((lowest, highest, unit)) = condition.threshold_range() {
             let step = if unit.is_empty() { 0.05 } else { 1.0 };
-            parameters.push(Param::number(MODULE, path("threshold"), title(&format!("{name} THRESHOLD")), lowest, highest, unit, step).read(API, format!("/conditions/{word}/threshold")).write(API, format!(r#"{{"condition": "{word}", "threshold": $v}}"#)));
+            parameters.push(Parameter::number(MODULE, path("threshold"), title(&format!("{name} THRESHOLD")), lowest, highest, unit, step).read(API, format!("/conditions/{word}/threshold")).write(API, format!(r#"{{"condition": "{word}", "threshold": $v}}"#)));
         }
         for side in Side::BOTH {
             let side = side.word();
-            parameters.push(Param::boolean(MODULE, format!("changeover/{side}/{word}"), title(&format!("{} {name}", side.to_uppercase()))).read(API, format!("/sources/{side}/faults/{word}")));
+            parameters.push(Parameter::boolean(MODULE, format!("changeover/{side}/{word}"), title(&format!("{} {name}", side.to_uppercase()))).read(API, format!("/sources/{side}/faults/{word}")));
         }
     }
     parameters

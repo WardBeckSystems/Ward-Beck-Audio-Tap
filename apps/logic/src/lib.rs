@@ -61,7 +61,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use store::{load, save};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// The time between two ticks. Why: the events react within 100 milliseconds, and an idle Tap does no work between ticks.
 const TICK: Duration = Duration::from_millis(100);
@@ -177,7 +177,7 @@ fn state() -> MutexGuard<'static, State> {
 fn say(state_now: &mut State, program: &str, text: &str, kind: &str) {
     let text = &if text.chars().count() > 160 { format!("{}…", text.chars().take(160).collect::<String>()) } else { text.to_string() };
     state_now.revision += 1;
-    let line = json!({"rev": state_now.revision, "t": now_f64(), "program": program, "text": text, "kind": kind});
+    let line = json!({"rev": state_now.revision, "t": now_seconds(), "program": program, "text": text, "kind": kind});
     if kind == "error" || kind == "stop" {
         wbs_log::warn("logic", &format!("{program}: {text}"));
     }

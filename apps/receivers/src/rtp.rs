@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// Gives true when the uncomplicated firewall is on. Why: that firewall drops multicast audio; the diagnosis then gives the fix.
 fn firewall_enabled() -> bool {
@@ -201,8 +201,8 @@ impl TestPoint {
         let mut stream = self.resolve_sdp();
         // SAP announces again approximately each 30 s. Wait for one, then stop. A restored point waits without end: the
         // sender can start long after the Tap.
-        let deadline = if self.restored.load(Ordering::Relaxed) { f64::INFINITY } else { now_f64() + 40.0 };
-        while stream.is_none() && now_f64() < deadline && !self.stopped() {
+        let deadline = if self.restored.load(Ordering::Relaxed) { f64::INFINITY } else { now_seconds() + 40.0 };
+        while stream.is_none() && now_seconds() < deadline && !self.stopped() {
             {
                 let mut state = lock(&self.state);
                 state.status = "waiting".into();
@@ -270,10 +270,10 @@ impl TestPoint {
         wbs_sys::reuse_port(&socket);
         socket.set_recv_buffer_size(1 << 20)?;
         let interface = route_interface(&group);
-        let (multicast_before, time_before) = (multicast_count(&interface), now_f64()); // The NIC multicast rate before the join.
+        let (multicast_before, time_before) = (multicast_count(&interface), now_seconds()); // The NIC multicast rate before the join.
         std::thread::sleep(Duration::from_secs(1));
-        let base_rate = if multicast_before >= 0 { (multicast_count(&interface) - multicast_before) as f64 / (now_f64() - time_before).max(0.1) } else { -1.0 };
-        let (multicast_joined, time_joined) = (multicast_count(&interface), now_f64());
+        let base_rate = if multicast_before >= 0 { (multicast_count(&interface) - multicast_before) as f64 / (now_seconds() - time_before).max(0.1) } else { -1.0 };
+        let (multicast_joined, time_joined) = (multicast_count(&interface), now_seconds());
         let group_address: Ipv4Addr = group
             .parse()
             .map_err(|_| PointError::new(format!("{group} is not an IPv4 group")))?;
@@ -283,12 +283,12 @@ impl TestPoint {
         socket.bind(&SockAddr::from(SocketAddr::from((group_address, port_number))))?;
         let mut joined = 0;
         for (interface_index, _name) in wbs_sys::interfaces() {
-            if wbs_net::join_v4(&socket, &group_address, InterfaceIndexOrAddress::Index(interface_index)).is_ok() {
+            if wbs_net::join_multicast_version_4(&socket, &group_address, InterfaceIndexOrAddress::Index(interface_index)).is_ok() {
                 joined += 1;
             }
         }
         if joined == 0 {
-            wbs_net::join_v4(&socket, &group_address, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
+            wbs_net::join_multicast_version_4(&socket, &group_address, InterfaceIndexOrAddress::Address(Ipv4Addr::UNSPECIFIED))?;
         }
         socket.set_read_timeout(Some(Duration::from_millis(500)))?;
         let udp_socket: UdpSocket = socket.into();
@@ -306,7 +306,7 @@ impl TestPoint {
                         let state = lock(&self.state);
                         (state.ring.as_ref().map(|ring| ring.packets).unwrap_or(0), !state.fix.is_null())
                     };
-                    if packets == 0 && now_f64() - time_joined > 2.0 && !has_fix {
+                    if packets == 0 && now_seconds() - time_joined > 2.0 && !has_fix {
                         self.diagnose_rtp(&group, port, &interface, base_rate, multicast_joined, time_joined);
                     }
                     continue;
@@ -410,7 +410,7 @@ impl TestPoint {
     ///
     /// Why: the face must tell the user why no audio comes.
     fn diagnose_rtp(&self, group: &str, port: i64, interface: &str, base_rate: f64, multicast_joined: i64, time_joined: f64) {
-        let rate = if multicast_joined >= 0 && base_rate >= 0.0 { (multicast_count(interface) - multicast_joined) as f64 / (now_f64() - time_joined).max(0.1) } else { -1.0 };
+        let rate = if multicast_joined >= 0 && base_rate >= 0.0 { (multicast_count(interface) - multicast_joined) as f64 / (now_seconds() - time_joined).max(0.1) } else { -1.0 };
         let (hint, fix) = diagnosis(group, port, interface, base_rate, rate, firewall_enabled());
         let mut state = lock(&self.state);
         state.hint = Some(hint);

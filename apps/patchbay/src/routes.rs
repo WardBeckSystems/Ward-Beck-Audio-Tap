@@ -7,7 +7,7 @@
 
 use crate::topology::load_module;
 use crate::{patchbay_data, tab_lines, HW1};
-use wbs_common::pactl::{run_cmd, run_mutating};
+use wbs_common::pactl::{run_command, run_mutating};
 use wbs_common::{guard, state_lock};
 use wbs_plugin::services;
 
@@ -61,7 +61,7 @@ pub fn route_table(selected: &str, routes: [bool; 4], physical: &str) -> (Vec<Ve
 /// Why: a new source, a route switch and the restart all change the loopbacks. The MXL engine follows the source.
 pub fn apply_routes() {
     let _state = state_lock();
-    let (_, modules_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
+    let (_, modules_out, _) = run_command(&["pactl", "list", "short", "modules"]);
     let managed = patchbay_data().managed_modules.clone();
     let loopback_identifiers: Vec<i64> = tab_lines(&modules_out)
         .into_iter()

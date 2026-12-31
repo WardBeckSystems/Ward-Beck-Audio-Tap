@@ -20,7 +20,7 @@ use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// The time after which a clock that the sniffer does not hear leaves the table (clock_timeout_s of apk-ptp).
 ///
@@ -365,14 +365,14 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 let rows = parse_ptp_discovery(&apk_rows(&snapshot, &vendor)).unwrap_or_default();
                 {
                     let mut registry_guard = registry();
-                    let at = now_f64();
+                    let at = now_seconds();
                     for mut event in ptp_events(&registry_guard.mqtt_rows, &rows).into_iter().chain(ports.lost(last)) {
                         // Each change goes into the Tap's log, where the console reads it (LOGGING); the XTM (Ward-Beck XTM console) has no
                         // EVENTS module any more (user, 2026-12-13: retire the EVENTS module, its messages to the log).
                         let text = event["text"].as_str().unwrap_or("");
                         match event["kind"].as_str() {
                             Some("gone" | "contested" | "port-lost") => wbs_log::warn("ptp", text),
-                            _ => wbs_log::info("ptp", text),
+                            _ => wbs_log::information("ptp", text),
                         }
                         event["t"] = json!(at);
                         registry_guard.mqtt.events.push_back(event);
@@ -382,7 +382,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                     }
                     registry_guard.mqtt_rows = rows;
                     registry_guard.mqtt.messages = counts.total;
-                    registry_guard.mqtt.updated = Some(now_f64());
+                    registry_guard.mqtt.updated = Some(now_seconds());
                     registry_guard.mqtt.fix = apk_fix(&transports.problems, blocked, &executable);
                 }
                 // The registry lock is free again. This remembers a lock with no page open (node_clock.rs).

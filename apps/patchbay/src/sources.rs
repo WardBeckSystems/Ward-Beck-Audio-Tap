@@ -12,7 +12,7 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
-use wbs_common::pactl::run_cmd;
+use wbs_common::pactl::run_command;
 use wbs_common::{demand, guard, is_shutting_down, state_lock};
 use wbs_plugin::services;
 
@@ -250,7 +250,7 @@ pub fn aoip_sources(aoip: &Value) -> Vec<Value> {
 ///
 /// Why: `refresh_sources` and `--check` use it. A failed part (a panic) leaves that part out.
 pub fn list_sources() -> Vec<Value> {
-    let (code, out, _) = run_cmd(&["pactl", "list", "sources"]);
+    let (code, out, _) = run_command(&["pactl", "list", "sources"]);
     let mut sources = if code == 0 { parse_pactl_sources(&out) } else { Vec::new() };
     // The named outputs (outcards.rs) are for other apps: a meter that records one would start its player for nothing.
     sources.retain(|source| !field_of(source, "name").and_then(|name| name.as_str()).is_some_and(|name| name.starts_with(crate::outcards::PREFIX)));
@@ -460,7 +460,7 @@ mod tests {
     /// Counts the parec children of this process that read `source`. Why: the test measures what Tap #26 asks.
     fn parec_count(source: &str) -> usize {
         let own_process_id = std::process::id().to_string();
-        let (_, out, _) = run_cmd(&["pgrep", "-a", "-P", &own_process_id, "parec"]);
+        let (_, out, _) = run_command(&["pgrep", "-a", "-P", &own_process_id, "parec"]);
         out.lines().filter(|line| line.contains(&format!("--device={source} "))).count()
     }
 
@@ -472,7 +472,7 @@ mod tests {
     #[ignore]
     fn parec_only_while_read() {
         let source = "wbs_input_bus.monitor".to_string();
-        let (code, out, _) = run_cmd(&["pactl", "list", "short", "sources"]);
+        let (code, out, _) = run_command(&["pactl", "list", "short", "sources"]);
         if code != 0 || !out.lines().any(|line| line.split('\t').nth(1) == Some(source.as_str())) {
             eprintln!("skip: no source {source}");
             return;

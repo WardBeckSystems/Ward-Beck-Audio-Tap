@@ -161,24 +161,24 @@ fn record(set: &[(u32, bool)]) -> Result<(), String> {
     let settings: Map<String, Value> = set.iter().map(|(number, on)| (format!("CAM{number}_RECORD"), json!(on.to_string()))).collect();
     commands::configuration_import(&json!({"version": document["version"].clone(), "settings": settings}))?;
     lock_wanted().extend(set.iter().copied());
-    wbs_log::info("x-iso", &format!("REC {} (from the next start of the replay)", set.iter().map(|(number, on)| format!("CAM {number} {}", if *on { "ON" } else { "OFF" })).collect::<Vec<_>>().join(", ")));
+    wbs_log::information("x-iso", &format!("REC {} (from the next start of the replay)", set.iter().map(|(number, on)| format!("CAM {number} {}", if *on { "ON" } else { "OFF" })).collect::<Vec<_>>().join(", ")));
     Ok(())
 }
 
 /// Gives the parameters of the X751: `REC` per camera (boolean: IS-07 tally), STOP ALL, DISK LEFT (read only).
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     let module = "x-iso";
     let route = "/api/x-iso";
-    let mut parameters: Vec<Param> = (1..=CAMERAS)
+    let mut parameters: Vec<Parameter> = (1..=CAMERAS)
         .map(|number| {
-            Param::boolean(module, format!("x-iso/cam/{number}/record"), format!("X751 ISO · CAM {number} REC"))
+            Parameter::boolean(module, format!("x-iso/cam/{number}/record"), format!("X751 ISO · CAM {number} REC"))
                 .read(route, format!("/cameras/{}/record", number - 1))
                 .write(route, format!(r#"{{"cam": {number}, "record": $v}}"#))
         })
         .collect();
-    parameters.push(Param::action(module, "x-iso/stop", "X751 ISO · STOP ALL").write(route, r#"{"stop": true}"#));
-    parameters.push(Param::action(module, "x-iso/all", "X751 ISO · REC ALL").write(route, r#"{"all": true}"#));
-    parameters.push(Param::number(module, "x-iso/disk_left", "X751 ISO · DISK LEFT", -1.0, 1e7, "min", 0.1).read(route, "/disk_left_min"));
+    parameters.push(Parameter::action(module, "x-iso/stop", "X751 ISO · STOP ALL").write(route, r#"{"stop": true}"#));
+    parameters.push(Parameter::action(module, "x-iso/all", "X751 ISO · REC ALL").write(route, r#"{"all": true}"#));
+    parameters.push(Parameter::number(module, "x-iso/disk_left", "X751 ISO · DISK LEFT", -1.0, 1e7, "min", 0.1).read(route, "/disk_left_min"));
     parameters
 }

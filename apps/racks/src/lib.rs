@@ -66,7 +66,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use store::save;
 use wbs_insert_dsp::{modules_json, Insert, MODULES};
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{lock, MAX_CHANNELS};
+use wbs_rackio::{lock, MAXIMUM_CHANNELS};
 use worker::set_source;
 
 /// The program of this plugin that runs apart from the Tap: the M423's picture delay. None for other arguments.
@@ -267,7 +267,7 @@ fn existing(id: &str) -> Option<Shared> {
 pub fn status() -> Value {
     let locked = lock(state());
     let racks: Map<String, Value> = locked.iter().map(|(id, module)| (id.clone(), lock(module).json(id))).collect();
-    json!({"modules": modules_json(), "racks": racks, "max_channels": MAX_CHANNELS})
+    json!({"modules": modules_json(), "racks": racks, "max_channels": MAXIMUM_CHANNELS})
 }
 
 /// Gives each rack module made so far as a device for GET /api/plugins: the flow that it writes, the program (and
@@ -302,12 +302,12 @@ fn device(id: &str, module: &Module) -> wbs_plugin::Device {
 /// Gives each flow that a module can take, from each MXL domain (with the racks' own outputs, so that modules make a
 /// chain).
 ///
-/// Why: the module's SOURCE and KEY lists show these flows. Only audio flows with 1 … MAX_CHANNELS channels count.
+/// Why: the module's SOURCE and KEY lists show these flows. Only audio flows with 1 … MAXIMUM_CHANNELS channels count.
 pub fn flows() -> Value {
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
     let mut add = |id: String, label: String, channel_count: u64, rate: u64, domain: String| {
-        if !id.is_empty() && seen.insert(id.clone()) && (1..=MAX_CHANNELS as u64).contains(&channel_count) {
+        if !id.is_empty() && seen.insert(id.clone()) && (1..=MAXIMUM_CHANNELS as u64).contains(&channel_count) {
             out.push(json!({"id": id, "label": label, "channels": channel_count, "rate": rate, "domain": domain}));
         }
     };
@@ -334,7 +334,7 @@ pub fn flows() -> Value {
     // A process with no engine (WBS_PROCESSES=racks) has no scan: the flows of the other TAP processes, of the plugins
     // (REAPER's tracks) and of other MXL programs come from their flow_def.json (user, 2026-12-14: "this stream manager
     // is not showing everything", "I can see the reaper in the rx-8 router... but not in the console inputs").
-    listed(std::path::Path::new(&mxl_engine.shm_base_dir()), 0, &mut add);
+    listed(std::path::Path::new(&mxl_engine.shared_memory_base_folder()), 0, &mut add);
     json!({"flows": out})
 }
 
@@ -396,7 +396,7 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
     if let Some(on) = fields.get("on") {
         let on = wbs_values::is_switched_on(on);
         lock(&module).insert.on = on;
-        wbs_log::info("racks", &format!("{id} switched {}", if on { "in" } else { "out" }));
+        wbs_log::information("racks", &format!("{id} switched {}", if on { "in" } else { "out" }));
     }
     if let Some(Value::Object(settings)) = fields.get("settings") {
         let mut locked = lock(&module);

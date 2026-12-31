@@ -46,7 +46,7 @@ fn tone(id: &str, hertz: f64, directory: &std::path::Path) {
 /// The level of one frequency in the last second of the receive flow of line `number`.
 fn level(number: usize, hertz: f64) -> f64 {
     let reader = wbs_rackio::Reader::open(&format!("wbs-telephone-{number}")).expect("the receive flow");
-    let (head, length) = (reader.head().unwrap(), reader.len());
+    let (head, length) = (reader.head().unwrap(), reader.ring_length());
     let samples = reader.read((head + length - RATE as usize) % length, RATE as usize);
     let (mut cosine, mut sine) = (0.0, 0.0);
     for (position, sample) in samples[0].iter().enumerate() {

@@ -397,7 +397,7 @@ pub fn start() {
                     number.terminate_all();
                     sent_before += number.sent;
                     previous_universes.clear();
-                    wbs_log::info("lighting", "SACN off: the streams are terminated");
+                    wbs_log::information("lighting", "SACN off: the streams are terminated");
                 }
             }
             if off || output.art_net {
@@ -526,7 +526,7 @@ pub fn start() {
         claim.release();
         if let Some(mut transmitter) = sender {
             transmitter.terminate_all();
-            wbs_log::info("lighting", "the Tap stops: the streams are terminated");
+            wbs_log::information("lighting", "the Tap stops: the streams are terminated");
         }
         drop(hold);
     });

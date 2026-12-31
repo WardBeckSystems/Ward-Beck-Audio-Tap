@@ -75,7 +75,7 @@ pub fn prepare(rack: &str) {
         let mut stdin = std::io::stdin();
         while matches!(stdin.read(&mut sink), Ok(byte_count) if byte_count > 0) {}
         mute_stdout();
-        wbs_log::info("processes", "the supervisor is gone: stop");
+        wbs_log::information("processes", "the supervisor is gone: stop");
         stop();
     });
 }
@@ -233,7 +233,7 @@ pub fn apply_profile(body: &[u8]) {
 ///
 /// Why: the supervisor and the other racks reach this rack's plugins, services and state through these.
 pub fn internal(connection: &mut Connection, request: Request, path: &str, query: &str) -> Next {
-    let query_value = |key: &str| wbs_plugin::reply::qs_first(query, key).unwrap_or_default();
+    let query_value = |key: &str| wbs_plugin::reply::query_value(query, key).unwrap_or_default();
     let header = |name: &str| request.header(name).unwrap_or("").to_string();
     match path {
         "/__rack/sockets" => json(connection, &request, &crate::ports_api::own_json(super::rack().unwrap_or("one"))),

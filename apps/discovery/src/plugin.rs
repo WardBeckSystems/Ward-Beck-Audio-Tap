@@ -7,7 +7,7 @@
 //! starts.
 
 use serde_json::Value;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 /// Discovery as a host plugin and service. Why: the host registers one value for each plugin.
@@ -57,7 +57,7 @@ impl Plugin for Discovery {
     /// Answers POST /api/discovery. Why: the DISCOVERY tab makes and changes the wrapped streams with it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/discovery" => Some(loads_obj(body).and_then(|request| match wbs_common::profile::refuse_test_mode().filter(|_| crate::would_announce(&request)) {
+            "/api/discovery" => Some(loads_object(body).and_then(|request| match wbs_common::profile::refuse_test_mode().filter(|_| crate::would_announce(&request)) {
                 // TEST MODE off: no new wrap and no side switched on (Tap #10). The XTM (Ward-Beck XTM console) shows the yellow dot alarm.
                 Some(why) => Ok(wbs_plugin::reply::refused(&why)),
                 None => crate::control(&request).map(|value| json_reply(&value)),

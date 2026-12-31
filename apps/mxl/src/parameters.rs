@@ -9,9 +9,9 @@
 //! takes signal off air.
 
 use wbs_generators::arpeggio::PITCHES;
-use wbs_generators::shepard::{LEVEL_RANGE, OCTAVE_S_RANGE};
+use wbs_generators::shepard::{LEVEL_RANGE, OCTAVE_SECONDS_RANGE};
 use wbs_generators::spitter8::SIZES;
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 
 use crate::ot157::{FREQUENCIES, LEVELS};
 
@@ -19,31 +19,31 @@ use crate::ot157::{FREQUENCIES, LEVELS};
 const MODULE: &str = "mxl";
 
 /// Gives every parameter of the generators. Why: `plug` declares them.
-pub(crate) fn params() -> Vec<Param> {
+pub(crate) fn params() -> Vec<Parameter> {
     const OSCILLATOR: &str = "/api/mxl/ot157";
     const SHEPARD: &str = "/api/shepard";
     // GET /api/shepard gives a running generator its ring, and the registry reads on its own.
     const SHEPARD_SETTINGS: &str = "/api/shepard/settings";
     const ARPEGGIO: &str = "/api/arpeggio";
     let mut parameters = vec![
-        Param::boolean(MODULE, "mxl/ot157/on", "M446 · OSCILLATOR ON").read(OSCILLATOR, "/on").write(OSCILLATOR, r#"{"on": $v}"#).on_air(),
-        Param::number(MODULE, "mxl/ot157/frequency", "M446 · FREQUENCY", FREQUENCIES.0, FREQUENCIES.1, "Hz", 1.0).read(OSCILLATOR, "/freq").write(OSCILLATOR, r#"{"freq": $v}"#),
-        Param::number(MODULE, "mxl/ot157/level", "M446 · LEVEL", LEVELS.0, LEVELS.1, "dBFS", 0.1).read(OSCILLATOR, "/level_db").write(OSCILLATOR, r#"{"level_db": $v}"#),
+        Parameter::boolean(MODULE, "mxl/ot157/on", "M446 · OSCILLATOR ON").read(OSCILLATOR, "/on").write(OSCILLATOR, r#"{"on": $v}"#).on_air(),
+        Parameter::number(MODULE, "mxl/ot157/frequency", "M446 · FREQUENCY", FREQUENCIES.0, FREQUENCIES.1, "Hz", 1.0).read(OSCILLATOR, "/freq").write(OSCILLATOR, r#"{"freq": $v}"#),
+        Parameter::number(MODULE, "mxl/ot157/level", "M446 · LEVEL", LEVELS.0, LEVELS.1, "dBFS", 0.1).read(OSCILLATOR, "/level_db").write(OSCILLATOR, r#"{"level_db": $v}"#),
     ];
     for (direction, name) in [("up", "SHEPARD UP"), ("down", "SHEPARD DOWN")] {
         let body = |key: &str| format!(r#"{{"dir": "{direction}", "{key}": $v}}"#);
-        parameters.push(Param::boolean(MODULE, format!("mxl/shepard/{direction}/active"), format!("{name} · ON")).read(SHEPARD_SETTINGS, format!("/{direction}/active")).write(SHEPARD, body("active")).on_air());
-        parameters.push(Param::number(MODULE, format!("mxl/shepard/{direction}/level"), format!("{name} · LEVEL"), LEVEL_RANGE.0, LEVEL_RANGE.1, "dBFS", 0.5).read(SHEPARD_SETTINGS, format!("/{direction}/level_db")).write(SHEPARD, body("level_db")));
-        parameters.push(Param::number(MODULE, format!("mxl/shepard/{direction}/octave_time"), format!("{name} · OCTAVE TIME"), OCTAVE_S_RANGE.0, OCTAVE_S_RANGE.1, "s", 0.5).read(SHEPARD_SETTINGS, format!("/{direction}/octave_s")).write(SHEPARD, body("octave_s")));
+        parameters.push(Parameter::boolean(MODULE, format!("mxl/shepard/{direction}/active"), format!("{name} · ON")).read(SHEPARD_SETTINGS, format!("/{direction}/active")).write(SHEPARD, body("active")).on_air());
+        parameters.push(Parameter::number(MODULE, format!("mxl/shepard/{direction}/level"), format!("{name} · LEVEL"), LEVEL_RANGE.0, LEVEL_RANGE.1, "dBFS", 0.5).read(SHEPARD_SETTINGS, format!("/{direction}/level_db")).write(SHEPARD, body("level_db")));
+        parameters.push(Parameter::number(MODULE, format!("mxl/shepard/{direction}/octave_time"), format!("{name} · OCTAVE TIME"), OCTAVE_SECONDS_RANGE.0, OCTAVE_SECONDS_RANGE.1, "s", 0.5).read(SHEPARD_SETTINGS, format!("/{direction}/octave_s")).write(SHEPARD, body("octave_s")));
     }
-    parameters.push(Param::boolean(MODULE, "mxl/arpeggio/active", "ARPEGGIO · PLAY").read(ARPEGGIO, "/active").write(ARPEGGIO, r#"{"active": $v}"#).on_air());
-    parameters.push(Param::number(MODULE, "mxl/arpeggio/tempo", "ARPEGGIO · TEMPO", 20.0, 300.0, "BPM", 1.0).read(ARPEGGIO, "/bpm").write(ARPEGGIO, r#"{"bpm": $v}"#));
-    parameters.push(Param::number(MODULE, "mxl/arpeggio/base_note", "ARPEGGIO · BASE NOTE", 12.0, (127 - PITCHES) as f64, "", 1.0).read(ARPEGGIO, "/base_midi").write(ARPEGGIO, r#"{"base_midi": $v}"#));
+    parameters.push(Parameter::boolean(MODULE, "mxl/arpeggio/active", "ARPEGGIO · PLAY").read(ARPEGGIO, "/active").write(ARPEGGIO, r#"{"active": $v}"#).on_air());
+    parameters.push(Parameter::number(MODULE, "mxl/arpeggio/tempo", "ARPEGGIO · TEMPO", 20.0, 300.0, "BPM", 1.0).read(ARPEGGIO, "/bpm").write(ARPEGGIO, r#"{"bpm": $v}"#));
+    parameters.push(Parameter::number(MODULE, "mxl/arpeggio/base_note", "ARPEGGIO · BASE NOTE", 12.0, (127 - PITCHES) as f64, "", 1.0).read(ARPEGGIO, "/base_midi").write(ARPEGGIO, r#"{"base_midi": $v}"#));
     let sizes = SIZES.iter().map(|channel_count| (channel_count.to_string(), format!("{channel_count} CHANNELS")));
     let variants = crate::spitters::VARIANTS.iter().map(|&(key, channel_count, rate)| (key.to_string(), format!("{channel_count} CHANNELS {rate} Hz")));
     for (key, name) in sizes.chain(variants) {
         let route = format!("/api/bitspitter/{key}");
-        parameters.push(Param::boolean(MODULE, format!("mxl/bitspitter/{key}/active"), format!("BIT SPITTER {name} · ON")).read(&route, "/active").write(&route, r#"{"active": $v}"#).on_air());
+        parameters.push(Parameter::boolean(MODULE, format!("mxl/bitspitter/{key}/active"), format!("BIT SPITTER {name} · ON")).read(&route, "/active").write(&route, r#"{"active": $v}"#).on_air());
     }
     parameters
 }
@@ -59,7 +59,7 @@ mod tests {
 
     /// Gives the values a parameter offers at its ends: both switch states, or the minimum and the maximum.
     /// Why: each declared end must be taken as it is.
-    fn ends(parameter: &Param) -> Vec<Value> {
+    fn ends(parameter: &Parameter) -> Vec<Value> {
         match &parameter.kind {
             Kind::Bool => vec![json!(true), json!(false)],
             // The arpeggio reads its base note as a whole number.
@@ -76,7 +76,7 @@ mod tests {
     }
 
     /// Gives the request of a write with `value`. Why: the same substitution as the registry makes.
-    fn request(parameter: &Param, value: &Value) -> Map<String, Value> {
+    fn request(parameter: &Parameter, value: &Value) -> Map<String, Value> {
         let (_, body) = parameter.set.as_ref().expect("every parameter here can be set");
         let request: Value = serde_json::from_str(&body.replace("$v", &value.to_string())).unwrap_or_else(|error| panic!("{}: {error}", parameter.path));
         request.as_object().expect("an object").clone()
@@ -84,7 +84,7 @@ mod tests {
 
     /// Gives the values to post for one end: the end itself, and for a number one step beyond it.
     /// Why: the route must hold the value beyond to the same end, so the declared range is not narrower than its own.
-    fn posts(parameter: &Param, end: &Value) -> Vec<Value> {
+    fn posts(parameter: &Parameter, end: &Value) -> Vec<Value> {
         let Some((minimum, maximum)) = parameter.kind.range() else {
             return vec![end.clone()];
         };

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::dropouts::Counts;
-use wbs_rackio::{peaks_f64, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{peaks_of_double_samples, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 use crate::discovery::{Discovery, Wanted};
 use crate::mix::factor_of;
@@ -24,7 +24,7 @@ use crate::{apply_gain, is_return, label_of, mix_into, output_flow_id, router, O
 const STALL: Duration = Duration::from_millis(60);
 /// The most frames that an output catches up without a jump: one block, and what waited while an input was found to be
 /// stalled. Why: a jump would leave a gap in the other inputs.
-const CATCH_UP: u64 = MAX_BLOCK as u64 + SAMPLE_RATE as u64 * STALL.as_millis() as u64 / 1000;
+const CATCH_UP: u64 = MAXIMUM_BLOCK as u64 + SAMPLE_RATE as u64 * STALL.as_millis() as u64 / 1000;
 
 /// Gives the absolute sample index (TAI (International Atomic Time), at 48 kHz) of the write head of a ring. The position in a ring is its time,
 /// so the head is as far behind now as its position is behind the position of the clock.
@@ -80,7 +80,7 @@ impl Open {
     /// Notes the ring position of the head at this pass. An input is live once its head moves, until it stands still
     /// for `STALL`. A ring that nobody was seen to write is not live: it can hold audio of any age.
     fn look(&mut self, position: usize, now_absolute: u64, now: Instant) {
-        let head = head_absolute(now_absolute, position, self.reader.len());
+        let head = head_absolute(now_absolute, position, self.reader.ring_length());
         match self.position.replace(position) {
             None => self.head = head,
             Some(before) if before != position => {
@@ -121,9 +121,9 @@ fn ensure_output(destination: usize, channel_count: usize, label: impl FnOnce() 
     }
     let mxl_engine = engine();
     let id = output_flow_id(destination);
-    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &id, &label(), SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_S, 256, "router"));
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &id, &label(), SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_SECONDS, 256, "router"));
     wbs_mxl::register_flow(flow.clone());
-    wbs_log::info("router", &format!("writing {id} ({channel_count} ch)"));
+    wbs_log::information("router", &format!("writing {id} ({channel_count} ch)"));
     *current = Some(flow.clone());
     flow
 }
@@ -299,7 +299,7 @@ impl Worker {
             let end = open_inputs().filter(|open| open.moved.is_some()).map(|open| open.head).min().unwrap_or(now_absolute);
             // A stalled input keeps its width. Why: a new width makes the output flow again.
             let kept = flowing.flow.as_ref().filter(|_| waiting).map(|flow| flow.channel_count);
-            let width = kept.unwrap_or_else(|| open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAX_CHANNELS));
+            let width = kept.unwrap_or_else(|| open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAXIMUM_CHANNELS));
             // An insert return with no open input has no flow, so the insert passes dry. No flow is made while the
             // discovery has not answered for each input: the width is not known yet.
             let without_flow = if waiting { flowing.flow.is_none() } else { is_return(index + 1) && open_inputs().next().is_none() };
@@ -307,7 +307,7 @@ impl Worker {
                 if let Some(flow) = flowing.flow.take() {
                     wbs_mxl::unregister_flow(&flow.flow_id);
                     flow.close();
-                    wbs_log::info("router", &format!("{} closed (nothing routed to it)", flow.flow_id));
+                    wbs_log::information("router", &format!("{} closed (nothing routed to it)", flow.flow_id));
                 }
                 flowing.next = 0;
                 flowing.held.clear();
@@ -335,7 +335,7 @@ impl Worker {
                 if flowing.blocks.len() <= block_count {
                     flowing.blocks.push(Vec::new());
                 }
-                open.reader.read_into((flowing.next % open.reader.len().max(1) as u64) as usize, frame_count, &mut flowing.blocks[block_count]);
+                open.reader.read_into((flowing.next % open.reader.ring_length().max(1) as u64) as usize, frame_count, &mut flowing.blocks[block_count]);
                 for channel in flowing.blocks[block_count].iter_mut() {
                     let length = channel.len();
                     channel[..heard_range.start.min(length)].fill(0.0);
@@ -348,7 +348,7 @@ impl Worker {
             apply_gain(&mut flowing.mixed, flowing.gain.unwrap_or(factor), factor);
             flowing.gain = Some(factor);
             heard |= loud64(&flowing.mixed);
-            peaks_f64(&flowing.mixed, &mut flowing.held);
+            peaks_of_double_samples(&flowing.mixed, &mut flowing.held);
             wbs_mxl::write_planar_at(&out, flowing.next, &flowing.mixed);
             flowing.next = end;
         }
@@ -381,7 +381,7 @@ pub(crate) fn worker() {
         wbs_log::error("router", &format!("no discovery thread, so no input is opened: {error}"));
     }
     // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
-    let _ = wbs_rackio::rt::promote(wbs_rackio::rt::PRIO);
+    let _ = wbs_rackio::real_time::promote(wbs_rackio::real_time::PRIORITY);
     // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
     // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
     let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST);
@@ -392,7 +392,7 @@ pub(crate) fn worker() {
         if now_revision != state.revision {
             pace.wake(Instant::now());
         }
-        let now_absolute = ((wbs_common::current_tai_ns() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
+        let now_absolute = ((wbs_common::current_tai_nanoseconds() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
         let heard = state.pass(now_revision, now_absolute, Instant::now());
         let wait = pace.after(heard, Instant::now());
         if wait > Duration::from_millis(TICK_MILLISECONDS) {

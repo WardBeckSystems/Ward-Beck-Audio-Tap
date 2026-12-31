@@ -36,7 +36,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 use nrc::nrc_report;
-use wbs_common::run_cmd;
+use wbs_common::run_command;
 
 /// The time limit for each command and each SNTP read. Why: a daemon that does not answer must not block a request.
 pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
@@ -45,7 +45,7 @@ pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 ///
 /// Why: the timesyncd "this session only" prompt sets the link servers on this interface.
 fn default_interface() -> Option<String> {
-    let out = run_cmd(&["ip", "route", "show", "default"], COMMAND_TIMEOUT)?;
+    let out = run_command(&["ip", "route", "show", "default"], COMMAND_TIMEOUT)?;
     let mut words = out.split_whitespace();
     while let Some(word) = words.next() {
         if word == "dev" {
@@ -97,14 +97,14 @@ pub fn report() -> Value {
 /// Why: `report()`, the receipts and standby loops, and the NTP service of the other plugins use it. chrony comes
 /// first; when chrony does not answer, the function reads timesyncd.
 pub fn status() -> Value {
-    let show = parse_key_values(&run_cmd(&["timedatectl", "show"], COMMAND_TIMEOUT).unwrap_or_default());
+    let show = parse_key_values(&run_command(&["timedatectl", "show"], COMMAND_TIMEOUT).unwrap_or_default());
     let enabled = show.get("NTP").and_then(Value::as_str) == Some("yes");
     let synced = show.get("NTPSynchronized").and_then(Value::as_str) == Some("yes");
     let timezone = show.get("Timezone").cloned().unwrap_or(Value::Null);
 
-    if let Some(csv) = run_cmd(&["chronyc", "-c", "tracking"], COMMAND_TIMEOUT).filter(|text| text.contains(',')) {
+    if let Some(csv) = run_command(&["chronyc", "-c", "tracking"], COMMAND_TIMEOUT).filter(|text| text.contains(',')) {
         let tracking = parse_chrony_tracking(&csv);
-        let sources = run_cmd(&["chronyc", "-c", "sources"], COMMAND_TIMEOUT)
+        let sources = run_command(&["chronyc", "-c", "sources"], COMMAND_TIMEOUT)
             .unwrap_or_default()
             .lines()
             .filter_map(|line| line.split(',').nth(2).map(String::from))
@@ -128,8 +128,8 @@ pub fn status() -> Value {
         });
     }
 
-    let sync = parse_key_values(&run_cmd(&["timedatectl", "show-timesync", "--all"], COMMAND_TIMEOUT).unwrap_or_default());
-    let timesync_status = parse_colon(&run_cmd(&["timedatectl", "timesync-status"], COMMAND_TIMEOUT).unwrap_or_default());
+    let sync = parse_key_values(&run_command(&["timedatectl", "show-timesync", "--all"], COMMAND_TIMEOUT).unwrap_or_default());
+    let timesync_status = parse_colon(&run_command(&["timedatectl", "timesync-status"], COMMAND_TIMEOUT).unwrap_or_default());
     // "34min 8s (min: 32s; max 34min 8s)" -> "34min 8s". The limits show one time only, under configuration.
     let pick = |key: &str| match timesync_status.get(key).and_then(Value::as_str) {
         Some(value) => json!(value.split(" (").next().unwrap_or(value)),

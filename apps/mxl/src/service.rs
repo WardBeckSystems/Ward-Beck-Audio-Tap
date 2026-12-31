@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 use wbs_common::PcmChunk;
-use wbs_plugin::services::{self, FlowInfo};
+use wbs_plugin::services::{self, FlowInformation};
 
 use crate::plugin::Mxl;
 use crate::{engine, MxlEngine};
@@ -22,14 +22,14 @@ fn sdk_reads(media_engine: &MxlEngine, flow_id: &str) -> bool {
 
 /// Gives the facts of a flow: the MXL reader's, an engine flow's, or an external flow's.
 /// Why: the receivers size their reads with them; the unit test calls it with its own engine.
-fn flow_information_in(media_engine: &MxlEngine, flow_id: &str) -> Option<FlowInfo> {
+fn flow_information_in(media_engine: &MxlEngine, flow_id: &str) -> Option<FlowInformation> {
     if sdk_reads(media_engine, flow_id) {
-        if let Some(information) = services::mxl_sdk().flow_info(flow_id) {
+        if let Some(information) = services::mxl_sdk().flow_information(flow_id) {
             return Some(information);
         }
     }
     if let Some(flow) = media_engine.flow(flow_id) {
-        return Some(FlowInfo {
+        return Some(FlowInformation {
             flow_id: flow.flow_id.clone(),
             label: flow.label.clone(),
             domain_id: flow.domain_id.clone(),
@@ -40,7 +40,7 @@ fn flow_information_in(media_engine: &MxlEngine, flow_id: &str) -> Option<FlowIn
         });
     }
     // The facts only: a list of all flows must not make every ring (Ward-Beck-Audio-Tap#38).
-    wbs_mxl::facts_only(|| media_engine.external_flow(flow_id)).map(|flow| FlowInfo {
+    wbs_mxl::facts_only(|| media_engine.external_flow(flow_id)).map(|flow| FlowInformation {
         flow_id: flow.flow_id,
         label: flow.label,
         domain_id: flow.domain_id,
@@ -121,10 +121,10 @@ impl services::Mxl for Mxl {
         engine().flow_ids()
     }
     // Engine flows first, then a flow in any other domain (for example a CBC (Canadian Broadcasting Corporation) file player's flow). Thus the
-    // receivers can take any flow under the MXL root (wbs_common::shm_base(): /dev/shm/mxl on Linux, <temp>/mxl on
+    // receivers can take any flow under the MXL root (wbs_common::shared_memory_base(): /dev/shm/mxl on Linux, <temp>/mxl on
     // macOS / Windows).
     /// Gives the facts of any flow. Why: see the comment above.
-    fn flow_info(&self, flow_id: &str) -> Option<FlowInfo> {
+    fn flow_information(&self, flow_id: &str) -> Option<FlowInformation> {
         flow_information_in(engine(), flow_id)
     }
     /// Gives the write head of any flow. Why: the readers read up to it.
@@ -166,7 +166,7 @@ impl services::Mxl for Mxl {
     /// Gives the head and the sequence of the master flow. Why: the callers follow the program bus.
     fn master_head(&self) -> (usize, u64) {
         let master = engine().master_flow();
-        (master.write_head(), master.write_seq())
+        (master.write_head(), master.write_sequence())
     }
     /// Sets the Bit Spitter batch on or off. Why: the batch control sets it.
     fn set_batch(&self, on: bool) {

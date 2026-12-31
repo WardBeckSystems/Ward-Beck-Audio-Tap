@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::block_loop::{self, BlockWorker, Every};
 use wbs_rackio::pace::{loud, Pace, REST_WAKE};
-use wbs_rackio::{lock, peaks_at_rate, IdleWait, Reader, MAX_BLOCK, MAX_CHANNELS, RING_S};
+use wbs_rackio::{lock, peaks_at_rate, IdleWait, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 /// How often the watch looks for the missing sources: a module plays within this time after its source appears.
 const LOOK_FOR_SOURCE: Duration = Duration::from_secs(1);
@@ -40,13 +40,13 @@ pub(crate) fn set_source(id: &str, module: &Shared, source: String) {
     }
     if source.is_empty() {
         close_output(module);
-        wbs_log::info("racks", &format!("{id}: no source; its flow is gone"));
+        wbs_log::information("racks", &format!("{id}: no source; its flow is gone"));
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
     lock(module).stop = Some(stop.clone());
     let entry = Waiting { id: id.to_string(), module: module.clone(), source, stop };
-    wbs_log::info("racks", &format!("{}: receiving {}", entry.id, entry.source));
+    wbs_log::information("racks", &format!("{}: receiving {}", entry.id, entry.source));
     if Reader::open(&entry.source).is_some() {
         start_worker(entry);
     } else {
@@ -149,11 +149,11 @@ fn fit_ways(id: &str, flows: &mut Vec<Arc<MxlFlow>>, way_count: usize, reader: &
     let mxl_engine = engine();
     for way in 1..=way_count {
         let label = format!("{}.Way{way}", reader.label());
-        let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &way_flow_id(id, way), &label, rate, channel_count, rate as usize * RING_S, 256, "rack"));
+        let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &way_flow_id(id, way), &label, rate, channel_count, rate as usize * RING_SECONDS, 256, "rack"));
         wbs_mxl::register_flow(flow.clone());
         flows.push(flow);
     }
-    wbs_log::info("racks", &format!("{id}: writing {way_count} ways ({channel_count} ch, {rate} Hz) as {}", way_flow_id(id, 1).trim_end_matches("-1")));
+    wbs_log::information("racks", &format!("{id}: writing {way_count} ways ({channel_count} ch, {rate} Hz) as {}", way_flow_id(id, 1).trim_end_matches("-1")));
 }
 
 /// Removes the ways' flows from the MXL pool. Why: a stopped crossover leaves no flow to patch.
@@ -258,12 +258,12 @@ impl<'done> Worker<'done> {
             return None;
         }
         match Reader::open(&self.source) {
-            Some(opened) if (1..=MAX_CHANNELS).contains(&opened.channels()) => {
+            Some(opened) if (1..=MAXIMUM_CHANNELS).contains(&opened.channels()) => {
                 self.follow_source(opened);
                 None
             }
             Some(opened) => {
-                lock(&self.module).error = format!("{} has {} channels (1 … {MAX_CHANNELS})", self.source, opened.channels());
+                lock(&self.module).error = format!("{} has {} channels (1 … {MAXIMUM_CHANNELS})", self.source, opened.channels());
                 Some(Duration::from_secs(2))
             }
             None => {
@@ -302,11 +302,11 @@ impl<'done> Worker<'done> {
             self.reader = None;
             return None;
         };
-        let length = reader.len().max(1);
+        let length = reader.ring_length().max(1);
         let mut available = (head + length - self.cursor) % length;
-        if available > MAX_BLOCK {
-            self.cursor = (head + length - MAX_BLOCK) % length;
-            available = MAX_BLOCK;
+        if available > MAXIMUM_BLOCK {
+            self.cursor = (head + length - MAXIMUM_BLOCK) % length;
+            available = MAXIMUM_BLOCK;
         }
         if available == 0 {
             self.wait_for_frames(seen);
@@ -337,7 +337,7 @@ impl<'done> Worker<'done> {
         if self.key_source.is_empty() || self.key.is_some() || !self.key_tries.due(Instant::now()) {
             return;
         }
-        self.key = Reader::open(&self.key_source).filter(|candidate| (1..=MAX_CHANNELS).contains(&candidate.channels()));
+        self.key = Reader::open(&self.key_source).filter(|candidate| (1..=MAXIMUM_CHANNELS).contains(&candidate.channels()));
         match &self.key {
             Some(opened) => {
                 self.key_cursor = opened.head().unwrap_or(0);
@@ -354,11 +354,11 @@ impl<'done> Worker<'done> {
             self.key = None;
             return Vec::new();
         };
-        let key_length = key_reader.len().max(1);
+        let key_length = key_reader.ring_length().max(1);
         let mut key_available = (key_head + key_length - self.key_cursor) % key_length;
-        if key_available > MAX_BLOCK {
-            self.key_cursor = (key_head + key_length - MAX_BLOCK) % key_length;
-            key_available = MAX_BLOCK;
+        if key_available > MAXIMUM_BLOCK {
+            self.key_cursor = (key_head + key_length - MAXIMUM_BLOCK) % key_length;
+            key_available = MAXIMUM_BLOCK;
         }
         let key_available = key_available.min(source_frames);
         let block = key_reader.read(self.key_cursor, key_available);
@@ -505,9 +505,9 @@ fn open_output(id: &str, module: &Shared, reader: &Reader) {
     }
     close_output(module);
     let mxl_engine = engine();
-    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &out_flow_id(id), &label, rate, channel_count, rate as usize * RING_S, 256, "rack"));
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &out_flow_id(id), &label, rate, channel_count, rate as usize * RING_SECONDS, 256, "rack"));
     wbs_mxl::register_flow(flow.clone());
-    wbs_log::info("racks", &format!("{id}: writing {} ({channel_count} ch, {rate} Hz) as '{label}'", flow.flow_id));
+    wbs_log::information("racks", &format!("{id}: writing {} ({channel_count} ch, {rate} Hz) as '{label}'", flow.flow_id));
     let mut locked = lock(module);
     locked.channels = channel_count;
     locked.rate = rate;

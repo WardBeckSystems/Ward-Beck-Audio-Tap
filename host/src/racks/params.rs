@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use wbs_plugin::params::{Entry, Param};
+use wbs_plugin::params::{Entry, Parameter};
 use wbs_plugin::process::Call;
 
 /// The mirror of one process: the entries in the registry's order, their index, how many of the registry's parameters
@@ -46,7 +46,7 @@ fn get(query: &str) -> Value {
 
 /// Makes an entry from one parameter of GET /api/params. Why: the mirror keeps entries, as the registry does.
 fn entry(parameter: &Value) -> Option<Entry> {
-    Some(Entry { param: Param::from_json(parameter)?, value: parameter["value"].clone(), rev: parameter["rev"].as_u64().unwrap_or(0) })
+    Some(Entry { param: Parameter::from_json(parameter)?, value: parameter["value"].clone(), rev: parameter["rev"].as_u64().unwrap_or(0) })
 }
 
 impl Mirror {

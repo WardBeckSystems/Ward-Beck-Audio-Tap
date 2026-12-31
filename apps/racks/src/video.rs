@@ -99,7 +99,7 @@ fn video_flows_below(folder: &Path, depth: usize, found: &mut Vec<(String, Strin
 /// Every v210 video flow on this machine, by label.
 fn video_flows() -> Vec<(String, String, PathBuf)> {
     let mut found = Vec::new();
-    video_flows_below(Path::new(&wbs_common::shm_base()), 0, &mut found);
+    video_flows_below(Path::new(&wbs_common::shared_memory_base()), 0, &mut found);
     found.sort();
     found.sort_by(|first, second| first.1.cmp(&second.1));
     found
@@ -276,7 +276,7 @@ fn start_picture(id: &str, source: &str, label: &str, folder: &Path) -> Result<P
             }
         }
     });
-    wbs_log::info("racks", &format!("{id}: delaying the picture {source}"));
+    wbs_log::information("racks", &format!("{id}: delaying the picture {source}"));
     Ok(Picture { child, orders, report, job, source_made: made(folder), sent: None })
 }
 
@@ -344,7 +344,7 @@ impl Follower {
         }
         if self.alarm.take(problem, now) {
             match self.alarm.text.as_str() {
-                "" => wbs_log::info("racks", &format!("{id}: picture and sound agree again")),
+                "" => wbs_log::information("racks", &format!("{id}: picture and sound agree again")),
                 text => wbs_log::warn("racks", &format!("{id}: ALARM {text}")),
             }
         }

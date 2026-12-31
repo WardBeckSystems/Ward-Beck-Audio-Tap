@@ -254,11 +254,11 @@ fn fade(changes: Vec<Change>, length: Duration, generation: u64, who: Who) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wbs_plugin::params::Param;
+    use wbs_plugin::params::Parameter;
 
     /// Makes an entry of the registry for a test.
     fn entry(path: &str, value: Value) -> Entry {
-        let made = if value.is_boolean() { Param::boolean("faders", path, path) } else { Param::number("faders", path, path, -80.0, 10.0, "dB", 0.1) };
+        let made = if value.is_boolean() { Parameter::boolean("faders", path, path) } else { Parameter::number("faders", path, path, -80.0, 10.0, "dB", 0.1) };
         Entry { param: made.read("/api/faders", "/x").write("/api/faders", r#"{"x": $v}"#), value, rev: 1 }
     }
 

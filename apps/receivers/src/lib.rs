@@ -54,7 +54,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use wbs_common::{run_cmd, PcmChunk};
+use wbs_common::{run_command, PcmChunk};
 
 /// The number of packets in a ring when the ring has no fixed time (`seconds` = 0 in `TapRing::new`).
 ///
@@ -178,7 +178,7 @@ impl From<String> for PointError {
 ///
 /// Why: pw-dump, pw-metadata and ip give the facts that the points need. A missing tool must not stop a point.
 pub(crate) fn run(arguments: &[&str], timeout: f64) -> String {
-    run_cmd(arguments, Duration::from_secs_f64(timeout)).unwrap_or_default()
+    run_command(arguments, Duration::from_secs_f64(timeout)).unwrap_or_default()
 }
 
 /// Gives the table of the running points: one `TestPoint` or None for each slot.
@@ -232,7 +232,7 @@ pub fn set_in(slot: usize, kind: &str, reference: &str, label: &str) -> Value {
 fn launch_in(slot: usize, kind: &str, reference: &str, label: &str, restored: bool) -> Shared {
     let point = TestPoint::new(slot, kind, reference, label);
     point.restored.store(restored, Ordering::Relaxed);
-    wbs_log::info(SLOTS[slot].name, &format!("{} {} ({})", kind, reference, point.label));
+    wbs_log::information(SLOTS[slot].name, &format!("{} {} ({})", kind, reference, point.label));
     lock(active())[slot] = Some(point.clone());
     point.start();
     point
@@ -261,7 +261,7 @@ pub fn stop_in(slot: usize) -> bool {
     let point = lock(active())[slot].take();
     match point {
         Some(point) => {
-            wbs_log::info(SLOTS[slot].name, &format!("stopped ({})", point.label));
+            wbs_log::information(SLOTS[slot].name, &format!("stopped ({})", point.label));
             point.stop();
             true
         }
@@ -445,7 +445,7 @@ mod tests {
     use super::*;
     use crate::mxl_reader::*;
     use std::time::Instant;
-    use wbs_plugin::services::{FlowInfo, Mxl};
+    use wbs_plugin::services::{FlowInformation, Mxl};
 
     #[test]
     fn manual_streams() {
@@ -745,7 +745,7 @@ mod tests {
         present: bool,
         has_index: bool,
         index: u64,
-        information: FlowInfo,
+        information: FlowInformation,
     }
     impl FakeFlow {
         /// Makes a writer with a ring of `length` frames and `channel_count` channels. Why: each test starts with one.
@@ -753,8 +753,8 @@ mod tests {
             FakeFlow { state: Mutex::new(FakeState { present: true, has_index: true, index: 1_000_000, information: Self::information_of(length, channel_count) }) }
         }
         /// Gives the flow information of a ring of `length` frames and `channel_count` channels. Why: a resize changes it.
-        fn information_of(length: usize, channel_count: usize) -> FlowInfo {
-            FlowInfo {
+        fn information_of(length: usize, channel_count: usize) -> FlowInformation {
+            FlowInformation {
                 flow_id: "cbc-player".into(),
                 label: "CBC".into(),
                 domain_id: "domain-wbs-test-signals".into(),
@@ -770,7 +770,7 @@ mod tests {
         }
     }
     impl Mxl for FakeFlow {
-        fn flow_info(&self, id: &str) -> Option<FlowInfo> {
+        fn flow_information(&self, id: &str) -> Option<FlowInformation> {
             let state = lock(&self.state);
             (state.present && id == "cbc-player").then(|| state.information.clone())
         }

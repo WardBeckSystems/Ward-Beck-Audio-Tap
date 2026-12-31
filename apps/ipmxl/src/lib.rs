@@ -72,7 +72,7 @@ impl Drop for Reaper {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
-        wbs_log::info("ipMXL", &format!("{} ended", self.1));
+        wbs_log::information("ipMXL", &format!("{} ended", self.1));
     }
 }
 
@@ -88,7 +88,7 @@ fn spawn(label: &str, arguments: Vec<String>, transmitter: bool) -> Result<Gstre
     if !probe_result.missing.is_empty() {
         return Err(format!("GStreamer lacks {}: {}", probe_result.missing.join(", "), install_hint()));
     }
-    wbs_log::info("ipMXL", &format!("{label}: gst-launch-1.0 {}", arguments.join(" ")));
+    wbs_log::information("ipMXL", &format!("{label}: gst-launch-1.0 {}", arguments.join(" ")));
     let mut command = Command::new(&launch);
     command.args(&arguments).stderr(Stdio::piped());
     if transmitter {
@@ -143,6 +143,6 @@ pub fn transmit(parameters: &GstreamerTransmitParameters) -> Result<GstreamerPip
 ///
 /// Why: the receivers (apps/receivers) call it through `services::Ipmxl`.
 pub fn receive(parameters: &GstreamerReceiveParameters) -> Result<GstreamerPipe, String> {
-    let interface = interface_of_host(wbs_net::host_v4());
+    let interface = interface_of_host(wbs_net::host_ip_version_4());
     spawn(&format!("RX {}", parameters.label), receive_arguments(parameters, interface.as_deref()), false)
 }

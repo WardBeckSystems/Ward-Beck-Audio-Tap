@@ -334,7 +334,7 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
         let mut state = lock();
         let change = state.chains.post(command)?;
         save(&state);
-        wbs_log::info("telephone", &change);
+        wbs_log::information("telephone", &change);
     } else {
         let (index, orders) = {
             let mut state = lock();
@@ -366,7 +366,7 @@ fn decibels(peak: f32) -> f64 {
 /// Gives GET /api/telephone. The peaks are those since the GET before.
 pub fn status() -> Value {
     let mxl = wbs_plugin::services::mxl();
-    let flows: Vec<Value> = mxl.flow_ids().into_iter().filter_map(|id| mxl.flow_info(&id)).map(|flow| json!({"id": flow.flow_id, "label": flow.label})).collect();
+    let flows: Vec<Value> = mxl.flow_ids().into_iter().filter_map(|id| mxl.flow_information(&id)).map(|flow| json!({"id": flow.flow_id, "label": flow.label})).collect();
     let mut state = lock();
     let lines: Vec<Value> = state
         .lines

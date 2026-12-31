@@ -8,7 +8,7 @@
 
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
 use crate::{ams81, SLOTS, TEST_POINT};
@@ -47,7 +47,7 @@ impl Plugin for Receivers {
         match path {
             "/api/testpoint" => Some((|| {
                 // `{kind: hw|pw|mxl|aoip, ref, label}` connects the test point. `{stop: true}` disconnects it.
-                let data = loads_obj(body)?;
+                let data = loads_object(body)?;
                 let payload = if data.get("stop").map(wbs_values::is_switched_on).unwrap_or(false) {
                     crate::stop_point();
                     crate::status()
@@ -57,8 +57,8 @@ impl Plugin for Receivers {
                 };
                 Ok(json_reply(&payload))
             })()),
-            "/api/receiver" => Some(loads_obj(body).and_then(|fields| receivers_post(&fields)).map(|answer| json_reply(&answer))),
-            "/api/ams81" => Some(loads_obj(body).and_then(|fields| ams81_post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/receiver" => Some(loads_object(body).and_then(|fields| receivers_post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/ams81" => Some(loads_object(body).and_then(|fields| ams81_post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }

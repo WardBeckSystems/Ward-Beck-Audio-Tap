@@ -34,14 +34,14 @@ impl Published {
         if !slot_out.as_ref().is_some_and(|published| published.channels == channel_count && published.rate == rate) {
             Self::close(slot_out, id);
             let mxl_engine = wbs_mxl::engine();
-            let flow = Arc::new(wbs_mxl::MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), id, label, rate, channel_count, rate as usize * 2, 256, "receiver"));
+            let flow = Arc::new(wbs_mxl::MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), id, label, rate, channel_count, rate as usize * 2, 256, "receiver"));
             flow.ensure_open();
             wbs_mxl::register_flow(flow.clone());
             *slot_out = Some(Published { flow, channels: channel_count, rate, writer: Default::default(), dropping: false });
         }
         let Some(published) = slot_out.as_mut() else { return };
         let channels: Vec<Vec<f64>> = planar.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect();
-        let (slips, written_nanoseconds) = (published.writer.slips, published.flow.header().tai_timestamp_ns);
+        let (slips, written_nanoseconds) = (published.writer.slips, published.flow.header().tai_timestamp_nanoseconds);
         let drops = published.writer.drops;
         published.writer.write(&published.flow, &channels);
         // packets that are too far ahead are dropped: that audio is lost, one gap for each run of them
@@ -52,7 +52,7 @@ impl Published {
         published.dropping = dropped;
         // the writer's jump back to "now" counts on the flow, where the slips of each flow are read (XTM.WBSps.ca#280);
         // as for each writer, a start after a stop is no slip
-        if published.writer.slips > slips && wbs_common::current_tai_ns().saturating_sub(written_nanoseconds) as f64 <= wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9 {
+        if published.writer.slips > slips && wbs_common::current_tai_nanoseconds().saturating_sub(written_nanoseconds) as f64 <= wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9 {
             published.flow.count_underrun();
         }
     }

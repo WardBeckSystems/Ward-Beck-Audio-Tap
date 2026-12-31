@@ -95,7 +95,7 @@ fn worker(inner: Arc<Inner>, generator_index: usize) {
     let Some(flow) = inner.flows.iter().find(|candidate| candidate.flow_id == GENERATORS[generator_index].1).cloned() else { return };
     let sample_rate = flow.sample_rate;
     // Start at the TAI (International Atomic Time) sample index, so that the diagonal turns on even TAI seconds.
-    let start_sample = ((current_tai_ns() as u128 * sample_rate as u128) / 1_000_000_000u128) as u64;
+    let start_sample = ((current_tai_nanoseconds() as u128 * sample_rate as u128) / 1_000_000_000u128) as u64;
     let mut channel_identifier = ChannelId::new(sample_rate);
     let mut diagonal = Diagonal::new(sample_rate);
     channel_identifier.set_position(start_sample);
@@ -139,9 +139,9 @@ mod tests {
             let flow = test_engine.flow(id).expect(id);
             assert_eq!(flow.channel_count, 8);
             assert_eq!(flow.label, label);
-            let definition = read_json_file(&Path::new(flow.flow_dir()).join("flow_def.json")).unwrap();
+            let definition = read_json_file(&Path::new(flow.flow_folder()).join("flow_def.json")).unwrap();
             assert_eq!(definition["channel_count"], 8);
-            assert_eq!(fs::metadata(Path::new(flow.flow_dir()).join("ring.data")).unwrap().len(), 8 * 480000 * 4);
+            assert_eq!(fs::metadata(Path::new(flow.flow_folder()).join("ring.data")).unwrap().len(), 8 * 480000 * 4);
             assert!(test_engine.generators_enabled().contains(&(name.to_string(), true)));
         }
         let rings = test_engine.get_rings(60);

@@ -69,7 +69,7 @@ impl Reader {
     /// lighting desk must not wake 300 flows. The scan only reads flow_def.json of flows that have a ring.
     pub fn meters(&self, ids: &[String], every_flow: bool) -> Vec<Meter> {
         let home = wbs_mxl::engine();
-        let born = born_audio_flows(std::path::Path::new(&home.shm_base_dir()), &home.domain_id());
+        let born = born_audio_flows(std::path::Path::new(&home.shared_memory_base_folder()), &home.domain_id());
         select(born, ids, every_flow)
     }
 
@@ -88,7 +88,7 @@ impl Reader {
     fn look(&mut self, flow: &str, seconds: f64) -> Vec<(f64, f64)> {
         let home = wbs_mxl::engine();
         if let Some(local_flow) = home.flow(flow) {
-            if !local_flow.is_born() || local_flow.buffer_length == 0 || !self.live(flow, local_flow.write_seq(), Instant::now()) {
+            if !local_flow.is_born() || local_flow.buffer_length == 0 || !self.live(flow, local_flow.write_sequence(), Instant::now()) {
                 return Vec::new();
             }
             let sample_count = ((local_flow.sample_rate as f64 * seconds) as usize).clamp(64, local_flow.buffer_length);

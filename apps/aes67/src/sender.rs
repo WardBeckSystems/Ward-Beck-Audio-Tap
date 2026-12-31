@@ -11,7 +11,7 @@
 use crate::quality::{ImpairmentCounts, Impairment, Quality};
 use crate::transmitters::{Source, Specification};
 use crate::wire::{linear_24_payload, multicast_socket, rtp_packet};
-use crate::{dry_run, fnv, groups, host_v4, is_loop, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
+use crate::{dry_run, fnv, groups, host_ip_version_4, is_loop, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
 use crate::PREROLL_FRAMES;
 use socket2::{SockAddr, Socket};
 use std::collections::VecDeque;
@@ -20,7 +20,7 @@ use std::net::SocketAddrV4;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use wbs_common::current_tai_ns;
+use wbs_common::current_tai_nanoseconds;
 use wbs_plugin::services;
 
 /// Where the packets of a transmitter go: a socket of its own, or an ipMXL-67-30-gst pipeline.
@@ -117,7 +117,7 @@ fn set_error(error: &Mutex<Option<String>>, message: Option<String>) {
 /// Why: AES67 needs packets at the exact media clock rate, while the ring writer runs on its own clock.
 pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, counters: Counters) {
     // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
-    let _ = wbs_common::rt::promote(wbs_common::rt::PRIO);
+    let _ = wbs_common::real_time::promote(wbs_common::real_time::PRIORITY);
     let Counters { running, idle, blocked, packets, underruns, trims, rate, error, quality, impairments } = counters;
     let (flow_id, source, sample_rate, frames_per_packet) = (specification.flow.clone(), specification.source, specification.sample_rate.max(1), specification.frames.max(1));
     let mut wire = match specification.engine {
@@ -135,7 +135,7 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
     };
     let socket_destination = SockAddr::from(destination);
     let ssrc = fnv(&specification.id);
-    let mut impairment = Impairment::new(ssrc as u64 ^ current_tai_ns()).with_frames(frames_per_packet);
+    let mut impairment = Impairment::new(ssrc as u64 ^ current_tai_nanoseconds()).with_frames(frames_per_packet);
     let engine = services::mxl();
     let fetch = |since: i64, maximum_frames: usize| match source {
         Source::Engine => engine.flow_pcm(&flow_id, since, maximum_frames),
@@ -166,7 +166,7 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
     // a stamp that is behind the wire as late. The ring's writer runs on its own clock (parec follows the sound card,
     // 1-2 % off). The queue absorbs the difference: it skips or repeats single frames. It never changes the packet
     // rate or the timestamps.
-    let media_now = || ((current_tai_ns() as u128 * sample_rate as u128 / 1_000_000_000) & 0xffff_ffff) as u32;
+    let media_now = || ((current_tai_nanoseconds() as u128 * sample_rate as u128 / 1_000_000_000) & 0xffff_ffff) as u32;
     let mut timestamp: u32;
     // The queue plays: a pre-roll of source audio was there. Else the packets carry silence.
     let mut playing = false;
@@ -291,7 +291,7 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
                             group: *destination.ip(),
                             port: destination.port(),
                             ttl: ttl(),
-                            host: host_v4(),
+                            host: host_ip_version_4(),
                             sample_rate,
                             channels: channel_count,
                             frames: frames_per_packet,

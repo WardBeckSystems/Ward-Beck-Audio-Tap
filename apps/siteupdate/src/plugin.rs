@@ -9,7 +9,7 @@
 //! Why a separate file: the host contract (wbs_plugin) is one job. The host calls `plug` when it starts.
 
 use serde_json::{Map, Value};
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 use crate::choice::{self, Channel, Choice};
@@ -34,7 +34,7 @@ impl Plugin for SiteUpdate {
     /// Answers POST /api/site/update. Why: the buttons of the prompt.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/site/update" => Some(loads_obj(body).and_then(|fields| act(&fields)).map(|answer| json_reply(&answer))),
+            "/api/site/update" => Some(loads_object(body).and_then(|fields| act(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }

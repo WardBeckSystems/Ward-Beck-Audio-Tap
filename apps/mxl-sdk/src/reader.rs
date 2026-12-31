@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use wbs_plugin::services::{self, FlowInfo};
+use wbs_plugin::services::{self, FlowInformation};
 
 use crate::sdk::{api, domain_of, instance};
 
@@ -19,13 +19,13 @@ use crate::sdk::{api, domain_of, instance};
 /// Why: the engine reads the flows of other writers through it when the MXL reader is in use.
 pub struct Reader {
     samples: Mutex<mxl::SamplesReader>,
-    flow_information: FlowInfo,
+    flow_information: FlowInformation,
     opened: Instant,
 }
 
 impl Reader {
     /// Gives the flow's facts. Why: the engine sizes its reads with them.
-    pub fn flow_information(&self) -> FlowInfo {
+    pub fn flow_information(&self) -> FlowInformation {
         self.flow_information.clone()
     }
 
@@ -130,7 +130,7 @@ fn open_reader(flow_id: &str) -> Option<Reader> {
     let samples = flow_reader.to_samples_reader().ok()?;
     Some(Reader {
         samples: Mutex::new(samples),
-        flow_information: FlowInfo {
+        flow_information: FlowInformation {
             flow_id: flow_id.to_string(),
             label,
             domain_id: domain.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -152,7 +152,7 @@ pub fn compare(flow_id: &str, count: usize) -> Value {
         return json!({"flow": flow_id, "error": format!("the MXL reader cannot open it ({})",
             if api().is_some() { "not an MXL flow on this machine" } else { "NO SDK" })});
     };
-    let Some(wbs_information) = wbs.flow_info(flow_id) else {
+    let Some(wbs_information) = wbs.flow_information(flow_id) else {
         return json!({"flow": flow_id, "error": "the WBS reader cannot open it"});
     };
     // Read through the WBS reader itself (whichever reader is in use). Then read through the MXL reader at the

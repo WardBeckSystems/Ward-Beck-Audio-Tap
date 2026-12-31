@@ -57,7 +57,7 @@ impl FlowReader {
             self.last_head = None;
         }
         let reader = wbs_plugin::services::mxl();
-        let information = reader.flow_info(flow)?;
+        let information = reader.flow_information(flow)?;
         let head = reader.write_head(flow)?;
         let length = information.buffer_length;
         if length == 0 {
@@ -287,13 +287,13 @@ mod tests {
     }
     const RING: usize = 48_000;
     impl wbs_plugin::services::Mxl for FakeMxl {
-        fn flow_info(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInfo> {
-            ["wbs-coms-mic1", "wbs-coms-mic2"].contains(&flow_id).then(|| wbs_plugin::services::FlowInfo {
+        fn flow_information(&self, flow_id: &str) -> Option<wbs_plugin::services::FlowInformation> {
+            ["wbs-coms-mic1", "wbs-coms-mic2"].contains(&flow_id).then(|| wbs_plugin::services::FlowInformation {
                 flow_id: flow_id.into(), channel_count: 1, sample_rate: 48_000, buffer_length: RING, ..Default::default()
             })
         }
         fn write_head(&self, flow_id: &str) -> Option<usize> {
-            self.flow_info(flow_id).map(|_| self.head.fetch_add(2400, Ordering::Relaxed) % RING)
+            self.flow_information(flow_id).map(|_| self.head.fetch_add(2400, Ordering::Relaxed) % RING)
         }
         fn read_planar(&self, flow_id: &str, _start: usize, count: usize) -> Vec<Vec<f32>> {
             let amplitude = if flow_id == "wbs-coms-mic1" { 0.1 } else { 0.0 };

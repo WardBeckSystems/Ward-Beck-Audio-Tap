@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::thread;
 use std::time::Duration;
-use wbs_common::pactl::{run_cmd, run_mutating};
+use wbs_common::pactl::{run_command, run_mutating};
 use wbs_common::{dry_run, guard, state_lock};
 use wbs_plugin::services;
 
@@ -67,8 +67,8 @@ pub fn pick_physical_sink(sinks_out: &str, default_sink: impl FnOnce() -> String
 
 /// Finds the physical sink now (it runs pactl). Why: the restart and the teardown need the speakers.
 pub fn detect_physical_sink() -> String {
-    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
-    pick_physical_sink(&sinks_out, || run_cmd(&["pactl", "get-default-sink"]).1)
+    let (_, sinks_out, _) = run_command(&["pactl", "list", "short", "sinks"]);
+    pick_physical_sink(&sinks_out, || run_command(&["pactl", "get-default-sink"]).1)
 }
 
 /// Moves each playing stream to `target_sink`. Why: after the restart or the teardown, the apps must play where the
@@ -77,7 +77,7 @@ pub fn move_all_streams_to(target_sink: &str) {
     if target_sink.is_empty() {
         return;
     }
-    let (_, inputs_out, _) = run_cmd(&["pactl", "list", "short", "sink-inputs"]);
+    let (_, inputs_out, _) = run_command(&["pactl", "list", "short", "sink-inputs"]);
     for parts in tab_lines(&inputs_out) {
         if parts[0].parse::<u32>().is_ok() {
             run_mutating(&["pactl", "move-sink-input", parts[0], target_sink]);
@@ -160,9 +160,9 @@ fn keep_chosen_sink() {
     if cfg!(test) {
         return;
     }
-    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
+    let (_, sinks_out, _) = run_command(&["pactl", "list", "short", "sinks"]);
     let up = tab_lines(&sinks_out).iter().any(|parts| parts.len() >= 2 && WBS_SINKS.iter().any(|(name, _, _)| *name == parts[1]));
-    let default = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    let default = run_command(&["pactl", "get-default-sink"]).1.trim().to_string();
     // An internal bus (not for apps) is never a pick. When it was kept, each start put the desktop's sound into the
     // insert bus.
     if up && !default.is_empty() && !wbs_plugin::buses::is_internal_sink(&default) {
@@ -176,7 +176,7 @@ fn keep_chosen_sink() {
 /// Why: the restart and `guard_default_sink` put the default output back on the user's pick.
 fn chosen_sink() -> String {
     let kept = std::fs::read_to_string(chosen_sink_file()).unwrap_or_default().trim().to_string();
-    let (_, sinks_out, _) = run_cmd(&["pactl", "list", "short", "sinks"]);
+    let (_, sinks_out, _) = run_command(&["pactl", "list", "short", "sinks"]);
     if !kept.is_empty() && !wbs_plugin::buses::is_internal_sink(&kept) && tab_lines(&sinks_out).iter().any(|parts| parts.len() >= 2 && parts[1] == kept) {
         kept
     } else {
@@ -211,7 +211,7 @@ pub fn abandon_ship() {
         patchbay_data().module_links.remove(module_id);
     }
 
-    let (_, modules_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
+    let (_, modules_out, _) = run_command(&["pactl", "list", "short", "modules"]);
     for module_id in wbs_module_identifiers(&modules_out) {
         run_mutating(&["pactl", "unload-module", &module_id.to_string()]);
     }
@@ -359,7 +359,7 @@ pub fn reset_all() -> Value {
     // The stray virtual cards: the pactl modules that the patchbay does not manage.
     {
         let _state = state_lock();
-        let (_, modules_out, _) = run_cmd(&["pactl", "list", "short", "modules"]);
+        let (_, modules_out, _) = run_command(&["pactl", "list", "short", "modules"]);
         for parts in tab_lines(&modules_out) {
             if parts.len() < 2 || parts[0].parse::<u32>().is_err() {
                 continue;
@@ -378,7 +378,7 @@ pub fn reset_all() -> Value {
 
     // The stray processes: pw-loopback cards and orphaned stream helpers.
     let user_id = wbs_sys::user_id();
-    let (_, process_list_out, _) = run_cmd(&["ps", "-u", &user_id, "-o", "pid=,ppid=,args="]);
+    let (_, process_list_out, _) = run_command(&["ps", "-u", &user_id, "-o", "pid=,ppid=,args="]);
     for (process_id, arguments) in stray_processes(&parse_process_list(&process_list_out), own_process_id) {
         if _kill_process(process_id) {
             processes.push(format!("{} {}", process_id, arguments.chars().take(90).collect::<String>()));
@@ -449,7 +449,7 @@ pub fn guard_default_sink() {
     if cfg!(test) || dry_run() {
         return;
     }
-    let default = run_cmd(&["pactl", "get-default-sink"]).1.trim().to_string();
+    let default = run_command(&["pactl", "get-default-sink"]).1.trim().to_string();
     if wbs_plugin::buses::is_internal_sink(&default) {
         let out = chosen_sink();
         wbs_log::warn("patchbay", &format!("the default output was {default} (internal, not for apps): back to {out}"));

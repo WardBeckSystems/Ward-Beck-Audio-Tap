@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// The live state of one point: its source, status, ring and flows.
 ///
@@ -139,7 +139,7 @@ impl TestPoint {
             restored: AtomicBool::new(false),
             child_process_id: Mutex::new(None),
             thread: Mutex::new(None),
-            started: now_f64(),
+            started: now_seconds(),
         })
     }
 
@@ -222,7 +222,7 @@ impl TestPoint {
     /// is restored after a restart: the reader then waits for it.
     fn run_mxl(&self) -> Result<(), PointError> {
         let mxl = wbs_plugin::services::mxl();
-        match mxl.flow_info(&self.reference) {
+        match mxl.flow_information(&self.reference) {
             None if self.restored.load(Ordering::Relaxed) => {}
             None => return Err(PointError::new(format!("MXL flow {} is not in any MXL domain", self.reference))),
             Some(flow) if flow.buffer_length == 0 || flow.sample_rate == 0 => {

@@ -4,8 +4,8 @@
 //!
 //! Why a separate file: the connection to the host is one job, apart from the bucket (lib.rs). The host calls `plug`.
 
-use wbs_plugin::params::Param;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::params::Parameter;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The VIDEO MEASURE plugin.
@@ -26,7 +26,7 @@ impl Plugin for VideoMeasurePlugin {
         (path == "/api/vmeasure").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/vmeasure").then(|| loads_obj(body).and_then(|fields| crate::post(&fields)).map(|reply| json_reply(&reply)))
+        (path == "/api/vmeasure").then(|| loads_object(body).and_then(|fields| crate::post(&fields)).map(|reply| json_reply(&reply)))
     }
 }
 
@@ -37,14 +37,14 @@ pub fn plug() {
 }
 
 /// Gives every control and readout of the three modules as a parameter. Why: IS-12, IS-07, the API card and LOGIC.
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     use crate::scopes::{LAYOUTS, MODES};
     const MODULE: &str = "vmeasure";
     const PATH: &str = "/api/vmeasure";
-    let readout = |path: &str, label: &str, maximum: f64, unit: &'static str, pointer: &str| Param::number(MODULE, path, label, 0.0, maximum, unit, 0.1).read(PATH, pointer);
-    let lamp = |name: &str, label: &str| Param::boolean(MODULE, format!("vmeasure/probe/{name}"), format!("X777 VIDEO SIGNAL PROBE · {label}")).read(PATH, format!("/probe/{name}/alarm"));
+    let readout = |path: &str, label: &str, maximum: f64, unit: &'static str, pointer: &str| Parameter::number(MODULE, path, label, 0.0, maximum, unit, 0.1).read(PATH, pointer);
+    let lamp = |name: &str, label: &str| Parameter::boolean(MODULE, format!("vmeasure/probe/{name}"), format!("X777 VIDEO SIGNAL PROBE · {label}")).read(PATH, format!("/probe/{name}/alarm"));
     let knob = |name: &str, pointer: &str, label: &str, range: (f64, f64), unit: &'static str| {
-        Param::number(MODULE, format!("vmeasure/probe/{name}"), format!("X777 VIDEO SIGNAL PROBE · {label}"), range.0, range.1, unit, 1.0)
+        Parameter::number(MODULE, format!("vmeasure/probe/{name}"), format!("X777 VIDEO SIGNAL PROBE · {label}"), range.0, range.1, unit, 1.0)
             .read(PATH, pointer)
             .write(PATH, format!(r#"{{"probe": {{"{name}": $v}}}}"#))
     };
@@ -54,25 +54,25 @@ pub fn params() -> Vec<Param> {
         lamp("freeze", "FREEZE"),
         lamp("loss", "LOSS"),
         readout("vmeasure/probe/alarm_count", "X777 VIDEO SIGNAL PROBE · ALARMS", 100.0, "", "/probe/alarm_count"),
-        Param::text(MODULE, "vmeasure/probe/alarm_list", "X777 VIDEO SIGNAL PROBE · ALARM LIST").read(PATH, "/probe/alarm_list"),
+        Parameter::text(MODULE, "vmeasure/probe/alarm_list", "X777 VIDEO SIGNAL PROBE · ALARM LIST").read(PATH, "/probe/alarm_list"),
         knob("black_percent", "/probe/black_percent", "BLACK LEVEL", crate::probe::BLACK_PERCENT, "%"),
         knob("black_hold_seconds", "/probe/black/hold_seconds", "BLACK HOLD", crate::probe::SECONDS, "s"),
         knob("freeze_hold_seconds", "/probe/freeze/hold_seconds", "FREEZE HOLD", crate::probe::SECONDS, "s"),
         knob("loss_hold_seconds", "/probe/loss/hold_seconds", "LOSS HOLD", crate::probe::SECONDS, "s"),
         knob("return_seconds", "/probe/return_seconds", "RETURN", crate::probe::SECONDS, "s"),
         // X775 VIDEO INPUT METER
-        Param::text(MODULE, "vmeasure/meter/source", "X775 VIDEO INPUT METER · SOURCE").read(PATH, "/meter/source").write(PATH, r#"{"meter": {"source": $v}}"#),
+        Parameter::text(MODULE, "vmeasure/meter/source", "X775 VIDEO INPUT METER · SOURCE").read(PATH, "/meter/source").write(PATH, r#"{"meter": {"source": $v}}"#),
         readout("vmeasure/meter/avg_luma", "X775 VIDEO INPUT METER · AVG LUMA", 110.0, "%", "/meter/avg_luma"),
         readout("vmeasure/meter/edits", "X775 VIDEO INPUT METER · EDITS", 1e9, "", "/meter/edits"),
         readout("vmeasure/meter/edit_tempo", "X775 VIDEO INPUT METER · EDIT TEMPO", 600.0, "/min", "/meter/edit_tempo"),
         readout("vmeasure/meter/below_pct", "X775 VIDEO INPUT METER · BELOW LEGAL", 100.0, "%", "/meter/below_pct"),
         readout("vmeasure/meter/above_pct", "X775 VIDEO INPUT METER · ABOVE LEGAL", 100.0, "%", "/meter/above_pct"),
-        Param::number(MODULE, "vmeasure/meter/sens", "X775 VIDEO INPUT METER · SENS", crate::SENS.0, crate::SENS.1, "%", 1.0).read(PATH, "/meter/sens").write(PATH, r#"{"meter": {"sens": $v}}"#),
-        Param::action(MODULE, "vmeasure/meter/reset", "X775 VIDEO INPUT METER · RESET").write(PATH, r#"{"meter": {"reset": true}}"#),
+        Parameter::number(MODULE, "vmeasure/meter/sens", "X775 VIDEO INPUT METER · SENS", crate::SENS.0, crate::SENS.1, "%", 1.0).read(PATH, "/meter/sens").write(PATH, r#"{"meter": {"sens": $v}}"#),
+        Parameter::action(MODULE, "vmeasure/meter/reset", "X775 VIDEO INPUT METER · RESET").write(PATH, r#"{"meter": {"reset": true}}"#),
         // X776 SCOPE SETUP
-        Param::options(MODULE, "vmeasure/scope/mode", "X776 SCOPE SETUP · MODE", MODES).read(PATH, "/scope/mode").write(PATH, r#"{"scope": {"mode": $v}}"#),
-        Param::options(MODULE, "vmeasure/scope/layout", "X776 SCOPE SETUP · SPLIT", LAYOUTS).read(PATH, "/scope/layout").write(PATH, r#"{"scope": {"layout": $v}}"#),
-        Param::text(MODULE, "vmeasure/scope/source", "X776 SCOPE SETUP · SOURCE").read(PATH, "/scope/source").write(PATH, r#"{"scope": {"source": $v}}"#),
+        Parameter::options(MODULE, "vmeasure/scope/mode", "X776 SCOPE SETUP · MODE", MODES).read(PATH, "/scope/mode").write(PATH, r#"{"scope": {"mode": $v}}"#),
+        Parameter::options(MODULE, "vmeasure/scope/layout", "X776 SCOPE SETUP · SPLIT", LAYOUTS).read(PATH, "/scope/layout").write(PATH, r#"{"scope": {"layout": $v}}"#),
+        Parameter::text(MODULE, "vmeasure/scope/source", "X776 SCOPE SETUP · SOURCE").read(PATH, "/scope/source").write(PATH, r#"{"scope": {"source": $v}}"#),
     ]
 }
 

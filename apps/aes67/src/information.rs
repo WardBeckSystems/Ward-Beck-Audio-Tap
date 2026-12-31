@@ -116,7 +116,7 @@ pub(crate) fn sdp_information(specification: &Specification, quality: Quality) -
         channels: description.map(|description| channel_lines(&description.channels, specification.channel_first, specification.channels)).unwrap_or_default(),
         path: {
             let mut path_steps = flow_path(&specification.flow);
-            if specification.channel_first > 0 || services::mxl().flow_info(&specification.flow).is_some_and(|input| input.channel_count > specification.channels) {
+            if specification.channel_first > 0 || services::mxl().flow_information(&specification.flow).is_some_and(|input| input.channel_count > specification.channels) {
                 path_steps.push(format!("Channels {} - {} of it", specification.channel_first + 1, specification.channel_first + specification.channels));
             }
             path_steps
@@ -138,13 +138,13 @@ fn receiver_fold_source(flow: &str) -> Option<String> {
 /// Why: `current_song` and the information watcher.
 fn now_playing() -> String {
     let timeout = Duration::from_secs(2);
-    let Some(names) = wbs_common::run_cmd(&["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames"], timeout) else {
+    let Some(names) = wbs_common::run_command(&["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.ListNames"], timeout) else {
         return String::new();
     };
     let mut players: Vec<String> = names.split(['\'', ',']).map(str::trim).filter(|name| name.starts_with("org.mpris.MediaPlayer2.")).map(String::from).collect();
     players.sort_by_key(|name| !(name.contains("chrom") || name.contains("firefox") || name.contains("brave")));
     for player in players {
-        let Some(out) = wbs_common::run_cmd(&["gdbus", "call", "--session", "--dest", &player, "--object-path", "/org/mpris/MediaPlayer2", "--method", "org.freedesktop.DBus.Properties.GetAll", "org.mpris.MediaPlayer2.Player"], timeout) else { continue };
+        let Some(out) = wbs_common::run_command(&["gdbus", "call", "--session", "--dest", &player, "--object-path", "/org/mpris/MediaPlayer2", "--method", "org.freedesktop.DBus.Properties.GetAll", "org.mpris.MediaPlayer2.Player"], timeout) else { continue };
         if !out.contains("'PlaybackStatus': <'Playing'>") {
             continue;
         }

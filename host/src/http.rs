@@ -485,7 +485,7 @@ fn run_post(request: &mut Request, path: &str, query: &str) -> RouteResult {
         Ok(body) if wbs_plugin::quiet_post(path, &body) => do_post(path, &body, request),
         Ok(body) => {
             // Each POST changes something. The Tap always logs it, with the caller.
-            wbs_log::info("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
+            wbs_log::information("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
             do_post(path, &body, request)
         }
         Err(read_error) => Err(read_error),
@@ -507,7 +507,7 @@ fn hold_for_confirmation(request: &Request, path: &str, query: &str, origin: &st
         Err((status, why)) => return wbs_plugin::reply::json_error(status, why),
     };
     let page = format!("http://127.0.0.1:{}/tap/confirm", port());
-    wbs_log::info("confirm", &format!("POST {path} from {origin} waits to be confirmed on {page}"));
+    wbs_log::information("confirm", &format!("POST {path} from {origin} waits to be confirmed on {page}"));
     let body = serde_json::json!({"error": format!("confirm on the Audio Tap: open {page}"), "confirm": {"identifier": identifier, "page": page, "expires_seconds": 300}});
     Reply::Json(428, body.to_string().into_bytes())
 }
@@ -539,12 +539,12 @@ fn confirm_route(connection: &mut Connection, request: Request, path: &str) -> N
             match decision {
                 Err((status, why)) => wbs_plugin::reply::json_error(status, why),
                 Ok(None) => {
-                    wbs_log::info("confirm", "a held request was refused on the Tap page");
+                    wbs_log::information("confirm", "a held request was refused on the Tap page");
                     wbs_plugin::json_reply(&serde_json::json!({"state": "refused"}))
                 }
                 // The desk is not locked while the route runs: an import takes a long time.
                 Ok(Some((mut held, held_path, held_query))) => {
-                    wbs_log::info("confirm", &format!("POST {held_path} from {} confirmed on the Tap page", held.header("Origin").unwrap_or("-")));
+                    wbs_log::information("confirm", &format!("POST {held_path} from {} confirmed on the Tap page", held.header("Origin").unwrap_or("-")));
                     let (status, _, body) = reply_parts(run_post(&mut held, &held_path, &held_query).unwrap_or_else(|route_error| {
                         wbs_log::error("http", &format!("confirmed POST {held_path} failed: {route_error}"));
                         Reply::Empty(500)

@@ -19,7 +19,7 @@
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use wbs_plugin::services::{self, FlowDescription, FlowInfo, ChannelDescription};
+use wbs_plugin::services::{self, FlowDescription, FlowInformation, ChannelDescription};
 
 /// Calls method `method` of service `service` in the rack that provides it, with the arguments `arguments`. Null when
 /// no rack answers. Why: each stand-in method is one call.
@@ -241,7 +241,7 @@ impl Mxl {
 /// A flow of this rack or of another process. Why: both are read the same way.
 enum Ring {
     Own(std::sync::Arc<wbs_mxl::MxlFlow>),
-    External(wbs_mxl::ExtFlow),
+    External(wbs_mxl::ExternalFlow),
 }
 impl services::Mxl for Mxl {
     fn start(&self, source: &str) {
@@ -277,11 +277,11 @@ impl services::Mxl for Mxl {
     fn flow_ids(&self) -> Vec<String> {
         super::shared_memory::flow_ids()
     }
-    fn flow_info(&self, flow_id: &str) -> Option<FlowInfo> {
+    fn flow_information(&self, flow_id: &str) -> Option<FlowInformation> {
         // The facts only: a list of all flows must not make every ring (Ward-Beck-Audio-Tap#38).
         Some(match wbs_mxl::facts_only(|| Mxl::ring(flow_id))? {
-            Ring::Own(flow) => FlowInfo { flow_id: flow.flow_id.clone(), label: flow.label.clone(), domain_id: flow.domain_id.clone(), channel_count: flow.channel_count, sample_rate: flow.sample_rate, quantum: flow.quantum, buffer_length: flow.buffer_length },
-            Ring::External(flow) => FlowInfo { flow_id: flow.flow_id, label: flow.label, domain_id: flow.domain_id, channel_count: flow.channel_count, sample_rate: flow.sample_rate, quantum: flow.quantum, buffer_length: flow.buffer_length },
+            Ring::Own(flow) => FlowInformation { flow_id: flow.flow_id.clone(), label: flow.label.clone(), domain_id: flow.domain_id.clone(), channel_count: flow.channel_count, sample_rate: flow.sample_rate, quantum: flow.quantum, buffer_length: flow.buffer_length },
+            Ring::External(flow) => FlowInformation { flow_id: flow.flow_id, label: flow.label, domain_id: flow.domain_id, channel_count: flow.channel_count, sample_rate: flow.sample_rate, quantum: flow.quantum, buffer_length: flow.buffer_length },
         })
     }
     fn write_head(&self, flow_id: &str) -> Option<usize> {

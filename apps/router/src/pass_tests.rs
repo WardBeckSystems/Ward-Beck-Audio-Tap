@@ -14,7 +14,7 @@ use crate::{Output, Router, DESTINATIONS, INSERT_CHANNELS, OUTPUTS, SAMPLE_RATE}
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, media_now, write_planar_at, MxlFlow};
-use wbs_rackio::{lock, Reader, RING_S};
+use wbs_rackio::{lock, Reader, RING_SECONDS};
 
 /// The samples of one pass: 1 millisecond at 48 kHz.
 const STEP: u64 = SAMPLE_RATE as u64 / 1000;
@@ -23,7 +23,7 @@ const STEP: u64 = SAMPLE_RATE as u64 / 1000;
 /// The test sets its head itself, so the head is not locked to the clock.
 fn source(flow_id: &str, channel_count: usize) -> Arc<MxlFlow> {
     let mxl_engine = engine();
-    let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_S, 256, "generator"));
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, SAMPLE_RATE, channel_count, SAMPLE_RATE as usize * RING_SECONDS, 256, "generator"));
     flow.set_clock_locked(false);
     flow.birth();
     wbs_mxl::register_flow(flow.clone());
@@ -49,7 +49,7 @@ struct Rig {
 impl Rig {
     /// Makes the worker for insert return `insert_channel` with the `inputs` routed to it.
     fn new(insert_channel: usize, inputs: &[&str]) -> Rig {
-        assert!(std::path::Path::new(&engine().shm_base_dir()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
+        assert!(std::path::Path::new(&engine().shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
         let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
         let time = media_now(SAMPLE_RATE);
         let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time, closing: Vec::new() };

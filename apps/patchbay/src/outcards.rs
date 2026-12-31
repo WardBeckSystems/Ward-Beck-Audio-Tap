@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use wbs_common::{demand, dry_run, shutdown_flag};
-use wbs_common::pactl::run_cmd;
+use wbs_common::pactl::run_command;
 use wbs_plugin::buses::OUT_CARD;
-use wbs_rackio::{Reader, MAX_BLOCK};
+use wbs_rackio::{Reader, MAXIMUM_BLOCK};
 
 use crate::{load_module, HW1};
 
@@ -112,7 +112,7 @@ pub fn status() -> Value {
 /// Makes what is missing of the card and its sources, and gives the state of the sources. Why: a restart of the Tap or
 /// of the sound server takes them away.
 fn ensure() -> Vec<(String, bool)> {
-    let (code, out, _) = run_cmd(&["pactl", "list", "short", "sources"]);
+    let (code, out, _) = run_command(&["pactl", "list", "short", "sources"]);
     if code != 0 {
         return Vec::new();
     }
@@ -129,7 +129,7 @@ fn ensure() -> Vec<(String, bool)> {
     for output in missing {
         load_module(&source_arguments(&output));
     }
-    parse(&run_cmd(&["pactl", "list", "short", "sources"]).1)
+    parse(&run_command(&["pactl", "list", "short", "sources"]).1)
 }
 
 /// Plays the three buses into the card while `run` is on. Why: see the file.
@@ -172,9 +172,9 @@ fn feed(run: Arc<AtomicBool>) {
                 *input = Reader::open(id).and_then(|reader| reader.head().map(|head| (reader, head)));
             }
         }
-        let new = |input: &Option<(Reader, usize)>| input.as_ref().and_then(|(reader, cursor)| reader.head().map(|head| (head + reader.len() - cursor) % reader.len().max(1)));
+        let new = |input: &Option<(Reader, usize)>| input.as_ref().and_then(|(reader, cursor)| reader.head().map(|head| (head + reader.ring_length() - cursor) % reader.ring_length().max(1)));
         // The bucket writes the three one after the other: take what all of them have.
-        let frames = inputs.iter().filter_map(new).min().unwrap_or(0).min(MAX_BLOCK);
+        let frames = inputs.iter().filter_map(new).min().unwrap_or(0).min(MAXIMUM_BLOCK);
         if frames == 0 {
             std::thread::sleep(Duration::from_millis(3));
             continue;
@@ -191,7 +191,7 @@ fn feed(run: Arc<AtomicBool>) {
                         bytes[offset..offset + 4].copy_from_slice(&sample.to_le_bytes());
                     }
                 }
-                *cursor = (*cursor + frames) % reader.len().max(1);
+                *cursor = (*cursor + frames) % reader.ring_length().max(1);
             }
             at += width;
         }

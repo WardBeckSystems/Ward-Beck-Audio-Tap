@@ -221,7 +221,7 @@ pub fn post(value: &Value) -> Result<ReplayState, String> {
                 let speed_factor = lock().speed.parse::<f64>().unwrap_or(100.0) / 100.0;
                 commands::speed(number, speed_factor)?;
                 commands::transport(number, "play")?;
-                wbs_log::info("x-replay", &format!("TO AIR: LSM {} rolls at {} %", CHANNELS[number - 1], speed_factor * 100.0));
+                wbs_log::information("x-replay", &format!("TO AIR: LSM {} rolls at {} %", CHANNELS[number - 1], speed_factor * 100.0));
             }
         }
     }
@@ -237,22 +237,22 @@ pub fn lever_tai(percent: f64, window_seconds: f64, now_nanoseconds: i128) -> i6
 }
 
 /// Gives the parameters of the X750: IS-12 properties, IS-07 tallies (the booleans), the API (Application Programming Interface) card, LOGIC.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     let module = "x-replay";
     let route = "/api/x-replay";
     vec![
-        Param::boolean(module, "x-replay/online", "X750 REPLAY · LINK").read(route, "/link/online"),
-        Param::options(module, "x-replay/channel", "X750 REPLAY · CHANNEL", &CHANNELS).read(route, "/channel").write(route, r#"{"channel": $v}"#),
-        Param::number(module, "x-replay/angle", "X750 REPLAY · ANGLE", 1.0, CAMERAS as f64, "", 1.0).read(route, "/angle").write(route, r#"{"angle": $v}"#),
-        Param::options(module, "x-replay/speed", "X750 REPLAY · SPEED", &SPEEDS).read(route, "/speed").write(route, r#"{"speed": $v}"#),
-        Param::number(module, "x-replay/position", "X750 REPLAY · POSITION", 0.0, 100.0, "%", 0.1).read(route, "/position").write(route, r#"{"position": $v}"#),
-        Param::number(module, "x-replay/window", "X750 REPLAY · WINDOW", 5.0, 600.0, "s", 1.0).read(route, "/window_s").write(route, r#"{"window_s": $v}"#),
-        Param::boolean(module, "x-replay/play", "X750 REPLAY · PLAY").read(route, "/playing").write(route, r#"{"play": $v}"#).on_air(),
-        Param::boolean(module, "x-replay/live", "X750 REPLAY · LIVE").read(route, "/live"),
-        Param::action(module, "x-replay/mark_in", "X750 REPLAY · MARK IN").write(route, r#"{"key": "mark_in"}"#),
-        Param::action(module, "x-replay/mark_out", "X750 REPLAY · MARK OUT").write(route, r#"{"key": "mark_out"}"#),
-        Param::action(module, "x-replay/go_live", "X750 REPLAY · BACK TO LIVE").write(route, r#"{"key": "live"}"#),
-        Param::action(module, "x-replay/to_air", "X750 REPLAY · TO AIR").write(route, r#"{"key": "to_air"}"#).on_air(),
+        Parameter::boolean(module, "x-replay/online", "X750 REPLAY · LINK").read(route, "/link/online"),
+        Parameter::options(module, "x-replay/channel", "X750 REPLAY · CHANNEL", &CHANNELS).read(route, "/channel").write(route, r#"{"channel": $v}"#),
+        Parameter::number(module, "x-replay/angle", "X750 REPLAY · ANGLE", 1.0, CAMERAS as f64, "", 1.0).read(route, "/angle").write(route, r#"{"angle": $v}"#),
+        Parameter::options(module, "x-replay/speed", "X750 REPLAY · SPEED", &SPEEDS).read(route, "/speed").write(route, r#"{"speed": $v}"#),
+        Parameter::number(module, "x-replay/position", "X750 REPLAY · POSITION", 0.0, 100.0, "%", 0.1).read(route, "/position").write(route, r#"{"position": $v}"#),
+        Parameter::number(module, "x-replay/window", "X750 REPLAY · WINDOW", 5.0, 600.0, "s", 1.0).read(route, "/window_s").write(route, r#"{"window_s": $v}"#),
+        Parameter::boolean(module, "x-replay/play", "X750 REPLAY · PLAY").read(route, "/playing").write(route, r#"{"play": $v}"#).on_air(),
+        Parameter::boolean(module, "x-replay/live", "X750 REPLAY · LIVE").read(route, "/live"),
+        Parameter::action(module, "x-replay/mark_in", "X750 REPLAY · MARK IN").write(route, r#"{"key": "mark_in"}"#),
+        Parameter::action(module, "x-replay/mark_out", "X750 REPLAY · MARK OUT").write(route, r#"{"key": "mark_out"}"#),
+        Parameter::action(module, "x-replay/go_live", "X750 REPLAY · BACK TO LIVE").write(route, r#"{"key": "live"}"#),
+        Parameter::action(module, "x-replay/to_air", "X750 REPLAY · TO AIR").write(route, r#"{"key": "to_air"}"#).on_air(),
     ]
 }

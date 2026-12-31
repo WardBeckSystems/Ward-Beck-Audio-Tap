@@ -5,7 +5,7 @@
 //! of each transmitter; the tests call the RTSP parser and the replies.
 
 use crate::transmitters::{state, Transmitter};
-use crate::{host_v4, no_bonjour, rtsp_port, MDNS_TYPE};
+use crate::{host_ip_version_4, no_bonjour, rtsp_port, MDNS_TYPE};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -102,7 +102,7 @@ pub(crate) fn bonjour_register(transmitter: &mut Transmitter) {
     let (Some(daemon), Some(port)) = (mdns(), rtsp_listening()) else { return };
     bonjour_unregister(transmitter);
     let properties = [("id", (transmitter.specification.index + 1).to_string()), ("flow", transmitter.specification.flow.clone()), ("engine", transmitter.specification.engine.name().to_string())];
-    match ServiceInfo::new(MDNS_TYPE, &transmitter.name, &mdns_host(), host_v4().to_string(), port, &properties[..]) {
+    match ServiceInfo::new(MDNS_TYPE, &transmitter.name, &mdns_host(), host_ip_version_4().to_string(), port, &properties[..]) {
         Ok(service_information) => {
             let full = service_information.get_fullname().to_string();
             match daemon.register(service_information) {
@@ -168,7 +168,7 @@ pub fn rtsp_target(url: &str) -> Option<RtspTarget> {
     };
     let path = path.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
     if let Some(name) = path.strip_prefix("/by-name/") {
-        let name = wbs_common::pct_decode(name);
+        let name = wbs_common::percent_decode(name);
         return (!name.is_empty()).then_some(RtspTarget::ByName(name));
     }
     let id: usize = path.strip_prefix("/by-id/")?.parse().ok()?;

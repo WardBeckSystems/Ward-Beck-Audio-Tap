@@ -184,7 +184,7 @@ impl Registry {
         let hash = packet["msg_id_hash"].as_u64().unwrap_or(0) as u16;
         let key = (origin_ip.clone(), hash);
         // The Tap hears its own announcement: the UPSTREAM lamp. The session stays in the list, marked "own".
-        if !packet["deletion"].as_bool().unwrap_or(false) && origin_ip == wbs_net::host_v4().to_string() {
+        if !packet["deletion"].as_bool().unwrap_or(false) && origin_ip == wbs_net::host_ip_version_4().to_string() {
             wbs_common::profile::heard_self("sap");
         }
         if packet["deletion"].as_bool().unwrap_or(false) {

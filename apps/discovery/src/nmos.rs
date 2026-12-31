@@ -77,7 +77,7 @@ fn version(seconds: f64) -> String {
 
 /// Gives the host address. Why: the node's API endpoints and its href give it.
 fn host() -> Ipv4Addr {
-    wbs_net::host_v4()
+    wbs_net::host_ip_version_4()
 }
 
 /// Gives the base URL (Uniform Resource Locator) of the node ("http://<host>:<port>"). Why: the hrefs of the resources start with it.
@@ -89,7 +89,7 @@ fn base() -> String {
 ///
 /// Why: the node's interfaces and the senders' interface_bindings give them.
 fn interface_and_mac() -> Option<(String, Option<String>)> {
-    let address_listing = wbs_common::run_cmd(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
+    let address_listing = wbs_common::run_command(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
     let want = host().to_string();
     let name = address_listing.lines().find_map(|line| {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -127,7 +127,7 @@ pub fn ids(wrapped: &Wrapped) -> (String, String, String) {
 /// Gives the time of the first call. Why: the node's version is never older than the start of the Tap.
 fn started() -> f64 {
     static STARTED: OnceLock<f64> = OnceLock::new();
-    *STARTED.get_or_init(wbs_common::now_f64)
+    *STARTED.get_or_init(wbs_common::now_seconds)
 }
 
 /// Gives the IS-04 clock of the node from its clock status: internal until a PTP (Precision Time Protocol)
@@ -386,7 +386,7 @@ pub fn serving() -> Option<u16> {
                         }
                     })
                     .ok();
-                wbs_log::info("Discovery", &format!("NMOS node on :{node_port} (IS-04 v1.3, IS-05 v1.1; RX 1-16 writable in full and lab)"));
+                wbs_log::information("Discovery", &format!("NMOS node on :{node_port} (IS-04 v1.3, IS-05 v1.1; RX 1-16 writable in full and lab)"));
                 std::thread::Builder::new().name("disc-nmos-reg".into()).spawn(registrar).ok();
                 for service_type in REGISTRY_TYPES {
                     std::thread::Builder::new().name("disc-nmos-regs".into()).spawn(move || browse_registries(service_type)).ok();
@@ -425,7 +425,7 @@ fn write(path: &str, body: &str, peer: Option<std::net::SocketAddr>, authorizati
         Err((code, message)) => format!("{code} {message}"),
     };
     let peer = peer.map_or_else(|| "?".into(), |address| address.to_string());
-    wbs_log::info("Discovery", &format!("NMOS PATCH {path} from {peer}: {what}"));
+    wbs_log::information("Discovery", &format!("NMOS PATCH {path} from {peer}: {what}"));
     result
 }
 

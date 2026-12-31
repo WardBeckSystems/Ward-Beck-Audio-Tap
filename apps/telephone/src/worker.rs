@@ -11,7 +11,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{Reader, MAX_BLOCK, RING_S};
+use wbs_rackio::{Reader, MAXIMUM_BLOCK, RING_SECONDS};
 
 /// The pass of the loop while a line has an account.
 const TICK: Duration = Duration::from_millis(5);
@@ -78,12 +78,12 @@ impl Source {
             self.tried = Some(now);
             self.reader = Reader::open(&self.id).filter(|reader| reader.rate() as usize == FLOW_RATE);
             if let Some(reader) = &self.reader {
-                let length = reader.len().max(1);
+                let length = reader.ring_length().max(1);
                 self.cursor = (reader.head().unwrap_or(0) + length - BEHIND.min(length)) % length;
             }
         }
         let Some(reader) = &self.reader else { return Vec::new() };
-        let (Some(head), length) = (reader.head(), reader.len().max(1)) else {
+        let (Some(head), length) = (reader.head(), reader.ring_length().max(1)) else {
             self.reader = None;
             return Vec::new();
         };
@@ -146,7 +146,7 @@ impl Worker {
         self.last = now;
         self.remainder = scaled % 1_000_000_000;
         // after a stall, time that is gone is not made up
-        let frame_count = ((scaled / 1_000_000_000) as usize).min(MAX_BLOCK);
+        let frame_count = ((scaled / 1_000_000_000) as usize).min(MAXIMUM_BLOCK);
         let mut busy = false;
         for index in 0..LINES {
             busy |= self.line(index, frame_count, now);
@@ -171,7 +171,7 @@ impl Worker {
         if strip.output.is_none() {
             let mxl_engine = engine();
             let label = format!("TELEPHONE LINE {}", index + 1);
-            let flow = Arc::new(MxlFlow::new(&mxl_engine.shm_base_dir(), &mxl_engine.domain_id(), &receive_flow(index), &label, FLOW_RATE as u32, 1, FLOW_RATE * RING_S, 256, "rack"));
+            let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &receive_flow(index), &label, FLOW_RATE as u32, 1, FLOW_RATE * RING_SECONDS, 256, "rack"));
             wbs_mxl::register_flow(flow.clone());
             strip.output = Some(flow);
         }

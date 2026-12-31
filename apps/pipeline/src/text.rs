@@ -4,14 +4,14 @@
 //! Why a separate file: the three layer files (alsa.rs, pipewire.rs, aoip.rs) all use these helpers.
 
 use std::time::Duration;
-use wbs_common::run_cmd_full;
+use wbs_common::run_command_full;
 
 /// Runs a command and gives (return code, stripped stdout). The return code is -1 on a failure or a time-out.
 ///
 /// Why: this is pipeline_inspector.run_cmd. Each layer reads a command's output with it, and a missing tool
 /// gives an empty layer, not an error.
 pub(crate) fn run(arguments: &[&str], timeout: f64) -> (i32, String) {
-    match run_cmd_full(arguments, Duration::from_secs_f64(timeout)) {
+    match run_command_full(arguments, Duration::from_secs_f64(timeout)) {
         Some((out, code)) => (code, out.trim().to_string()),
         None => (-1, String::new()),
     }

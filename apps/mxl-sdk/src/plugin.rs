@@ -9,7 +9,7 @@
 //! Why a separate file: the host connection (routes, start, service) is one job, apart from the SDK calls (sdk.rs)
 //! and the state (lib.rs). lib.rs re-exports `plug`; the host calls it.
 
-use wbs_plugin::reply::{json_error, loads_obj, qs_first, qs_int};
+use wbs_plugin::reply::{json_error, loads_object, query_value, query_integer};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin. Why: the host calls its routes and its start through the `Plugin` trait.
@@ -34,10 +34,10 @@ impl Plugin for MxlSdk {
         match path {
             "/api/mxlsdk" => Some(Ok(json_reply(&crate::status()))),
             "/api/mxlsdk/compare" => Some((|| {
-                let Some(flow) = qs_first(query, "flow").filter(|flow_text| !flow_text.is_empty()) else {
+                let Some(flow) = query_value(query, "flow").filter(|flow_text| !flow_text.is_empty()) else {
                     return Ok(json_error(400, "send ?flow=<id>"));
                 };
-                let count = qs_int(query, "count", 480)?.clamp(1, 48_000) as usize;
+                let count = query_integer(query, "count", 480)?.clamp(1, 48_000) as usize;
                 Ok(json_reply(&crate::compare(&flow, count)))
             })()),
             _ => None,
@@ -47,7 +47,7 @@ impl Plugin for MxlSdk {
     /// Why: the face switches the reader and the writer.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/mxlsdk").then(|| {
-            let object = loads_obj(body)?;
+            let object = loads_object(body)?;
             if let Some(reader_name) = object.get("reader").and_then(|value| value.as_str()) {
                 let mxl = match reader_name.to_ascii_uppercase().as_str() {
                     "MXL" => true,

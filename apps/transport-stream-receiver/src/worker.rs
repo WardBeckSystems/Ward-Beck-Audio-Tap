@@ -78,7 +78,7 @@ pub fn post(body: &Value) -> Result<Value, String> {
         Ok::<_, String>(state.settings.json())
     })?;
     if let Err(error) = std::fs::write(settings_path(), kept.to_string()) {
-        wbs_log::info("transport-stream", &format!("settings not kept: {error}"));
+        wbs_log::information("transport-stream", &format!("settings not kept: {error}"));
     }
     Ok(status())
 }
@@ -93,7 +93,7 @@ pub fn listen(address: SocketAddrV4, interface: Ipv4Addr) -> std::io::Result<Udp
     let bind = if group.is_multicast() && cfg!(windows) { Ipv4Addr::UNSPECIFIED } else { group };
     socket.bind(&SocketAddr::from((bind, address.port())).into())?;
     if group.is_multicast() {
-        wbs_net::join_v4(&socket, &group, InterfaceIndexOrAddress::Address(interface))?;
+        wbs_net::join_multicast_version_4(&socket, &group, InterfaceIndexOrAddress::Address(interface))?;
     }
     socket.set_nonblocking(true)?;
     Ok(socket.into())
@@ -134,11 +134,11 @@ impl Flows {
     /// The flows that were written in the last second, each with its stream's slips before the next step: a slip on
     /// them is a gap in audio that runs.
     fn running(&self, streams: &BTreeMap<u16, Stream>) -> Vec<(u16, u64, Arc<wbs_mxl::MxlFlow>)> {
-        let now = wbs_common::current_tai_ns();
+        let now = wbs_common::current_tai_nanoseconds();
         let longest = (wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9) as u64;
         self.flows
             .iter()
-            .filter(|(_, (flow, _))| now.saturating_sub(flow.header().tai_timestamp_ns) <= longest)
+            .filter(|(_, (flow, _))| now.saturating_sub(flow.header().tai_timestamp_nanoseconds) <= longest)
             .map(|(packet_identifier, (flow, _))| (*packet_identifier, streams.get(packet_identifier).map_or(0, |stream| stream.slips), flow.clone()))
             .collect()
     }
@@ -156,7 +156,7 @@ impl Sink for Flows {
             self.close(packet_identifier);
             let engine = wbs_mxl::engine();
             let label = format!("TRANSPORT STREAM PID {packet_identifier} {}", language.unwrap_or_default()).trim().to_string();
-            let flow = Arc::new(wbs_mxl::MxlFlow::new(&engine.shm_base_dir(), &engine.domain_id(), &flow_identifier(packet_identifier), &label, RATE as u32, channel_count, RATE as usize * 2, 256, "receiver"));
+            let flow = Arc::new(wbs_mxl::MxlFlow::new(&engine.shared_memory_base_folder(), &engine.domain_id(), &flow_identifier(packet_identifier), &label, RATE as u32, channel_count, RATE as usize * 2, 256, "receiver"));
             flow.ensure_open();
             wbs_mxl::register_flow(flow.clone());
             self.flows.insert(packet_identifier, (flow, channel_count));

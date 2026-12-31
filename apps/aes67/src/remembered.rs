@@ -59,7 +59,7 @@ struct Memory {
 
 /// Gives the path of the file: `aes67.json` beside `tap.json`. Why: one folder holds the settings of the Tap.
 pub(crate) fn file_path() -> PathBuf {
-    wbs_common::profile::config_path().with_file_name("aes67.json")
+    wbs_common::profile::configuration_path().with_file_name("aes67.json")
 }
 
 /// Reads the file: the remembered transmitters wait for their restore, and the routing and the tapes go back into
@@ -238,7 +238,7 @@ pub(crate) fn restore_pending(state_table: &mut State) {
                 held_ids.push(id.clone());
             }
         }
-        wbs_log::info("AES67", &format!("TX {id} was on: {}", if state_table.transmitters[transmitter_index].running.load(Ordering::Acquire) { "started again" } else { "not allowed now" }));
+        wbs_log::information("AES67", &format!("TX {id} was on: {}", if state_table.transmitters[transmitter_index].running.load(Ordering::Acquire) { "started again" } else { "not allowed now" }));
     }
     persist(state_table);
 }

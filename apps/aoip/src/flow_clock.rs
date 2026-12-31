@@ -58,15 +58,15 @@ struct Look {
 /// Reads one header. None for a ring that was never written.
 fn look(header: &wbs_mxl::RingHeader) -> Option<Look> {
     let (rate, length) = (header.sample_rate, header.buffer_length as usize);
-    if header.magic != wbs_mxl::HEADER_MAGIC || rate == 0 || length == 0 || header.write_seq == 0 {
+    if header.magic != wbs_mxl::HEADER_MAGIC || rate == 0 || length == 0 || header.write_sequence == 0 {
         return None;
     }
-    let clock = wbs_mxl::clock_position(header.tai_timestamp_ns, rate, length) as i64;
+    let clock = wbs_mxl::clock_position(header.tai_timestamp_nanoseconds, rate, length) as i64;
     // the ring goes round: the shorter way is the offset
     let ahead = (header.write_head as i64 - clock).rem_euclid(length as i64);
     let offset = if ahead > length as i64 / 2 { ahead - length as i64 } else { ahead };
     Some(Look {
-        written_nanoseconds: header.tai_timestamp_ns,
+        written_nanoseconds: header.tai_timestamp_nanoseconds,
         offset_seconds: offset as f64 / rate as f64,
         sample_rate: rate,
         overruns: header.overrun_count,
@@ -207,9 +207,9 @@ pub(crate) fn sample() -> Vec<Value> {
     if flows.sampled.is_none_or(|at| now.saturating_duration_since(at) >= SAMPLE_EVERY) {
         flows.sampled = Some(now);
         let home = wbs_mxl::engine();
-        flows.read(&Path::new(&home.shm_base_dir()).join(home.domain_id()));
+        flows.read(&Path::new(&home.shared_memory_base_folder()).join(home.domain_id()));
     }
-    flows.rows(wbs_common::current_tai_ns())
+    flows.rows(wbs_common::current_tai_nanoseconds())
 }
 
 /// Looks at the headers once each second until `stop`.

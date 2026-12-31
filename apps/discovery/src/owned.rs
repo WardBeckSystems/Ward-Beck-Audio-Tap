@@ -9,7 +9,7 @@ use crate::sap::send_sap;
 use crate::wrap::{reconcile, remove_wrapped, set_announce, set_nmos, unique_name};
 use crate::{event, nmos, sdp, state, State, Wild, Wrapped, SAP_WAIT};
 use serde_json::{json, Value};
-use wbs_common::now_f64;
+use wbs_common::now_seconds;
 
 /// A wrapped stream that another plugin wants announced: its id ("DA.2/3"), the name that it wants, and the SDP (Session Description Protocol) with
 /// that name.
@@ -57,7 +57,7 @@ pub fn put_owned(owner: &str, outputs: &[Value]) {
     st.owned.retain(|owned| owned.owner != owner);
     let new: Vec<Owned> = outputs.iter().filter_map(|output| Owned::from_json(owner, output)).collect();
     st.owned.extend(new);
-    let ready = started().is_some_and(|start_time| now_f64() - start_time >= SAP_WAIT);
+    let ready = started().is_some_and(|start_time| now_seconds() - start_time >= SAP_WAIT);
     sync_owned(&mut st, ready);
 }
 
@@ -105,7 +105,7 @@ pub(crate) fn sync_owned(st: &mut State, ready: bool) {
             None => {
                 st.wrapped.push(Wrapped {
                     id: owned.id.clone(), name: name.clone(), from: owned.from.clone(), rtsp_source: None, sdp: sdp_now.clone(),
-                    sap: false, ravenna: false, nmos: false, nmos_at: now_f64(), auto: false, version: 0, mdns: None,
+                    sap: false, ravenna: false, nmos: false, nmos_at: now_seconds(), auto: false, version: 0, mdns: None,
                     sap_sent: false, double: None, error: None, distribution_owner: Some(owned.owner.clone()),
                 });
                 event(st, format!("{}: {name} (the stream of {})", owned.id.replace('/', " OUT "), owned.source_name));
@@ -117,7 +117,7 @@ pub(crate) fn sync_owned(st: &mut State, ready: bool) {
             set_announce(st, index, Some(false), Some(false));
             st.wrapped[index].name = name.clone();
             st.wrapped[index].version = st.wrapped[index].version.wrapping_add(1);
-            st.wrapped[index].nmos_at = now_f64();
+            st.wrapped[index].nmos_at = now_seconds();
         }
         if st.wrapped[index].sdp != sdp_now {
             // The source changed. Send the SAP announcement again with a new version (RTSP (Real Time Streaming Protocol) gives the new SDP).
@@ -128,7 +128,7 @@ pub(crate) fn sync_owned(st: &mut State, ready: bool) {
             }
             st.wrapped[index].sdp = sdp_now;
             st.wrapped[index].version = st.wrapped[index].version.wrapping_add(1);
-            st.wrapped[index].nmos_at = now_f64();
+            st.wrapped[index].nmos_at = now_seconds();
             st.wrapped[index].from = owned.from.clone();
         }
         st.wrapped[index].sap = owned.sap;

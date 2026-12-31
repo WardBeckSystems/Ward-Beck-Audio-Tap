@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The output's plugin for the Tap host: the route /api/transport-stream-output, its device and its parameters.
 
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 const API: &str = "/api/transport-stream-output";
@@ -46,18 +46,18 @@ pub fn plug() {
 }
 
 /// Every switch, address and counter as a parameter. Why: the control protocols read them from the tree.
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     let setting = |key: &str| format!(r#"{{"{key}": $v}}"#);
     let mut list = vec![
-        Param::boolean(MODULE, "transport-stream-output/enabled", "TRANSPORT STREAM OUT · SEND").read(API, "/settings/enabled").write(API, setting("enabled")).on_air(),
-        Param::boolean(MODULE, "transport-stream-output/forward_error_correction", "TRANSPORT STREAM OUT · FEC").read(API, "/settings/forward_error_correction").write(API, setting("forward_error_correction")),
-        Param::text(MODULE, "transport-stream-output/address", "TRANSPORT STREAM OUT · ADDRESS").read(API, "/settings/address").write(API, setting("address")),
-        Param::number(MODULE, "transport-stream-output/program_number", "TRANSPORT STREAM OUT · PROGRAMME", 1.0, 65535.0, "", 1.0).read(API, "/settings/program_number").write(API, setting("program_number")),
-        Param::boolean(MODULE, "transport-stream-output/on_air", "TRANSPORT STREAM OUT · ON AIR").read(API, "/on_air"),
+        Parameter::boolean(MODULE, "transport-stream-output/enabled", "TRANSPORT STREAM OUT · SEND").read(API, "/settings/enabled").write(API, setting("enabled")).on_air(),
+        Parameter::boolean(MODULE, "transport-stream-output/forward_error_correction", "TRANSPORT STREAM OUT · FEC").read(API, "/settings/forward_error_correction").write(API, setting("forward_error_correction")),
+        Parameter::text(MODULE, "transport-stream-output/address", "TRANSPORT STREAM OUT · ADDRESS").read(API, "/settings/address").write(API, setting("address")),
+        Parameter::number(MODULE, "transport-stream-output/program_number", "TRANSPORT STREAM OUT · PROGRAMME", 1.0, 65535.0, "", 1.0).read(API, "/settings/program_number").write(API, setting("program_number")),
+        Parameter::boolean(MODULE, "transport-stream-output/on_air", "TRANSPORT STREAM OUT · ON AIR").read(API, "/on_air"),
     ];
     for name in ["late_units", "dropped_units", "refused_units", "send_errors"] {
         let label = format!("TRANSPORT STREAM OUT · {}", name.replace('_', " ").to_uppercase());
-        list.push(Param::number(MODULE, format!("transport-stream-output/counters/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/counters/{name}")));
+        list.push(Parameter::number(MODULE, format!("transport-stream-output/counters/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/counters/{name}")));
     }
     list
 }

@@ -172,29 +172,29 @@ pub fn post(value: &Value) -> Result<MonitorState, String> {
             return Err(format!("channel {}: no {kind} receiver found", place + 1));
         }
         commands::monitor_route(receiver_id, source.as_ref().map(|source| (source.domain.as_str(), source.flow.as_str())))?;
-        wbs_log::info("x-monitor-out", &format!("CH {} {kind}: {}", place + 1, source.as_ref().map_or("OFF", |source| source.label.as_str())));
+        wbs_log::information("x-monitor-out", &format!("CH {} {kind}: {}", place + 1, source.as_ref().map_or("OFF", |source| source.label.as_str())));
     }
     state::save();
     Ok(status())
 }
 
 /// Gives the parameters of the X756: the CHANNEL ring, each channel's video / audio flow (text: a flow id), the lamps.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     let module = "x-monitor-out";
     let route = "/api/x-monitor-out";
     let mut parameters = vec![
-        Param::boolean(module, "x-monitor-out/online", "X756 MONITOR OUT · LINK").read(route, "/link/online"),
-        Param::number(module, "x-monitor-out/channel", "X756 MONITOR OUT · CHANNEL", 1.0, 4.0, "", 1.0).read(route, "/channel").write(route, r#"{"channel": $v}"#),
+        Parameter::boolean(module, "x-monitor-out/online", "X756 MONITOR OUT · LINK").read(route, "/link/online"),
+        Parameter::number(module, "x-monitor-out/channel", "X756 MONITOR OUT · CHANNEL", 1.0, 4.0, "", 1.0).read(route, "/channel").write(route, r#"{"channel": $v}"#),
     ];
     for number in 1..=4 {
         for kind in ["video", "audio"] {
             parameters.push(
-                Param::text(module, format!("x-monitor-out/{number}/{kind}"), format!("X756 MONITOR OUT · CH {number} {}", kind.to_uppercase()))
+                Parameter::text(module, format!("x-monitor-out/{number}/{kind}"), format!("X756 MONITOR OUT · CH {number} {}", kind.to_uppercase()))
                     .read(route, format!("/channels/{}/{kind}/flow", number - 1))
                     .write(route, format!(r#"{{"channel": {number}, "source": $v, "leg": "{kind}"}}"#)),
             );
-            parameters.push(Param::boolean(module, format!("x-monitor-out/{number}/{kind}_live"), format!("X756 MONITOR OUT · CH {number} {} LIVE", kind.to_uppercase())).read(route, format!("/channels/{}/{kind}/live", number - 1)));
+            parameters.push(Parameter::boolean(module, format!("x-monitor-out/{number}/{kind}_live"), format!("X756 MONITOR OUT · CH {number} {} LIVE", kind.to_uppercase())).read(route, format!("/channels/{}/{kind}/live", number - 1)));
         }
     }
     parameters

@@ -2,7 +2,7 @@
 //! CONDITIONING's plugin for the Tap host: the routes /api/conditioning, /api/conditioning/scaler and /api/conditioning/dynamic_range, the units as devices, every control a parameter.
 
 use crate::model::{CC_CONTROLS, CC_UNITS, CLIPS, FRAME_RATE_CONVERTER_DELAY, FRAME_SYNC_CONTROLS, FRAME_SYNC_UNITS, MODES, RATES, REFERENCES, SIMDS};
-use wbs_plugin::params::Param;
+use wbs_plugin::params::Parameter;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The plugin. Why: the host finds the routes, the devices and the start through the `Plugin` trait.
@@ -55,7 +55,7 @@ fn set(unit: &str, key: &str) -> String {
 
 /// Gives every control as a parameter: `conditioning/fs1/gain`, `conditioning/cc2/gamut_clip`,
 /// `conditioning/frc/rate`, `conditioning/simd`. Why: issue #185: each control an IS-12 parameter.
-pub fn params() -> Vec<Param> {
+pub fn params() -> Vec<Parameter> {
     const MODULE: &str = "conditioning";
     const API: &str = "/api/conditioning";
     let mut parameters = Vec::new();
@@ -63,78 +63,78 @@ pub fn params() -> Vec<Param> {
         let unit = format!("fs{}", index + 1);
         let label = format!("FRAME SYNC {}", index + 1);
         for control in FRAME_SYNC_CONTROLS {
-            parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/{}", control.key), format!("{label} · {}", control.label), control.minimum, control.maximum, control.unit, control.step).read(API, format!("/fs/{index}/unit/{}", control.key)).write(API, set(&unit, control.key)));
+            parameters.push(Parameter::number(MODULE, format!("{MODULE}/{unit}/{}", control.key), format!("{label} · {}", control.label), control.minimum, control.maximum, control.unit, control.step).read(API, format!("/fs/{index}/unit/{}", control.key)).write(API, set(&unit, control.key)));
         }
-        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/bypass"), format!("{label} · BYPASS")).read(API, format!("/fs/{index}/unit/bypass")).write(API, set(&unit, "bypass")).on_air());
-        parameters.push(Param::options(MODULE, format!("{MODULE}/{unit}/reference"), format!("{label} · REFERENCE"), REFERENCES).read(API, format!("/fs/{index}/unit/reference")).write(API, set(&unit, "reference")));
-        parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/cc_channel"), format!("{label} · CHANNEL"), 1.0, 16.0, "", 1.0).read(API, format!("/fs/{index}/unit/cc_channel")).write(API, set(&unit, "cc_channel")));
+        parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/{unit}/bypass"), format!("{label} · BYPASS")).read(API, format!("/fs/{index}/unit/bypass")).write(API, set(&unit, "bypass")).on_air());
+        parameters.push(Parameter::options(MODULE, format!("{MODULE}/{unit}/reference"), format!("{label} · REFERENCE"), REFERENCES).read(API, format!("/fs/{index}/unit/reference")).write(API, set(&unit, "reference")));
+        parameters.push(Parameter::number(MODULE, format!("{MODULE}/{unit}/cc_channel"), format!("{label} · CHANNEL"), 1.0, 16.0, "", 1.0).read(API, format!("/fs/{index}/unit/cc_channel")).write(API, set(&unit, "cc_channel")));
     }
     for index in 0..CC_UNITS {
         let unit = format!("cc{}", index + 1);
         let label = format!("COLOUR CORRECT {}", index + 1);
         for control in CC_CONTROLS {
-            parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/{}", control.key), format!("{label} · {}", control.label), control.minimum, control.maximum, control.unit, control.step).read(API, format!("/cc/{index}/unit/{}", control.key)).write(API, set(&unit, control.key)));
+            parameters.push(Parameter::number(MODULE, format!("{MODULE}/{unit}/{}", control.key), format!("{label} · {}", control.label), control.minimum, control.maximum, control.unit, control.step).read(API, format!("/cc/{index}/unit/{}", control.key)).write(API, set(&unit, control.key)));
         }
-        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/bypass"), format!("{label} · BYPASS")).read(API, format!("/cc/{index}/unit/bypass")).write(API, set(&unit, "bypass")).on_air());
-        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/gamut_clip"), format!("{label} · GAMUT CLIP")).read(API, format!("/cc/{index}/unit/gamut_clip")).write(API, set(&unit, "gamut_clip")));
-        parameters.push(Param::options(MODULE, format!("{MODULE}/{unit}/clip"), format!("{label} · CLIP"), CLIPS).read(API, format!("/cc/{index}/unit/clip")).write(API, set(&unit, "clip")));
-        parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/cc_channel"), format!("{label} · CHANNEL"), 1.0, 16.0, "", 1.0).read(API, format!("/cc/{index}/unit/cc_channel")).write(API, set(&unit, "cc_channel")));
+        parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/{unit}/bypass"), format!("{label} · BYPASS")).read(API, format!("/cc/{index}/unit/bypass")).write(API, set(&unit, "bypass")).on_air());
+        parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/{unit}/gamut_clip"), format!("{label} · GAMUT CLIP")).read(API, format!("/cc/{index}/unit/gamut_clip")).write(API, set(&unit, "gamut_clip")));
+        parameters.push(Parameter::options(MODULE, format!("{MODULE}/{unit}/clip"), format!("{label} · CLIP"), CLIPS).read(API, format!("/cc/{index}/unit/clip")).write(API, set(&unit, "clip")));
+        parameters.push(Parameter::number(MODULE, format!("{MODULE}/{unit}/cc_channel"), format!("{label} · CHANNEL"), 1.0, 16.0, "", 1.0).read(API, format!("/cc/{index}/unit/cc_channel")).write(API, set(&unit, "cc_channel")));
     }
-    parameters.push(Param::options(MODULE, format!("{MODULE}/frc/rate"), "FRAME RATE · TARGET RATE", RATES).read(API, "/frc/unit/rate").write(API, set("frc", "rate")).on_air());
-    parameters.push(Param::options(MODULE, format!("{MODULE}/frc/mode"), "FRAME RATE · MODE", MODES).read(API, "/frc/unit/mode").write(API, set("frc", "mode")));
+    parameters.push(Parameter::options(MODULE, format!("{MODULE}/frc/rate"), "FRAME RATE · TARGET RATE", RATES).read(API, "/frc/unit/rate").write(API, set("frc", "rate")).on_air());
+    parameters.push(Parameter::options(MODULE, format!("{MODULE}/frc/mode"), "FRAME RATE · MODE", MODES).read(API, "/frc/unit/mode").write(API, set("frc", "mode")));
     parameters.push(
-        Param::number(MODULE, format!("{MODULE}/frc/delay_ms"), "FRAME RATE · DELAY", FRAME_RATE_CONVERTER_DELAY.minimum, FRAME_RATE_CONVERTER_DELAY.maximum, FRAME_RATE_CONVERTER_DELAY.unit, FRAME_RATE_CONVERTER_DELAY.step)
+        Parameter::number(MODULE, format!("{MODULE}/frc/delay_ms"), "FRAME RATE · DELAY", FRAME_RATE_CONVERTER_DELAY.minimum, FRAME_RATE_CONVERTER_DELAY.maximum, FRAME_RATE_CONVERTER_DELAY.unit, FRAME_RATE_CONVERTER_DELAY.step)
             .read(API, "/frc/unit/delay_ms")
             .write(API, set("frc", "delay_ms")),
     );
-    parameters.push(Param::number(MODULE, format!("{MODULE}/frc/alignment_milliseconds"), "FRAME RATE · AUDIO DELAY (MILLISECONDS)", 0.0, 1000.0, "ms", 1.0).read(API, "/frc/alignment_milliseconds"));
-    parameters.push(Param::boolean(MODULE, format!("{MODULE}/frc/restart"), "FRAME RATE · RESTART NEEDED").read(API, "/frc/restart"));
-    parameters.push(Param::boolean(MODULE, format!("{MODULE}/cc_restart"), "COLOUR CORRECTOR · RESTART NEEDED").read(API, "/cc_restart"));
-    parameters.push(Param::action(MODULE, format!("{MODULE}/apply"), "APPLY · RESTART WHAT WAITS").write(API, r#"{"apply": true}"#).on_air());
-    parameters.push(Param::options(MODULE, format!("{MODULE}/simd"), "COLOUR CORRECT · SIMD", SIMDS).read(API, "/links/simd").write(API, r#"{"links": {"simd": $v}}"#));
+    parameters.push(Parameter::number(MODULE, format!("{MODULE}/frc/alignment_milliseconds"), "FRAME RATE · AUDIO DELAY (MILLISECONDS)", 0.0, 1000.0, "ms", 1.0).read(API, "/frc/alignment_milliseconds"));
+    parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/frc/restart"), "FRAME RATE · RESTART NEEDED").read(API, "/frc/restart"));
+    parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/cc_restart"), "COLOUR CORRECTOR · RESTART NEEDED").read(API, "/cc_restart"));
+    parameters.push(Parameter::action(MODULE, format!("{MODULE}/apply"), "APPLY · RESTART WHAT WAITS").write(API, r#"{"apply": true}"#).on_air());
+    parameters.push(Parameter::options(MODULE, format!("{MODULE}/simd"), "COLOUR CORRECT · SIMD", SIMDS).read(API, "/links/simd").write(API, r#"{"links": {"simd": $v}}"#));
     scaler_parameters(&mut parameters);
     dynamic_range_parameters(&mut parameters);
     parameters
 }
 
 /// SCALER 1-2 as parameters: `conditioning/sc1/ratio`, `conditioning/sc2/recall_3`.
-fn scaler_parameters(parameters: &mut Vec<Param>) {
+fn scaler_parameters(parameters: &mut Vec<Parameter>) {
     use crate::scaler::{PRESETS, RASTERS, RATES, RATIOS, SCANS, UNITS};
     const MODULE: &str = "conditioning";
     const API: &str = "/api/conditioning/scaler";
     for index in 0..UNITS {
         let unit = format!("sc{}", index + 1);
         let label = format!("SCALER {}", index + 1);
-        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/engaged"), format!("{label} · ENGAGE")).read(API, format!("/units/{index}/engaged")).write(API, set(&unit, "engaged")).on_air());
+        parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/{unit}/engaged"), format!("{label} · ENGAGE")).read(API, format!("/units/{index}/engaged")).write(API, set(&unit, "engaged")).on_air());
         for (key, name, options) in [("ratio", "RATIO", RATIOS), ("raster", "RASTER", RASTERS), ("rate", "RATE", RATES), ("scan", "SCAN", SCANS)] {
-            parameters.push(Param::options(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), options).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
+            parameters.push(Parameter::options(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), options).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
         }
         for (key, name) in [("left", "X"), ("top", "Y"), ("width", "WIDTH"), ("height", "HEIGHT")] {
-            parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), 0.0, 8192.0, "", 2.0).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
+            parameters.push(Parameter::number(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), 0.0, 8192.0, "", 2.0).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
         }
         for preset in 1..=PRESETS {
-            parameters.push(Param::action(MODULE, format!("{MODULE}/{unit}/recall_{preset}"), format!("{label} · RECALL {preset}")).write(API, format!(r#"{{"unit": "{unit}", "recall": {preset}}}"#)).on_air());
+            parameters.push(Parameter::action(MODULE, format!("{MODULE}/{unit}/recall_{preset}"), format!("{label} · RECALL {preset}")).write(API, format!(r#"{{"unit": "{unit}", "recall": {preset}}}"#)).on_air());
         }
     }
 }
 
 /// DYNAMIC RANGE 1-2 as parameters: `conditioning/dr1/direction`, `conditioning/dr2/recall_3`.
-fn dynamic_range_parameters(parameters: &mut Vec<Param>) {
+fn dynamic_range_parameters(parameters: &mut Vec<Parameter>) {
     use crate::dynamic::{DIRECTIONS, GAIN, KNEE, PEAK, PRESETS, TABLES, UNITS};
     const MODULE: &str = "conditioning";
     const API: &str = "/api/conditioning/dynamic_range";
     for index in 0..UNITS {
         let unit = format!("dr{}", index + 1);
         let label = format!("DYNAMIC RANGE {}", index + 1);
-        parameters.push(Param::boolean(MODULE, format!("{MODULE}/{unit}/engaged"), format!("{label} · ENGAGE")).read(API, format!("/units/{index}/engaged")).write(API, set(&unit, "engaged")).on_air());
+        parameters.push(Parameter::boolean(MODULE, format!("{MODULE}/{unit}/engaged"), format!("{label} · ENGAGE")).read(API, format!("/units/{index}/engaged")).write(API, set(&unit, "engaged")).on_air());
         for (key, name, options) in [("direction", "DIRECTION", DIRECTIONS), ("table", "TABLE", TABLES)] {
-            parameters.push(Param::options(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), options).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
+            parameters.push(Parameter::options(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), options).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
         }
         for (key, name, range, suffix, step) in [("gain", "GAIN", GAIN, "dB", 0.5), ("knee", "KNEE", KNEE, "", 0.05), ("peak", "SOURCE PEAK", PEAK, "cd/m²", 100.0)] {
-            parameters.push(Param::number(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), range.0, range.1, suffix, step).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
+            parameters.push(Parameter::number(MODULE, format!("{MODULE}/{unit}/{key}"), format!("{label} · {name}"), range.0, range.1, suffix, step).read(API, format!("/units/{index}/{key}")).write(API, set(&unit, key)).on_air());
         }
         for preset in 1..=PRESETS {
-            parameters.push(Param::action(MODULE, format!("{MODULE}/{unit}/recall_{preset}"), format!("{label} · RECALL {preset}")).write(API, format!(r#"{{"unit": "{unit}", "recall": {preset}}}"#)).on_air());
+            parameters.push(Parameter::action(MODULE, format!("{MODULE}/{unit}/recall_{preset}"), format!("{label} · RECALL {preset}")).write(API, format!(r#"{{"unit": "{unit}", "recall": {preset}}}"#)).on_air());
         }
     }
 }

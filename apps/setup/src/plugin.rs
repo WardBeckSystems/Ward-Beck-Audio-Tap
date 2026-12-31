@@ -10,7 +10,7 @@
 //! Why a separate file: the host contract (wbs_plugin) is one job. The host calls `plug` when it starts.
 
 use wbs_common::profile;
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 use crate::profile::set_profile;
@@ -39,10 +39,10 @@ impl Plugin for Setup {
     /// profile (docs/INSTALL-PROFILES.md).
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
-            "/api/settings" => Some(loads_obj(body).and_then(|body| restore(&body)).map(|answer| json_reply(&answer))),
-            "/api/profile" => Some(loads_obj(body).and_then(|fields| set_profile(&fields))),
+            "/api/settings" => Some(loads_object(body).and_then(|body| restore(&body)).map(|answer| json_reply(&answer))),
+            "/api/profile" => Some(loads_object(body).and_then(|fields| set_profile(&fields))),
             // the CONSOLES database: whole consoles saved under a name (consoles.rs)
-            "/api/consoles" => Some(loads_obj(body).and_then(|fields| crate::consoles::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/consoles" => Some(loads_object(body).and_then(|fields| crate::consoles::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }

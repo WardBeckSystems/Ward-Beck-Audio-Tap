@@ -7,8 +7,8 @@
 
 use crate::information::sdp_information;
 use crate::quality::{ImpairmentCounts, Quality};
-use crate::sdp::{refclk, SdpInformation, SessionDescription};
-use crate::{fnv, frames_for, group_for, host_v4, ltc_slot, on_demand, port, ptime_text, router_slot, receiver_fold_flow, receiver_fold_index};
+use crate::sdp::{reference_clock, SdpInformation, SessionDescription};
+use crate::{fnv, frames_for, group_for, host_ip_version_4, ltc_slot, on_demand, port, ptime_text, router_slot, receiver_fold_flow, receiver_fold_index};
 use crate::{on_demand_indexes, BATCH, BATCH_INDEX, ENGINE_FLOWS, EXTRA_INDEX, TWIN_OFFSET, TWIN_SUFFIX, LOOP_OUTPUTS};
 use crate::{Engine, LTC_INDEX, LTC_COUNT, PTIME_FRAMES, ROUTER_INDEX, ROUTER_COUNT, RECEIVER_FOLD_OUTPUTS, SPITTER_EXTRA};
 use crate::{ttl, PAYLOAD_TYPE, SPITTER_FLOWS, SPITTER_INDEX};
@@ -195,7 +195,7 @@ impl Transmitter {
             .name(&self.name)
             .version(self.version)
             .audio_format(specification.channels, specification.sample_rate, specification.frames)
-            .reference_clock(&refclk(services::aoip().ptp_leader()))
+            .reference_clock(&reference_clock(services::aoip().ptp_leader()))
             .information(information)
             .text()
     }
@@ -251,7 +251,7 @@ impl Transmitter {
             "multicast_ip": self.group.to_string(),
             "port": port(),
             "ttl": ttl(),
-            "source_ip": host_v4().to_string(),
+            "source_ip": host_ip_version_4().to_string(),
             "payload_type": PAYLOAD_TYPE,
             "encoding": "L24",
             "sample_rate": specification.sample_rate,
@@ -297,7 +297,7 @@ pub(crate) fn specifications() -> Vec<Specification> {
     let mut specifications_list: Vec<Specification> = ENGINE_FLOWS
         .iter()
         .enumerate()
-        .filter_map(|(flow_index, id)| mxl.flow_info(id).map(|flow_information| (flow_index, flow_information)))
+        .filter_map(|(flow_index, id)| mxl.flow_information(id).map(|flow_information| (flow_index, flow_information)))
         .map(|(flow_index, flow_information)| make_specification(flow_index, &flow_information.flow_id, &flow_information.flow_id, short_label(&flow_information.label), 0, flow_information.channel_count, flow_information.sample_rate, PTIME_FRAMES, Source::Engine))
         .collect();
     // The loop outputs are always there (by-id 5 / 6). They send when their receiver has audio.
@@ -319,7 +319,7 @@ pub(crate) fn specifications() -> Vec<Specification> {
         specifications_list.push(make_specification(receiver_fold_index(receiver_index), &id, &id, format!("RX {} fold-down", receiver_index + 1), 0, 2, 48000, PTIME_FRAMES, Source::LoopOut));
     }
     // The batch: its own groups and no twins.
-    let host = host_v4();
+    let host = host_ip_version_4();
     for (offset, batch_flow) in BATCH.iter().enumerate() {
         let id = batch_flow.flow_id();
         specifications_list.push(Specification { group: Some(batch_flow.group(host)), ..make_specification(BATCH_INDEX + offset, &id, &id, batch_flow.name.to_string(), 0, batch_flow.channels, batch_flow.rate, batch_flow.frames, Source::Engine) });
@@ -347,7 +347,7 @@ pub(crate) fn short_label(label: &str) -> String {
 pub(crate) fn adopt(state_table: &mut State) {
     let mxl = services::mxl();
     for id in mxl.flow_ids().into_iter().filter(|id| on_demand(id)) {
-        let Some(flow_information) = mxl.flow_info(&id) else { continue };
+        let Some(flow_information) = mxl.flow_information(&id) else { continue };
         let frames = frames_for(flow_information.channel_count, flow_information.sample_rate);
         if let Some(transmitter) = state_table.transmitters.iter_mut().find(|transmitter| transmitter.specification.id == id) {
             if !transmitter.running.load(Ordering::Acquire) && (transmitter.specification.channels != flow_information.channel_count || transmitter.specification.sample_rate != flow_information.sample_rate) {

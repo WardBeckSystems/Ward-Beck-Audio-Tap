@@ -173,24 +173,24 @@ fn key(pressed: &str) -> Result<(), String> {
             commands::transport(number, "play")?;
         }
     }
-    wbs_log::info("x-clips", &format!("{} on LSM {}", pressed.to_uppercase(), CHANNELS[number - 1]));
+    wbs_log::information("x-clips", &format!("{} on LSM {}", pressed.to_uppercase(), CHANNELS[number - 1]));
     Ok(())
 }
 
 /// Gives the parameters of the X752.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     let module = "x-clips";
     let route = "/api/x-clips";
     vec![
-        Param::number(module, "x-clips/clip", "X752 CLIPS · CLIP", 0.0, 9999.0, "", 1.0).read(route, "/clip").write(route, r#"{"clip": $v}"#),
-        Param::number(module, "x-clips/playlist", "X752 CLIPS · PLAYLIST", 0.0, 999.0, "", 1.0).read(route, "/playlist").write(route, r#"{"playlist": $v}"#),
-        Param::boolean(module, "x-clips/playing", "X752 CLIPS · PLAYING").read(route, "/playing"),
-        Param::action(module, "x-clips/make", "X752 CLIPS · MAKE CLIP").write(route, r#"{"key": "make"}"#),
-        Param::action(module, "x-clips/shot", "X752 CLIPS · SHOT").write(route, r#"{"key": "shot"}"#).on_air(),
-        Param::action(module, "x-clips/add", "X752 CLIPS · ADD TO LIST").write(route, r#"{"key": "add"}"#),
-        Param::action(module, "x-clips/cue", "X752 CLIPS · CUE").write(route, r#"{"key": "cue"}"#),
-        Param::action(module, "x-clips/play", "X752 CLIPS · PLAY").write(route, r#"{"key": "play"}"#).on_air(),
-        Param::action(module, "x-clips/next", "X752 CLIPS · NEXT").write(route, r#"{"key": "next"}"#).on_air(),
+        Parameter::number(module, "x-clips/clip", "X752 CLIPS · CLIP", 0.0, 9999.0, "", 1.0).read(route, "/clip").write(route, r#"{"clip": $v}"#),
+        Parameter::number(module, "x-clips/playlist", "X752 CLIPS · PLAYLIST", 0.0, 999.0, "", 1.0).read(route, "/playlist").write(route, r#"{"playlist": $v}"#),
+        Parameter::boolean(module, "x-clips/playing", "X752 CLIPS · PLAYING").read(route, "/playing"),
+        Parameter::action(module, "x-clips/make", "X752 CLIPS · MAKE CLIP").write(route, r#"{"key": "make"}"#),
+        Parameter::action(module, "x-clips/shot", "X752 CLIPS · SHOT").write(route, r#"{"key": "shot"}"#).on_air(),
+        Parameter::action(module, "x-clips/add", "X752 CLIPS · ADD TO LIST").write(route, r#"{"key": "add"}"#),
+        Parameter::action(module, "x-clips/cue", "X752 CLIPS · CUE").write(route, r#"{"key": "cue"}"#),
+        Parameter::action(module, "x-clips/play", "X752 CLIPS · PLAY").write(route, r#"{"key": "play"}"#).on_air(),
+        Parameter::action(module, "x-clips/next", "X752 CLIPS · NEXT").write(route, r#"{"key": "next"}"#).on_air(),
     ]
 }

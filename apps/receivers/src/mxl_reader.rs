@@ -7,7 +7,7 @@
 
 use crate::RING_SECONDS;
 use std::time::{Duration, Instant};
-use wbs_plugin::services::{FlowInfo, Mxl};
+use wbs_plugin::services::{FlowInformation, Mxl};
 
 /// The time after which a writer is "stopped" when its head does not move.
 ///
@@ -25,7 +25,7 @@ const MXL_RECHECK: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(crate) struct MxlStep {
     /// The flow, when the reader found it (again). The slot takes its geometry.
-    pub(crate) flow: Option<FlowInfo>,
+    pub(crate) flow: Option<FlowInformation>,
     /// A new (status, hint).
     pub(crate) status: Option<(String, Option<String>)>,
     /// New frames, planar.
@@ -41,7 +41,7 @@ pub(crate) struct MxlStep {
 /// at the new head, so that it does not play old audio from the ring again.
 pub(crate) struct MxlReader {
     pub(crate) id: String,
-    information: Option<FlowInfo>,
+    information: Option<FlowInformation>,
     live: bool,
     shown: Option<(String, Option<String>)>,
     cursor: usize,
@@ -130,12 +130,12 @@ impl MxlReader {
         // Find the flow (again): the first time, after the flow was gone, and at each MXL_RECHECK.
         if self.information.is_none() || now.duration_since(self.last_check) >= MXL_RECHECK {
             self.last_check = now;
-            let Some(flow) = mxl.flow_info(&self.id).filter(|candidate| candidate.buffer_length > 0 && candidate.sample_rate > 0) else {
+            let Some(flow) = mxl.flow_information(&self.id).filter(|candidate| candidate.buffer_length > 0 && candidate.sample_rate > 0) else {
                 self.information = None;
                 self.wait(&mut out, MXL_GONE);
                 return out;
             };
-            let geometry = |flow: &FlowInfo| (flow.buffer_length, flow.channel_count, flow.sample_rate, flow.quantum);
+            let geometry = |flow: &FlowInformation| (flow.buffer_length, flow.channel_count, flow.sample_rate, flow.quantum);
             let was = self.information.as_ref().map(geometry);
             if was != Some(geometry(&flow)) {
                 if was.is_some() {

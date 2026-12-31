@@ -138,7 +138,7 @@ pub fn post(body: &Value) -> Result<Value, String> {
         wbs_plugin::spawn_named("cond-apply", move || {
             for job in &jobs {
                 let result = apply::run(&program, job);
-                wbs_log::info("conditioning", &format!("APPLY {}: {}", job.function, result.as_ref().err().map_or("done", String::as_str)));
+                wbs_log::information("conditioning", &format!("APPLY {}: {}", job.function, result.as_ref().err().map_or("done", String::as_str)));
                 lock().applied(job, result);
             }
             lock().applying = false;
@@ -154,7 +154,7 @@ pub fn send_pending() {
     for request in sends {
         let result = http::send(request.method, &request.url, Some(&request.body));
         if let Err(error) = &result {
-            wbs_log::info("conditioning", &format!("{} {}: {error}", request.method, request.url));
+            wbs_log::information("conditioning", &format!("{} {}: {error}", request.method, request.url));
         }
         lock().sent(&request, &result);
     }

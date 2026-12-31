@@ -295,7 +295,7 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
         let mut state = lock();
         apply(&mut state, request)?;
         if request.contains_key("take") {
-            wbs_log::info("changeover", &format!("the operator takes {}", state.selector.active.word()));
+            wbs_log::information("changeover", &format!("the operator takes {}", state.selector.active.word()));
         }
         save(&state);
         worker::publish(&state);
@@ -324,7 +324,7 @@ fn flows() -> std::sync::Arc<Vec<Value>> {
         mxl.flow_ids()
             .into_iter()
             .filter(|id| id != OUTPUT_FLOW)
-            .filter_map(|id| mxl.flow_info(&id))
+            .filter_map(|id| mxl.flow_information(&id))
             .map(|flow| json!({"id": flow.flow_id, "label": flow.label, "channels": flow.channel_count}))
             .collect::<Vec<_>>(),
     );

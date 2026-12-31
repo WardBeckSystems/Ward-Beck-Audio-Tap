@@ -71,7 +71,7 @@ pub use information::{current_song, flow_path};
 pub use plugin::plug;
 pub use quality::{ImpairmentCounts, Impairment, Quality};
 pub use ravenna::{parse_rtsp_request, rtsp_reply, rtsp_response, rtsp_target, RtspRequest, RtspTarget};
-pub use sdp::{channel_lines, path_lines, refclk, SdpInformation, SessionDescription};
+pub use sdp::{channel_lines, path_lines, reference_clock, SdpInformation, SessionDescription};
 pub use sender::pick_frames;
 pub use transmitters::on_demand_label;
 pub use wire::{linear_24_payload, rtp_packet, sap_packet};
@@ -330,7 +330,7 @@ fn sap_on() -> bool {
     }
 }
 
-pub use wbs_net::host_v4;
+pub use wbs_net::host_ip_version_4;
 
 /// Gives the multicast group of the transmitter at `index`: 239.69.<host octet 4>.<index + 1>, or the base of
 /// WBS_AES67_NET.
@@ -344,7 +344,7 @@ pub fn group_for(index: usize) -> Ipv4Addr {
             return Ipv4Addr::new(octets[0], octets[1], octets[2], last_octet);
         }
     }
-    let host = host_v4().octets();
+    let host = host_ip_version_4().octets();
     Ipv4Addr::new(239, 69, host[3], last_octet)
 }
 
@@ -359,7 +359,7 @@ fn native_indexes() -> impl Iterator<Item = usize> + Clone {
 /// Why: a loop out must not send a stream that its receiver takes from one of these groups. The receivers and the
 /// AoIP snapshot mark the own sessions with it.
 pub fn groups() -> Vec<Ipv4Addr> {
-    let host = host_v4();
+    let host = host_ip_version_4();
     native_indexes()
         .chain(native_indexes().map(|index| index + TWIN_OFFSET))
         .map(group_for)
@@ -763,7 +763,7 @@ mod information_tests {
             app: Some(wbs_plugin::shape::AppTag { name: "FADERS".into(), model: "M470F".into(), domain: "CONSOLE".into(), svg: "<svg>\n</svg>".into() }),
         };
         let text = SessionDescription::new("f", "wbs-flow-x", Ipv4Addr::new(239, 69, 1, 1)).name("Studio A").version(7).information(&information).text();
-        let (host, identifier, web_port, reference_clock) = (host_v4(), fnv("f"), wbs_common::port(), refclk(None));
+        let (host, identifier, web_port, reference_clock) = (host_ip_version_4(), fnv("f"), wbs_common::port(), reference_clock(None));
         let expected = format!(
             "v=0\r\no=- {identifier} 7 IN IP4 {host}\r\ns=Studio A\r\ni=Source: M452S\r\nc=IN IP4 239.69.1.1/16\r\nt=0 0\r\na=recvonly\r\n\
              a=x-wbs-app:M470F FADERS\r\na=x-wbs-domain:CONSOLE\r\na=x-wbs-shape:<svg></svg>\r\na=x-wbs-tape:#3a78d8 DAN\r\n\

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use wbs_plugin::path::Hop;
-use wbs_mxl::{unpack_header, ExtFlow, HEADER_MAGIC, HEADER_SIZE};
+use wbs_mxl::{unpack_header, ExternalFlow, HEADER_MAGIC, HEADER_SIZE};
 
 /// A ring written this recently (TAI (International Atomic Time) nanoseconds) has a writer now. Why: a ring left by a gone process keeps its last time.
 const FRESH_NANOSECONDS: u64 = 10_000_000_000;
@@ -68,10 +68,10 @@ pub(crate) fn other_flows(own: &[Value]) -> Others {
     if wbs_plugin::process::rack().is_none() {
         return Others::default();
     }
-    let home = crate::engine().master_flow().flow_dir().to_string();
+    let home = crate::engine().master_flow().flow_folder().to_string();
     let Some(home) = Path::new(&home).parent() else { return Others::default() };
     let own: Vec<&str> = own.iter().filter_map(|folder| folder["flow_id"].as_str()).collect();
-    let now = wbs_common::current_tai_ns();
+    let now = wbs_common::current_tai_nanoseconds();
     let gone_now: Vec<String> = {
         let mut gone = GONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let gone = gone.get_or_insert_with(HashMap::new);
@@ -79,7 +79,7 @@ pub(crate) fn other_flows(own: &[Value]) -> Others {
         gone.keys().cloned().collect()
     };
     let folders: Vec<Folder> = folders(home).into_iter().filter(|folder| !own.contains(&folder.id.as_str()) && !gone_now.contains(&folder.id)).collect();
-    let fresh: Vec<bool> = folders.iter().map(|folder| read_header(&folder.path).is_some_and(|header| now.saturating_sub(header.tai_timestamp_ns) < FRESH_NANOSECONDS)).collect();
+    let fresh: Vec<bool> = folders.iter().map(|folder| read_header(&folder.path).is_some_and(|header| now.saturating_sub(header.tai_timestamp_nanoseconds) < FRESH_NANOSECONDS)).collect();
     // Ask the hops on a few threads, each folder once; what is not back at the deadline stays out (file comment).
     let folders = Arc::new(folders);
     let (sender, receiver) = mpsc::channel::<(usize, Option<Hop>)>();
@@ -144,14 +144,14 @@ fn folders(home: &Path) -> Vec<Folder> {
 /// Why: `other_flows` calls it for each folder that is a flow (see the file comment).
 fn flow_of(folder: &Folder, now: u64) -> Value {
     let header = read_header(&folder.path);
-    let fresh = header.as_ref().is_some_and(|ring_header| now.saturating_sub(ring_header.tai_timestamp_ns) < FRESH_NANOSECONDS);
+    let fresh = header.as_ref().is_some_and(|ring_header| now.saturating_sub(ring_header.tai_timestamp_nanoseconds) < FRESH_NANOSECONDS);
     let channel_count = folder.definition["channel_count"].as_u64().unwrap_or(1).max(1) as usize;
     let levels = header.as_ref().filter(|_| fresh).and_then(|_| levels(folder)).unwrap_or_else(|| vec![(-120.0, -120.0); channel_count]);
     json!({
         "flow_id": folder.id,
         "label": folder.definition.get("label").cloned().unwrap_or(json!(folder.id)),
         "channel_count": channel_count,
-        "write_seq": header.map_or(0, |ring_header| ring_header.write_seq),
+        "write_seq": header.map_or(0, |ring_header| ring_header.write_sequence),
         "channels": levels.iter().map(|(peak, rms)| json!({"peak_db": peak, "rms_db": rms})).collect::<Vec<_>>(),
         "rack": "other",
     })
@@ -172,7 +172,7 @@ fn read_header(path: &Path) -> Option<wbs_mxl::RingHeader> {
 /// Why: the map shows the level of each node, and the faults (faults.rs) compare levels up and down the path.
 fn levels(folder: &Folder) -> Option<Vec<(f64, f64)>> {
     let label = folder.definition["label"].as_str().unwrap_or(&folder.id);
-    let external = ExtFlow::native(&folder.id, label, "", folder.path.clone())?;
+    let external = ExternalFlow::native(&folder.id, label, "", folder.path.clone())?;
     let head = wbs_mxl::facts_only(|| external.write_head())?;
     let frame_count = TAIL.min(external.buffer_length);
     let start = (head + external.buffer_length - frame_count) % external.buffer_length.max(1);
@@ -208,7 +208,7 @@ mod tests {
     fn a_folder_gives_its_flow_with_level() {
         let base = std::env::temp_dir().join(format!("wbs-graph-racks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
-        let now = wbs_common::current_tai_ns();
+        let now = wbs_common::current_tai_nanoseconds();
         let make = |id: &str, tai: u64| -> Folder {
             let path = base.join(id);
             std::fs::create_dir_all(&path).unwrap();

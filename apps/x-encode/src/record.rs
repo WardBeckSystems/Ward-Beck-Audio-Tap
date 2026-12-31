@@ -200,7 +200,7 @@ pub fn post(value: &Value) -> Result<RecordState, String> {
         command_milliseconds = arrived.elapsed().as_secs_f64() * 1000.0;
         state::stale();
         output_path = answer?.iter().find_map(|data| data["outputPath"].as_str()).unwrap_or("").to_string();
-        wbs_log::info("x-record", &requests.iter().map(|(key, _)| *key).collect::<Vec<_>>().join(", "));
+        wbs_log::information("x-record", &requests.iter().map(|(key, _)| *key).collect::<Vec<_>>().join(", "));
         if body.key.is_some() {
             lock().record_fault.clear();
         }
@@ -208,7 +208,7 @@ pub fn post(value: &Value) -> Result<RecordState, String> {
             let fault = "OBS DID NOT PAUSE: set its Recording Quality to other than \"Same as stream\"".to_string();
             lock().record_fault = fault.clone();
             state::stale();
-            wbs_log::info("x-record", &fault);
+            wbs_log::information("x-record", &fault);
             return Err(fault);
         }
     }
@@ -230,18 +230,18 @@ fn paused_after(url: &str, password: &str) -> bool {
 }
 
 /// Gives the parameters of the X757.
-pub fn params() -> Vec<wbs_plugin::params::Param> {
-    use wbs_plugin::params::Param;
+pub fn params() -> Vec<wbs_plugin::params::Parameter> {
+    use wbs_plugin::params::Parameter;
     let module = "x-record";
     let route = "/api/x-record";
     vec![
-        Param::boolean(module, "x-record/online", "X757 RECORD · LINK").read(route, "/link/online"),
-        Param::boolean(module, "x-record/recording", "X757 RECORD · REC").read(route, "/recording"),
-        Param::boolean(module, "x-record/paused", "X757 RECORD · PAUSED").read(route, "/paused"),
-        Param::text(module, "x-record/fault", "X757 RECORD · FAULT").read(route, "/fault"),
-        Param::action(module, "x-record/rec", "X757 RECORD · REC").write(route, r#"{"key": "rec"}"#),
-        Param::action(module, "x-record/stop", "X757 RECORD · STOP").write(route, r#"{"key": "stop"}"#),
-        Param::action(module, "x-record/pause", "X757 RECORD · PAUSE").write(route, r#"{"key": "pause"}"#),
-        Param::number(module, "x-record/scene", "X757 RECORD · SCENE", 0.0, 199.0, "", 1.0).read(route, "/scene").write(route, r#"{"scene": $v}"#).on_air(),
+        Parameter::boolean(module, "x-record/online", "X757 RECORD · LINK").read(route, "/link/online"),
+        Parameter::boolean(module, "x-record/recording", "X757 RECORD · REC").read(route, "/recording"),
+        Parameter::boolean(module, "x-record/paused", "X757 RECORD · PAUSED").read(route, "/paused"),
+        Parameter::text(module, "x-record/fault", "X757 RECORD · FAULT").read(route, "/fault"),
+        Parameter::action(module, "x-record/rec", "X757 RECORD · REC").write(route, r#"{"key": "rec"}"#),
+        Parameter::action(module, "x-record/stop", "X757 RECORD · STOP").write(route, r#"{"key": "stop"}"#),
+        Parameter::action(module, "x-record/pause", "X757 RECORD · PAUSE").write(route, r#"{"key": "pause"}"#),
+        Parameter::number(module, "x-record/scene", "X757 RECORD · SCENE", 0.0, 199.0, "", 1.0).read(route, "/scene").write(route, r#"{"scene": $v}"#).on_air(),
     ]
 }

@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::sync::{Mutex, MutexGuard};
 use wbs_common::{dry_run, guard};
-use wbs_generators::spitter::{SpitterFile, SpitterParams, SpitterSynth};
+use wbs_generators::spitter::{SpitterFile, SpitterParameters, SpitterSynthesizer};
 use wbs_plugin::services;
 
 /// Starts the Bit Buddy (POST /api/bitbuddy). `configuration` is the whole Bit Spitter setting (the keys `pattern`, `level_db`, `tone_hz`, `ch_b`,
@@ -64,8 +64,8 @@ pub fn set_bit_buddy_file(data: &Map<String, Value>) -> Result<Value, String> {
     let rate = data.get("rate").and_then(|value| value.as_f64()).unwrap_or(48000.0);
     let name = data.get("name").and_then(|value| value.as_str()).unwrap_or("file").to_string();
     let seconds = pcm.len() as f64 / 2.0 / rate;
-    wbs_log::info("bitbuddy", &format!("file loaded: {name} ({seconds:.1} s)"));
-    *bit_buddy_file() = Some((name.clone(), SpitterFile { pcm: std::sync::Arc::new(pcm), rate }));
+    wbs_log::information("bitbuddy", &format!("file loaded: {name} ({seconds:.1} s)"));
+    *bit_buddy_file() = Some((name.clone(), SpitterFile { samples: std::sync::Arc::new(pcm), rate }));
     Ok(json!({"file": name, "seconds": seconds}))
 }
 
@@ -103,12 +103,12 @@ pub(crate) fn base64_decode(text: &str) -> Result<Vec<u8>, String> {
 /// Gives the synthesizer's parameters from the kept setting.
 ///
 /// Why: the Bit Spitter synthesizer (wbs_generators) takes its own parameter type.
-pub(crate) fn spitter_parameters(configuration: &Map<String, Value>) -> SpitterParams {
+pub(crate) fn spitter_parameters(configuration: &Map<String, Value>) -> SpitterParameters {
     let text_of = |key: &str, default: &str| configuration.get(key).and_then(|value| value.as_str()).unwrap_or(default).to_string();
     let flag_of = |key: &str| configuration.get(key).map(wbs_values::is_switched_on).unwrap_or(false);
     let second_channel_mode = text_of("ch_b", "on");
     let pattern = text_of("pattern", "sweep");
-    SpitterParams {
+    SpitterParameters {
         file: if pattern == "file" { bit_buddy_file().as_ref().map(|(_, file)| file.clone()) } else { None },
         pattern,
         level: match configuration.get("level_db") {
@@ -119,17 +119,17 @@ pub(crate) fn spitter_parameters(configuration: &Map<String, Value>) -> SpitterP
         tone: configuration.get("tone_hz").and_then(|value| value.as_f64()).unwrap_or(1000.0),
         cycle: second_channel_mode.starts_with("cycle"),
         invert: second_channel_mode.ends_with("invert"),
-        b_off: second_channel_mode == "off",
+        second_channel_off: second_channel_mode == "off",
         muted: flag_of("ext") && !flag_of("ext_locked"),
         fault: text_of("fault", "clean"),
         // the linear sweep's START / STOP / TIME (pattern sweeplin; XTM.WBSps.ca#145)
-        lin: {
-            let defaults = wbs_generators::spitter::LinSweep::default();
+        linear: {
+            let defaults = wbs_generators::spitter::LinearSweep::default();
             let clamped = |key: &str, default: f64, low: f64, high: f64| configuration.get(key).and_then(|value| value.as_f64()).unwrap_or(default).clamp(low, high);
-            wbs_generators::spitter::LinSweep {
-                start_hz: clamped("sweep_start_hz", defaults.start_hz, 1.0, 24000.0),
-                stop_hz: clamped("sweep_stop_hz", defaults.stop_hz, 1.0, 24000.0),
-                time_s: clamped("sweep_time_s", defaults.time_s, 0.1, 600.0),
+            wbs_generators::spitter::LinearSweep {
+                start_hertz: clamped("sweep_start_hz", defaults.start_hertz, 1.0, 24000.0),
+                stop_hertz: clamped("sweep_stop_hz", defaults.stop_hertz, 1.0, 24000.0),
+                time_seconds: clamped("sweep_time_s", defaults.time_seconds, 0.1, 600.0),
             }
         },
     }
@@ -138,7 +138,7 @@ pub(crate) fn spitter_parameters(configuration: &Map<String, Value>) -> SpitterP
 /// Gives `frames` s16le stereo frames from the synthesizer.
 ///
 /// Why: the Bit Buddy's pacat plays these frames. The function is separate so that a test can check it.
-pub fn spitter_chunk(synthesizer: &mut SpitterSynth, frames: usize) -> Vec<u8> {
+pub fn spitter_chunk(synthesizer: &mut SpitterSynthesizer, frames: usize) -> Vec<u8> {
     let mut raw = Vec::with_capacity(frames * 4);
     for _ in 0..frames {
         let (left, right) = synthesizer.next();
@@ -174,7 +174,7 @@ fn bitbuddy_worker() {
     if sample_rate <= 0 {
         eprintln!("[WARD BECK TAP] Bit Buddy Error: float division by zero");
     } else {
-        let mut synthesizer = SpitterSynth::new(params, sample_rate as f64);
+        let mut synthesizer = SpitterSynthesizer::new(params, sample_rate as f64);
         loop {
             let active = {
                 let data = patchbay_data();

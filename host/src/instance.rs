@@ -116,7 +116,7 @@ fn single_settings() -> Vec<(&'static str, String)> {
         ("profile", wbs_common::profile::current().name().to_string()),
         ("site", wbs_common::site::current().map(folder).unwrap_or_else(|| "none".into())),
         ("bind", crate::http::bind_host()),
-        ("configuration file", folder(wbs_common::profile::config_path())),
+        ("configuration file", folder(wbs_common::profile::configuration_path())),
         ("shared memory", std::env::var("WBS_SHM_BASE").unwrap_or_else(|_| "default".into())),
         ("dry run", wbs_common::dry_run().to_string()),
     ]
@@ -171,7 +171,7 @@ pub fn merge(body: &str) -> Value {
         }
     }
     for entry in &lines {
-        wbs_log::info("instance", &format!("join: {}: {} (running {}, asked {}): {}", entry["setting"].as_str().unwrap_or(""), entry["outcome"].as_str().unwrap_or(""), entry["running"].as_str().unwrap_or(""), entry["asked"].as_str().unwrap_or(""), entry["why"].as_str().unwrap_or("")));
+        wbs_log::information("instance", &format!("join: {}: {} (running {}, asked {}): {}", entry["setting"].as_str().unwrap_or(""), entry["outcome"].as_str().unwrap_or(""), entry["running"].as_str().unwrap_or(""), entry["asked"].as_str().unwrap_or(""), entry["why"].as_str().unwrap_or("")));
     }
     json!({"settings": lines})
 }
@@ -400,11 +400,11 @@ fn stop(old: &Facts) -> Result<(), String> {
     // Taken while it runs: what it started. The programs it opened for the person (a browser) are not in the list.
     let family: Vec<Facts> = tap_process::descendants(old.process_identifier, &processes).into_iter().filter(|facts| facts.user == old.user && (facts.kind() == Kind::Rack || tap_process::helper(&facts.name) || facts.name.starts_with("ward-beck") || facts.name.starts_with("wb-"))).collect();
     let service = service_of(&control_group(&old.process_identifier.to_string())).filter(|unit| {
-        wbs_common::run_cmd(&["systemctl", "--user", "show", "-p", "MainPID", "--value", unit], Duration::from_secs(10)).is_some_and(|main| main.trim() == old.process_identifier.to_string())
+        wbs_common::run_command(&["systemctl", "--user", "show", "-p", "MainPID", "--value", unit], Duration::from_secs(10)).is_some_and(|main| main.trim() == old.process_identifier.to_string())
     });
     if let Some(unit) = service {
         println!("[WARD BECK TAP] It is the service {unit}: systemctl --user stop (start it again with: systemctl --user start {unit})");
-        if !matches!(wbs_common::run_cmd_full(&["systemctl", "--user", "stop", unit], Duration::from_secs(40)), Some((_, 0))) {
+        if !matches!(wbs_common::run_command_full(&["systemctl", "--user", "stop", unit], Duration::from_secs(40)), Some((_, 0))) {
             return Err(format!("systemctl --user stop {unit} failed: the service would start the old Tap again"));
         }
     } else {

@@ -83,7 +83,7 @@ fn record(watch: &str, found: &Arc<Mutex<u64>>, detections: Vec<Detection>) {
     *found.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) += detections.len() as u64;
     let mut state = lock();
     for detection in detections {
-        wbs_log::info("watermark", &format!("{watch}: {} {}", detection.system, detection.code));
+        wbs_log::information("watermark", &format!("{watch}: {} {}", detection.system, detection.code));
         state.found.push_back((watch.to_string(), detection));
     }
     while state.found.len() > KEEP {

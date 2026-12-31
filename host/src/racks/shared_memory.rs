@@ -5,7 +5,7 @@
 //! (wbs_rackio::Reader) and a plugin (services::mxl().read_planar) read a flow of another rack straight from its ring:
 //! no copy through the supervisor, no extra latency (docs/PROCESSES.md §4). In one process the engine (apps/mxl)
 //! found these flows; in a rack without it, this file finds them by the same layout (the `data` header and the
-//! `channels` ring, as wbs_mxl::ExtFlow reads them).
+//! `channels` ring, as wbs_mxl::ExternalFlow reads them).
 //!
 //! Why a separate file: finding and reading flows in shared memory is one job.
 
@@ -14,7 +14,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use wbs_mxl::{ExtFlow, MxlFlow};
+use wbs_mxl::{ExternalFlow, MxlFlow};
 
 /// The time that a found flow stays in the cache. Why: the engine's finder keeps them 5 seconds too; a writer that restarts
 /// can make a new ring.
@@ -71,10 +71,10 @@ fn is_flow(folder: &Path, definition: &serde_json::Value, id: &str) -> bool {
 }
 
 /// Opens the flow `id` from shared memory, if a writer has it: its facts from flow_def.json and the `data` header, or
-/// from ring.header for a Ward-Beck ring of another rack (ExtFlow::native).
+/// from ring.header for a Ward-Beck ring of another rack (ExternalFlow::native).
 /// Why: the same reading as the engine's external_flow, for a rack without the engine.
-pub fn find(id: &str) -> Option<ExtFlow> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, ExtFlow)>>> = OnceLock::new();
+pub fn find(id: &str) -> Option<ExternalFlow> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, ExternalFlow)>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some((found_at, flow)) = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(id) {
         let born = flow.exists();
@@ -86,7 +86,7 @@ pub fn find(id: &str) -> Option<ExtFlow> {
             return Some(flow.clone());
         }
     }
-    let base = PathBuf::from(wbs_mxl::engine().shm_base_dir());
+    let base = PathBuf::from(wbs_mxl::engine().shared_memory_base_folder());
     let home = wbs_mxl::engine().domain_id();
     let mut hits: Vec<(PathBuf, serde_json::Value)> = flows_now(&base).iter().filter(|(folder, definition)| is_flow(folder, definition, id)).cloned().collect();
     // The copy in the home domain first.
@@ -95,12 +95,12 @@ pub fn find(id: &str) -> Option<ExtFlow> {
     // A Ward-Beck ring of another rack.
     if !folder.join("data").exists() {
         let domain = folder.parent().and_then(|parent| parent.file_name()).and_then(|name| name.to_str()).unwrap_or("").to_string();
-        let flow = match ExtFlow::native(id, definition["label"].as_str().unwrap_or(id), &domain, folder.clone()) {
+        let flow = match ExternalFlow::native(id, definition["label"].as_str().unwrap_or(id), &domain, folder.clone()) {
             Some(native) => native,
             None => {
                 // Listed but unborn: ask its writer's process for its ring (rings on want across the processes), and
                 // give its facts from the listing meanwhile (its reads give nothing until the ring is there).
-                let unborn = ExtFlow::unborn(id, &definition, &domain, folder)?;
+                let unborn = ExternalFlow::unborn(id, &definition, &domain, folder)?;
                 wbs_mxl::want_remote(id);
                 unborn
             }
@@ -112,7 +112,7 @@ pub fn find(id: &str) -> Option<ExtFlow> {
     std::fs::File::open(folder.join("data")).ok()?.read_exact(&mut header).ok()?;
     let word_at = |offset: usize| u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], header[offset + 3]]) as usize;
     let number = |field: &serde_json::Value| field.as_u64().or_else(|| field["numerator"].as_u64());
-    let flow = ExtFlow {
+    let flow = ExternalFlow {
         flow_id: id.to_string(),
         label: definition["label"].as_str().unwrap_or(id).to_string(),
         domain_id: folder.parent().and_then(|parent| parent.file_name()).and_then(|name| name.to_str()).unwrap_or("").to_string(),
@@ -120,7 +120,7 @@ pub fn find(id: &str) -> Option<ExtFlow> {
         sample_rate: number(&definition["sample_rate"]).unwrap_or(48000) as u32,
         quantum: word_at(0x30).clamp(1, 48000),
         buffer_length: word_at(0x8C),
-        dir: folder,
+        folder,
     };
     if flow.buffer_length == 0 {
         return None;
@@ -132,7 +132,7 @@ pub fn find(id: &str) -> Option<ExtFlow> {
 /// Gives the ids of all flows in shared memory (each id one time). Why: a stand-in Mxl lists them (the IS-07 signal
 /// list).
 pub fn flow_ids() -> Vec<String> {
-    let base = PathBuf::from(wbs_mxl::engine().shm_base_dir());
+    let base = PathBuf::from(wbs_mxl::engine().shared_memory_base_folder());
     let mut ids: Vec<String> = flows_now(&base).iter().filter_map(|(folder, definition)| definition["flow_id"].as_str().or(definition["id"].as_str()).map(String::from).or_else(|| folder.file_name().and_then(|name| name.to_str()).map(|name| name.trim_end_matches(".mxl-flow").to_string()))).collect();
     ids.sort();
     ids.dedup();
@@ -144,8 +144,8 @@ pub fn flow_ids() -> Vec<String> {
 struct SharedMemoryLocate;
 
 impl wbs_mxl::Locate for SharedMemoryLocate {
-    fn shm_base_dir(&self) -> String {
-        wbs_common::shm_base()
+    fn shared_memory_base_folder(&self) -> String {
+        wbs_common::shared_memory_base()
     }
     fn domain_id(&self) -> String {
         wbs_mxl::ENGINE_DOMAIN_ID.to_string()
@@ -153,7 +153,7 @@ impl wbs_mxl::Locate for SharedMemoryLocate {
     fn flow(&self, flow_id: &str) -> Option<Arc<MxlFlow>> {
         wbs_mxl::registered_flows().into_iter().find(|flow| flow.flow_id == flow_id)
     }
-    fn external_flow(&self, flow_id: &str) -> Option<ExtFlow> {
+    fn external_flow(&self, flow_id: &str) -> Option<ExternalFlow> {
         if self.flow(flow_id).is_some() {
             return None;
         }

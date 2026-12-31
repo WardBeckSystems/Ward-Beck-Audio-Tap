@@ -40,7 +40,7 @@ use wbs_plugin::services::{self, Patchbay};
 fn tap() -> &'static dyn Patchbay {
     services::patchbay()
 }
-use wbs_common::run_cmd_full;
+use wbs_common::run_command_full;
 
 /// The sink that feeds the meters. Why: a picked app stream goes to this sink; other streams go to the speakers.
 const METER_BUS: &str = "wbs_input_bus";
@@ -65,7 +65,7 @@ fn mode() -> std::sync::MutexGuard<'static, Mode> {
 /// Runs a command, as Python `_run`: gives stdout when the exit code is 0, else "".
 /// Why: the stream, window and sink reads all use it.
 pub(crate) fn run(command: &[&str], timeout: f64) -> String {
-    match run_cmd_full(command, Duration::from_secs_f64(timeout)) {
+    match run_command_full(command, Duration::from_secs_f64(timeout)) {
         Some((output, 0)) => output,
         _ => String::new(),
     }
