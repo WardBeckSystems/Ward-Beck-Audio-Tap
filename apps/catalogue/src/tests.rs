@@ -28,6 +28,35 @@ fn act(body: Value) -> (u16, Value) {
     (status, serde_json::from_str(&body).unwrap())
 }
 
+/// Checks the plan of the asset, which has no history yet.
+fn the_plan_is_beside_the_history() {
+    let plan = json!({"event_id": "urn:example:plan:1", "date": "2026-12-31", "time": "23:58:00Z", "channel": {"name": "Two"}});
+    assert_eq!(act(json!({"action": "add", "uuid": ASSET, "data_type": "planning", "value": plan})).0, 200);
+    assert_eq!(get(&format!("reconcile={ASSET}")).1["planned"][0]["as_run"], json!(null));
+    assert_eq!(get(&format!("reconcile={ASSET}&tolerance=soon")).0, 400);
+}
+
+/// Checks the provider and the two forms of the document. It needs the plan of the asset.
+fn the_provider_is_in_the_documents() {
+    let provider = json!({"organisation": "Example Archive"});
+    assert_eq!(get("provider=1").1, json!({"provider": null}));
+    assert_eq!(act(json!({"action": "provider", "provider": provider})).0, 200);
+    assert_eq!(get("provider=1").1["provider"]["organisation"], "Example Archive");
+    assert!(send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}")).1.contains("Example Archive"));
+    let (status, linked) = send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}&form=rdf"));
+    assert!(status == 200 && linked.contains("<ec:PublicationPlan>"), "{linked}");
+    assert_eq!(send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}&form=card")).0, 400);
+}
+
+/// Checks the data types that no route edits.
+fn the_other_tiers_are_not_edited_here() {
+    // What only a part of the Tap may write is shown, and not edited here.
+    for (data_type, tier) in [("formats", "technical"), ("loudness", "technical"), ("publication_history", "technical"), ("rights", "rights")] {
+        let (status, answer) = act(json!({"action": "add", "uuid": ASSET, "data_type": data_type, "value": {}}));
+        assert!(status == 400 && answer["error"].as_str().unwrap().contains(&format!("the {tier} tier")), "{answer}");
+    }
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -50,15 +79,9 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
     assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
     assert_eq!(get("search=nuit").1, json!({"found": []}));
-    let plan = json!({"event_id": "urn:example:plan:1", "date": "2026-12-31", "time": "23:58:00Z", "channel": {"name": "Two"}});
-    assert_eq!(act(json!({"action": "add", "uuid": ASSET, "data_type": "planning", "value": plan})).0, 200);
-    assert_eq!(get(&format!("reconcile={ASSET}")).1["planned"][0]["as_run"], json!(null));
-    assert_eq!(get(&format!("reconcile={ASSET}&tolerance=soon")).0, 400);
-    // What only a part of the Tap may write is shown, and not edited here.
-    for (data_type, tier) in [("formats", "technical"), ("loudness", "technical"), ("publication_history", "technical"), ("rights", "rights")] {
-        let (status, answer) = act(json!({"action": "add", "uuid": ASSET, "data_type": data_type, "value": {}}));
-        assert!(status == 400 && answer["error"].as_str().unwrap().contains(&format!("the {tier} tier")), "{answer}");
-    }
+    the_plan_is_beside_the_history();
+    the_provider_is_in_the_documents();
+    the_other_tiers_are_not_edited_here();
     // What everybody can read of the state has no metadata in it.
     assert_eq!(get("").1["assets"], 1);
     assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);
@@ -67,6 +90,8 @@ fn the_routes_register_edit_search_and_export() {
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),
         (json!({"action": "archive", "uuid": ASSET, "sure": true}), 400, "unknown field"),
+        (json!({"action": "provider"}), 400, "missing field"),
+        (json!({"action": "provider", "provider": {}}), 400, "provider"),
         (json!({"action": "register"}), 400, "a path or a uuid"),
         (json!({"action": "archive", "uuid": "019b7212-0000-7000-8000-00000000000b"}), 404, "no such asset"),
         (json!({"action": "file_profile", "path": "/nowhere.wav", "profile": null}), 404, "no such file"),

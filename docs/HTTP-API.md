@@ -77,7 +77,8 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
-| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language) |
+| `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
 
 | POST body | Does |
 |---|---|
@@ -90,6 +91,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
+| `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: `{organisation, link?}`, or `{person, link?, may_leave: true}`. `null`: nobody. Every export file with a profile is written again |
 
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
 answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the
