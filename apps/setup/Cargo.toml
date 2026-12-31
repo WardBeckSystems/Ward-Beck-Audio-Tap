@@ -11,7 +11,7 @@ wbs-plugin.workspace = true
 wbs-log.workspace = true
 wbs-common.workspace = true
 # what is secret (redact.rs): one rule for the support zip and the console file
-wbs-diagnostics.workspace = true
+wbs-redact.workspace = true
 serde_json.workspace = true
 
 [build-dependencies]

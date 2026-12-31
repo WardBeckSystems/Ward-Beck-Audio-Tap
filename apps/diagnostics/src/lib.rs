@@ -16,7 +16,7 @@
 pub mod plugin;
 pub use plugin::plug;
 /// What is secret in the support zip, and in the console file (apps/setup).
-pub mod redact;
+use wbs_redact as redact;
 /// The support zip (GET /api/support.zip).
 mod support;
 /// NO SOUND: can the Tap reach the sound server (GET /api/sound).

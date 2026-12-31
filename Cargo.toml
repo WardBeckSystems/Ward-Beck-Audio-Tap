@@ -114,6 +114,7 @@ wbs-rackio = { path = "SUB MODULE - core/utils/rackio" }
 wbs-sdp = { path = "SUB MODULE - core/utils/sdp" }
 # sACN (ANSI E1.31 streaming DMX): the packet, the CID and the sender (the meters' lamps and the LIGHTING bucket)
 wbs-sacn = { path = "utils/sacn" }
+wbs-redact = { path = "utils/redact" }
 # ingest: a file from a card, a folder or an upload into a store, verified, with its headers in one record (tools #144)
 wbs-ingest = { path = "utils/ingest" }
 # asset-checks: the gate checks of ingest: sample rate, start time, frame rate, clock and channel layout (tools #145)

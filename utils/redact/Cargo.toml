@@ -1,0 +1,11 @@
+[package]
+name = "wbs-redact"
+description = "Takes passwords and keys out of text and JSON before they are written somewhere else"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-common.workspace = true

@@ -7,13 +7,13 @@
 //! - SECRETS lists each secret with the place that it is sent to, so that a restore can put it back.
 //! - LEFT_OUT lists the files that hold nothing but secrets: they are not in the console file at all.
 //! - A second rule reads the names ("password", "token" …) and the logins in addresses, in every file. It is the rule of
-//!   the support zip (wbs_diagnostics::redact). It covers a secret that is not in the list yet; a restore puts such a one
+//!   the support zip (wbs_redact). It covers a secret that is not in the list yet; a restore puts such a one
 //!   back only when nothing else in the file was changed.
 //!
 //! A test reads the source of each application: a file that is written for its owner only must be in one of the lists.
 
 use serde_json::{json, Value};
-use wbs_diagnostics::redact::{is_secret_name, redact_text, Found, REMOVED};
+use wbs_redact::{is_secret_name, redact_text, Found, REMOVED};
 
 /// One secret: the state file, the path to the object that holds it ("*": each item of a list), the field, and the
 /// fields beside it that name where the secret is sent.

@@ -5323,6 +5323,7 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-redact",
  "zip 2.4.2",
 ]
 
@@ -6265,6 +6266,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-redact"
+version = "26.12.31"
+dependencies = [
+ "serde_json",
+ "wbs-common",
+]
+
+[[package]]
 name = "wbs-rms-limiter"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca#969ad51d63a1bb4744940cd64955c03a0ee5480c"
@@ -6359,10 +6368,10 @@ version = "26.12.31"
 dependencies = [
  "serde_json",
  "wbs-common",
- "wbs-diagnostics",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-redact",
 ]
 
 [[package]]
