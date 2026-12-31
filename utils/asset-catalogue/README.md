@@ -46,6 +46,16 @@ lineage graph (`src/lineage.rs`):
   a rating (#189), because a score without who gave it would mislead; and a set of rights (#185), which would say something
   else without its holder.
 
+## Finding takes (#151)
+
+- **`src/take_search.rs`** joins words, category, tempo, key, code and dates in one question. Its head has the table of the grades.
+- **A tempo or a key that the Tap heard is no value of the asset.** It is in the table `music_heard`, with its confidence or the
+  reason why it is unknown. A person declares one with the data type `music`, which no measurement can write. EBUCore has no
+  element for them, so `music` goes into no document until our own namespace is decided (#194).
+- **The categories of UCS** (Universal Category System): `src/sound_categories.rs` reads the file that the user downloads. The list
+  is not in this repository, because it names no licence.
+- **The day a recording was made** is read from the chunk `bext` when the file is registered (`src/types/dates.rs`).
+
 ## Decision: artefacts (#193), for the owner to confirm
 
 **Only the microphones and the equipment that matter to the audio.** They are the data type `equipment`, a part of the
@@ -70,6 +80,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/entry.rs` | The contract of a data type: the trait `Entry` |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
+| `src/take_search.rs`, `sound_categories.rs` | The search for takes, and the picker of sound categories |
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |

@@ -14,7 +14,7 @@
 //! - The element `date` of EBUCore has no place for the broadcast day (only a publication event has: `scheduleDate`, #187).
 //!   So it is written beside its date, in the same element, as an alternative date with the type "Broadcast day".
 
-use crate::entry::{Entry, EntryRow, Tier};
+use crate::entry::{Entry, EntryRow, FileFacts, Tier};
 use crate::error::Result as CatalogueResult;
 use crate::shared::{check_optional, is_date, Dates, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, tell_others, text_of, Element};
@@ -29,6 +29,9 @@ const KINDS: [&str; 13] = ["created", "issued", "modified", "digitised", "releas
 const ALTERNATIVE: &str = "alternative";
 /// The type of the alternative date that is the broadcast day of the date beside it.
 const BROADCAST_DAY: &str = "Broadcast day";
+
+/// Where the day is in the chunk `bext` (EBU Tech 3285): OriginationDate.
+const ORIGINATION_DATE: std::ops::Range<usize> = 320..330;
 
 /// One date of the asset.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,6 +157,14 @@ impl Entry for AssetDate {
         let (first, second) = if after { (day, Some(date)) } else { (Some(date), day) };
         let note = self.note.as_ref().map(|note| Element::new("ebucore:note").text(note));
         [first, second, note].into_iter().flatten().fold(Element::new("ebucore:date").attribute("precision", self.precision.as_ref()), Element::child)
+    }
+
+    /// Gives the day on which the recorder started, from the chunk `bext`. Its time is not kept: the file names no zone.
+    fn from_file(facts: &FileFacts) -> Option<AssetDate> {
+        let day = std::str::from_utf8(facts.broadcast.get(ORIGINATION_DATE)?).ok()?;
+        // Some recorders write another sign between the numbers, which the standard allows.
+        let day: String = day.chars().map(|character| if character.is_ascii_digit() { character } else { '-' }).collect();
+        is_date(&day).then(|| AssetDate { kind: "created".into(), date_type: None, dates: Dates { date: Some(day), ..Dates::default() }, broadcast_day: None, precision: None, note: None })
     }
 
     /// Gives each date in each element `date`, or the element itself when it has none that can be read.

@@ -1,0 +1,14 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-music-analysis"
+description = "The tempo and the key of a finished recording, each with a confidence or the reason why it is not known, and the trial of the search by likeness (WardBeckSystems/WBSps.ca-Site-building-tools#151)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+# the Fourier transform (MIT or Apache-2.0), as in apps/room-response
+rustfft = "6.4"
+# the reader of WAVE files, and the lowest priority for the thread that reads them
+wbs-audio-profile.workspace = true

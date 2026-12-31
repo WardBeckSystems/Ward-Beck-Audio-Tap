@@ -17,6 +17,7 @@
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework)
+//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?}
 //!                     {"action": "change",   uuid, entry_id, value, source?, revision?}
@@ -32,8 +33,10 @@
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
 
+mod listener;
 mod plugin;
 mod queue;
+mod takes;
 
 pub use plugin::plug;
 

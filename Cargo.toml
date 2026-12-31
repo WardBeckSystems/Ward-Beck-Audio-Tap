@@ -125,6 +125,8 @@ wbs-is05-writer = { path = "utils/is05-writer" }
 wbs-scte35 = { path = "utils/scte35", default-features = false }
 # the loudness and quality control profile of a finished recording (WBSps.ca-Site-building-tools#146)
 wbs-audio-profile = { path = "utils/audio-profile" }
+# the tempo and the key of a finished recording, and the trial of the search by likeness (Site-building-tools #151)
+wbs-music-analysis = { path = "utils/music-analysis" }
 # virtual clips: a clip as pointers into recordings, and the renderer that makes its samples (Site-building-tools #160)
 wbs-virtual-clips = { path = "utils/virtual-clips" }
 # the cue markers of a recording: start, intro, hook, outro, segue, end (Site-building-tools #165)
