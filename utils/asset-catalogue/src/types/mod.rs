@@ -38,6 +38,7 @@ data_types! {
     // #187 publicationHistory
     publication_history::Publication,
     // #188 planning
+    planning::PlannedEvent,
     // #189 rating, audienceRating
     // #190 event, action
     // #191 part
