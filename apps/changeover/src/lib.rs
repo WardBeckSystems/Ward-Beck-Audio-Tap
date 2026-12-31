@@ -15,9 +15,11 @@
 //! - Transition: cut (a 5 milliseconds ramp), fade out then in, or cross-fade.
 //! - Video and ancillary data of both sources are probed too (picture.rs): VIDEO LOST, BLACK, VIDEO FROZEN and
 //!   ANCILLARY LOST are conditions in the same priority list, after the audio ones.
+//! - With a map of the audio groups of the sources (groups.rs, wbs-audio-groups), each group is judged by itself and the
+//!   groups of the main programme decide: a dead main programme is found while the description still sounds.
 //! - It runs with no page open, and every state is an IS-07 tally under `changeover/`.
 //!
-//! Files: engine.rs (conditions, selection, gains; no I/O), picture.rs (the video and ancillary data probes), worker.rs (the audio
+//! Files: engine.rs (conditions, selection, gains; no I/O), groups.rs (the groups of a source, each judged by itself), picture.rs (the video and ancillary data probes), worker.rs (the audio
 //! thread), clerk.rs (its work with files, flows and tallies, on another thread), follow.rs (the router),
 //! plugin.rs (the host and the parameters), this file (the settings, the state and the API).
 //!
@@ -27,11 +29,12 @@
 //!   {"return": "automatic"|"manual"|"none"} · {"return_hold_s"} · {"transition": "cut"|"fade"|"crossfade"} ·
 //!   {"transition_s"} · {"clear_s"} · {"source": "primary"|"secondary", "audio"?, "video"?, "ancillary"?} ·
 //!   {"condition": word, "on"?, "hold_s"?, "threshold"?} · {"priority": [six words]} · {"video_destination"} ·
-//!   {"ancillary_destination"}
+//!   {"ancillary_destination"} · {"groups": a record of wbs-audio-groups | null}
 
 mod clerk;
 pub mod engine;
 pub mod follow;
+pub mod groups;
 pub mod picture;
 mod plugin;
 pub mod worker;
@@ -71,6 +74,8 @@ pub struct Configuration {
     /// the MXL receivers that take the video and the ancillary data of the source on air ("": none)
     pub video_destination: String,
     pub ancillary_destination: String,
+    /// the audio groups of both sources (None: each source is judged as one flow)
+    pub groups: Option<wbs_audio_groups::AudioGroups>,
 }
 
 impl Default for Configuration {
@@ -84,6 +89,7 @@ impl Default for Configuration {
             transition_seconds: 0.5,
             video_destination: String::new(),
             ancillary_destination: String::new(),
+            groups: None,
         }
     }
 }
@@ -103,6 +109,8 @@ pub struct Seen {
     pub peak: Vec<f32>,
     pub faults: [bool; CONDITIONS],
     pub severity: u8,
+    /// the conditions of each group of the map, in its order (groups.rs)
+    pub groups: [[bool; CONDITIONS]; groups::MOST_GROUPS],
 }
 
 /// A take that the worker did by itself.
@@ -181,6 +189,7 @@ fn requests(configuration: &Configuration) -> Vec<Value> {
         json!({"priority": rules.priority.map(Condition::word)}),
         json!({"video_destination": configuration.video_destination}),
         json!({"ancillary_destination": configuration.ancillary_destination}),
+        json!({"groups": groups_record(configuration)}),
     ];
     for (side, flows) in Side::BOTH.into_iter().zip(&configuration.sources) {
         list.push(json!({"source": side.word(), "audio": flows.audio, "video": flows.video, "ancillary": flows.ancillary}));
@@ -235,9 +244,31 @@ fn flow_id(value: &Value, key: &str) -> Result<String, String> {
     Ok(id.to_string())
 }
 
+/// Gives the map of the groups as its record (null: none).
+fn groups_record(configuration: &Configuration) -> Value {
+    let written = configuration.groups.as_ref().and_then(|map| map.write().ok());
+    written.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)
+}
+
+/// Reads the map of the groups of a request: null is none. A record that is not valid is refused with its reason.
+fn groups_of(value: &Value) -> Result<Option<wbs_audio_groups::AudioGroups>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    wbs_audio_groups::AudioGroups::read(&value.to_string()).map(Some).map_err(|refusal| format!("groups: {refusal}"))
+}
+
+/// Gives the settings with the map of the groups of the request, when it has the key `groups`.
+fn with_groups(mut configuration: Configuration, request: &Map<String, Value>) -> Result<Configuration, String> {
+    if let Some(value) = request.get("groups") {
+        configuration.groups = groups_of(value)?;
+    }
+    Ok(configuration)
+}
+
 /// Changes the state by one request. Nothing changes when a part of the request is wrong.
 fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(), String> {
-    let mut configuration = state.configuration.clone();
+    let mut configuration = with_groups(state.configuration.clone(), request)?;
     let (mut take, mut automatic) = (None, None);
     for (key, value) in request {
         match key.as_str() {
@@ -289,7 +320,7 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(), String> 
                     rule.threshold = number(value, "threshold", (lowest, highest))?;
                 }
             }
-            "audio" | "video" | "ancillary" | "on" | "hold_s" | "threshold" => {}
+            "audio" | "video" | "ancillary" | "on" | "hold_s" | "threshold" | "groups" => {}
             other => return Err(format!("unknown setting {other}")),
         }
     }
@@ -371,6 +402,19 @@ fn errors_of(state: &State) -> String {
     audio.chain(state.pictures.iter().map(|judged| judged.error.clone())).filter(|error| !error.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
+/// Gives each group of the map as one source has it: its short name, its channels, whether it decides, and its
+/// conditions of the audio.
+fn groups_of_source(configuration: &Configuration, seen: &Seen) -> Vec<Value> {
+    let Some(map) = &configuration.groups else { return Vec::new() };
+    let spans = groups::Spans::of(Some(map));
+    let each = map.groups.iter().zip(spans.list()).zip(&seen.groups);
+    each.map(|((group, span), faults)| {
+        let faults: Map<String, Value> = Condition::ALL.into_iter().take(engine::AUDIO_CONDITIONS).map(|condition| (condition.word().to_string(), json!(faults[condition as usize]))).collect();
+        json!({"name": group.short_name(), "first_channel": group.first_channel, "channel_count": group.channel_count, "decides": span.decides, "faults": faults})
+    })
+    .collect()
+}
+
 /// Gives GET /api/changeover. Why: the face draws from it; the parameters read their values in it.
 pub fn status() -> Value {
     let flows = flows();
@@ -387,6 +431,7 @@ pub fn status() -> Value {
                 "label": if seen.is_open { seen.label.as_str() } else { "" }, "channels": seen.channels,
                 "luma": state.pictures[side as usize].luma_percent,
                 "dbfs": seen.peak.iter().map(|&peak| decibels(peak)).collect::<Vec<_>>(),
+                "groups": groups_of_source(configuration, seen),
                 "faults": faults, "severity": seen.severity, "assigned": !flows.audio.is_empty(),
                 "healthy": seen.severity == 0 && seen.severity != NO_SOURCE && !flows.audio.is_empty(),
             });
@@ -412,6 +457,7 @@ pub fn status() -> Value {
         "return": configuration.return_mode.word(), "return_hold_s": configuration.return_hold_seconds, "return_ready": state.selector.return_ready,
         "transition": configuration.transition.word(), "transition_s": configuration.transition_seconds,
         "video_destination": configuration.video_destination, "ancillary_destination": configuration.ancillary_destination,
+        "groups": groups_record(configuration),
         "output": OUTPUT_FLOW, "follow_error": state.follow_error,
         "error": errors_of(&state), "flows": *flows,
     })

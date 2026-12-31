@@ -5149,6 +5149,7 @@ name = "wbs-changeover"
 version = "26.12.31"
 dependencies = [
  "serde_json",
+ "wbs-audio-groups",
  "wbs-common",
  "wbs-fault-detectors",
  "wbs-log",
@@ -6269,6 +6270,7 @@ dependencies = [
  "serde",
  "sha2 0.10.9",
  "uuid",
+ "wbs-audio-groups",
  "wbs-audio-profile",
  "wbs-fault-detectors",
  "wbs-pass-proof",
@@ -6283,6 +6285,7 @@ dependencies = [
  "serde_json",
  "uuid",
  "wbs-asset-ledger",
+ "wbs-audio-groups",
  "wbs-audio-profile",
  "wbs-common",
  "wbs-log",

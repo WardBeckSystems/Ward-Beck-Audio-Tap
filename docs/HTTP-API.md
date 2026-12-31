@@ -292,10 +292,16 @@ two of them to `wbs-recording-compare` (WBSps.ca-Site-building-tools #155, #158,
 first_sample, last_sample, loop, late_samples, file_moved, error, match, …}], compare, compare_flow, stalls}`, with no paths.
 Positions are samples of the recording; the first is 0, and `last_sample` is heard. Each `POST` answers with the new state.
 
+`loudness_warning` of a player is a text when the loudness that it plays at (`match.loudness`: the stored one, with the gain
+of MATCH when that is on) is more than 2 decibels from -24 LKFS (Loudness, K-weighted, relative to Full Scale), else null. It
+warns only: nothing is refused and the sound is not changed. The target is the one of ATSC (Advanced Television Systems
+Committee) A/85; the station has not confirmed it. A recording that was not measured has no warning: `match.reason` says why.
+
 | POST body | Does |
 |---|---|
 | `{"action": "load", "player": 1, "uuid": …}` | Loads a finished recording. Optional: `first_sample`, `last_sample`, `tracks` (one or two, the first is 1), `check_audio` (true: reads the whole file and compares its checksum first) |
 | `{"action": "load", "player": 1, "clip": {…}, "clips"?: […]}` | Loads a virtual clip by its record ([utils/virtual-clips](../utils/virtual-clips/README.md)); `clips` are the records of those that are in it |
+| `{"action": "load_groups", "uuid": …, "groups": {…}}` | Loads each audio group of one recording into a player of its own, with the tracks of the group (WBSps.ca-Site-building-tools #168). `groups` is the record of the map ([utils/audio-groups](../utils/audio-groups/README.md)); nothing is guessed from the file. The first group goes to the player `first_player` (1), the next to the one after it. Optional: `only` (the numbers of the groups that are wanted, the first is 1), `check_audio`. A group that is silent on purpose (`MOS`) is left out. 400, and no player changes: a group is wider than a player (nothing is mixed down) or no player is left; name the others in `only`. `play` with those players then starts all groups on one sample |
 | `{"action": "play", "players": [1, 2]}` | Starts them on one sample of the clock |
 | `{"action": "stop", "players": [1]}` | Each keeps its place |
 | `{"action": "seek", "places": [{"player": 1, "sample": 48000}]}` | Those that played start again together at the new places |

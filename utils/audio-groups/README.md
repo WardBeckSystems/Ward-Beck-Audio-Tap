@@ -4,7 +4,21 @@ The map of the audio groups in one wide flow of up to 16 channels: which channel
 described video, in which language, and for which loudspeakers
 ([WBSps.ca-Site-building-tools#168](https://github.com/WardBeckSystems/WBSps.ca-Site-building-tools/issues/168)).
 
-This crate has the record and its checks. It opens no file and touches no sound. Nothing in the running Tap uses it yet.
+This crate has the record and its checks. It opens no file and touches no sound.
+
+## What uses it
+
+| Where | What it does with a map |
+|---|---|
+| The M445 changeover (`apps/changeover`, `POST /api/changeover {"groups": <record> \| null}`) | Judges each group of PRIMARY and SECONDARY by itself. The groups with the content `PRM` decide whether a source is faulty; a map without one: each group but `MOS`. A dead main programme is found while the description still sounds, and a silent description takes nothing. A group that the flow does not have is lost. `GET` shows each group of each source: `sources.<side>.groups: [{name, first_channel, channel_count, decides, faults}]`. One map is for both sources. With no map the flow is judged as one, as before |
+| The players of finished recordings (`apps/recording-player`, `{"action": "load_groups", …}`) | Loads each group of one recording into a player of its own, with the tracks of the group: each group is at its own flow `wbs-recording-<n>`. `AudioGroups::outputs` makes the plan |
+
+`AudioGroups::outputs(first_output, output_count, output_channels, only)` gives each group its own output, in the order of
+the map, with the tracks for it. Nothing is mixed down: a group that is wider than an output has none, and the reason says
+so. A group that is silent on purpose (`MOS`) has none.
+
+Not built: a map that is read from a file or from the asset catalogue by itself (a person or a program gives the record),
+a mix down of a wide group, and immersive sound (the layouts `514`, `714`, `IAB`, `ADSS` are carried and named only).
 
 ## The record
 
