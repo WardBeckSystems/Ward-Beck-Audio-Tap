@@ -9,6 +9,11 @@ use crate::Counters;
 
 /// The packet identifier of the PAT.
 const ASSOCIATION_PACKET_IDENTIFIER: u16 = 0;
+/// The most programmes that are kept, the lowest numbers first. Why: the tables can name 65 535 of them, and each
+/// packet looks through all; a real stream has some tens.
+pub(crate) const MOST_PROGRAMS: usize = 256;
+/// The most elementary streams of one programme that are kept.
+pub(crate) const MOST_STREAMS_OF_A_PROGRAM: usize = 128;
 
 /// How the audio of an elementary stream is coded. Why: the receiver picks the decoder by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,7 +176,8 @@ impl Tables {
             .filter(|(number, _)| *number != 0)
             .collect();
         self.association.insert(section[6], entries);
-        let wanted: BTreeMap<u16, u16> = self.association.values().flatten().copied().collect();
+        let named: BTreeMap<u16, u16> = self.association.values().flatten().copied().collect();
+        let wanted: BTreeMap<u16, u16> = named.into_iter().take(MOST_PROGRAMS).collect();
         let before = self.programs.len();
         let mut changed = false;
         self.programs.retain(|number, program| wanted.get(number) == Some(&program.map_packet_identifier));
@@ -198,7 +204,7 @@ impl Tables {
         let clock = u16::from_be_bytes([section[8] & 0x1f, section[9]]);
         let mut streams = Vec::new();
         let mut position = 12 + twelve_bits(section[10], section[11]);
-        while position + 5 <= section.len() {
+        while position + 5 <= section.len() && streams.len() < MOST_STREAMS_OF_A_PROGRAM {
             let stream_type = section[position];
             let elementary_packet_identifier = u16::from_be_bytes([section[position + 1] & 0x1f, section[position + 2]]);
             let end = position + 5 + twelve_bits(section[position + 3], section[position + 4]);
