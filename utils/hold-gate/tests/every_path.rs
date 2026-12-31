@@ -23,6 +23,7 @@ enum Touches {
 
 const PLACES: &[(&str, Touches, &str)] = &[
     ("utils/asset-catalogue/src/write_back.rs", Asks, "an export is replaced: `check_write`, in the transaction of the rename"),
+    ("utils/asset-catalogue/src/sidecar.rs", Asks, "the sidecar that this catalogue wrote before is replaced: `check_hold`, in the transaction of the rename"),
     ("utils/audio-proxies/src/cache.rs", Asks, "the cache: expiry.rs and work.rs ask the `Guard` before each call"),
     ("utils/ingest/src/release.rs", Asks, "a file leaves the quarantine: the `Guard` of the `Hooks`"),
     ("modules/SUB MODULE - MOS.WBSps.ca/rust/src/transfer.rs", ItsOwn, "its own unfinished transfer; a name that is taken gets a number"),
@@ -130,6 +131,7 @@ fn every_place_that_deletes_is_known() {
 fn every_place_that_touches_a_recording_asks() {
     let asks = [
         ("utils/asset-catalogue/src/write_back.rs", "holds::check_write(transaction, &job.asset)", 2),
+        ("utils/asset-catalogue/src/sidecar.rs", "check_hold(transaction, &job.asset)", 1),
         ("utils/ingest/src/release.rs", "guard.may_move(", 1),
         ("utils/audio-proxies/src/work.rs", "may_go(self.guard", 2),
         ("utils/audio-proxies/src/expiry.rs", "(self.0.guard)(", 1),
@@ -141,7 +143,7 @@ fn every_place_that_touches_a_recording_asks() {
         let text = std::fs::read_to_string(root().join(path)).unwrap();
         assert_eq!(text.matches(words).count(), count, "{path}: {words}");
     }
-    assert_eq!(PLACES.iter().filter(|place| place.1 == Asks).count(), 3);
+    assert_eq!(PLACES.iter().filter(|place| place.1 == Asks).count(), 4);
     assert!(PLACES.iter().any(|place| place.1 == ItsOwn) && PLACES.iter().any(|place| place.1 == NoRecording));
 }
 

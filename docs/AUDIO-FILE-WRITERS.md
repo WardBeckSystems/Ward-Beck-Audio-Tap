@@ -8,6 +8,8 @@ XTM console) at `c34e7899`. The search was for each call that makes, opens for w
 each started program that can write one, and each download in the pages. Tests, build scripts and offline tools are left
 out. The rings in shared memory are left out too: they are live audio, not files.
 
+The metadata in and beside these files has its own page: [METADATA-IN-FILES.md](METADATA-IN-FILES.md).
+
 ## Result
 
 One part of the Tap writes captured audio to a file: SPROCKETS. Nothing rewrites a finished take. Three gaps were found
@@ -42,7 +44,8 @@ These read audio files, or change audio only in memory, and write no audio file:
 - **Sample tracks** (`core/utils/samples`): fetched into memory.
 - **COMS / Microcom talk history**: in memory, given to the page as a WAVE file.
 - **FIR Filter**: reads an impulse response.
-- **Command journal** (`host/src/journal.rs`) and the SPROCKETS sidecars: text beside the audio file.
+- **Command journal** (`host/src/journal.rs`), the SPROCKETS sidecars and the EBUCore sidecars of the asset catalogue
+  (`utils/asset-catalogue/src/sidecar.rs`): text beside the audio file.
 - **XTM pages**: no recorder. The downloads are settings, lists, drawings and edit lists. AudioAutomation keeps a take
   as control data, always as a new version.
 

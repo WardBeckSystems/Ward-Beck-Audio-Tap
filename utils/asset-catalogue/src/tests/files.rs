@@ -8,7 +8,7 @@ use std::time::SystemTime;
 const AUDIO: &[u8] = &[1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /// Gives all that can tell a change of a file: its bytes, its time and its permissions.
-fn state(path: &Path) -> (Vec<u8>, SystemTime, bool) {
+pub(crate) fn state(path: &Path) -> (Vec<u8>, SystemTime, bool) {
     let metadata = path.metadata().unwrap();
     (std::fs::read(path).unwrap(), metadata.modified().unwrap(), metadata.permissions().readonly())
 }
@@ -27,7 +27,7 @@ fn take_and_export(folder: &Folder) -> (Store, PathBuf, PathBuf) {
 }
 
 /// Gives every data type that a profile takes. The tier Rights goes into no file.
-fn every_type_for_a_file() -> Vec<String> {
+pub(crate) fn every_type_for_a_file() -> Vec<String> {
     crate::types::DATA_TYPES.iter().filter(|data_type| data_type.tier != crate::Tier::Rights).map(|data_type| data_type.name.into()).collect()
 }
 
@@ -69,6 +69,25 @@ fn an_edit_is_searchable_at_once_and_changes_no_archived_checksum() {
     assert_eq!(store.register_file(&export).unwrap()["audio_sha256"], sha256(&AUDIO[3..]));
     let names: Vec<_> = std::fs::read_dir(&folder.0).unwrap().map(|entry| entry.unwrap().file_name()).filter(|name| name.to_string_lossy().contains("write-back")).collect();
     assert!(names.is_empty(), "{names:?}");
+}
+
+/// The row "write-back" of the table in docs/METADATA-IN-FILES.md: one chunk more, and the others as they were.
+#[test]
+fn the_write_back_adds_the_chunk_axml_and_no_other() {
+    let folder = Folder::new("chunks");
+    let (store, _, export) = take_and_export(&folder);
+    let chunks = || {
+        let (bytes, mut position, mut names) = (std::fs::read(&export).unwrap(), 12, Vec::new());
+        while position < bytes.len() {
+            names.push(String::from_utf8(bytes[position..position + 4].to_vec()).unwrap());
+            let length = u32::from_le_bytes(bytes[position + 4..position + 8].try_into().unwrap()) as usize;
+            position += 8 + length + length % 2;
+        }
+        names
+    };
+    assert_eq!(chunks(), ["bext", "fmt ", "iXML", "data"]);
+    run_queue(&store);
+    assert_eq!(chunks(), ["bext", "fmt ", "iXML", "data", "axml"]);
 }
 
 #[test]
@@ -298,7 +317,7 @@ fn an_asset_that_is_archived_or_edited_while_its_file_is_written_keeps_the_old_f
 }
 
 /// A FLAC copy as SPROCKETS writes it: it has a UUID (Universally Unique Identifier) of its own, and names its source.
-fn flac_copy(uuid: &str, source: &str) -> Vec<u8> {
+pub(crate) fn flac_copy(uuid: &str, source: &str) -> Vec<u8> {
     let comments = [format!("FILE_UID={uuid}"), format!("PARENT_UID={source}"), format!("AUDIO_SHA256={}", "a".repeat(64)), r#"RECIPE={"make":"flac","first_track":1}"#.to_string()];
     let mut block = [&4u32.to_le_bytes()[..], b"test", &(comments.len() as u32).to_le_bytes()].concat();
     for comment in &comments {

@@ -19,7 +19,7 @@ use rusqlite::{OptionalExtension, Transaction};
 pub(crate) const MIGRATIONS: &[&str] = &[include_str!("../migrations/exchange/1.sql")];
 /// The identifier of SHA-256 (Secure Hash Algorithm, 256 bits) that the World Wide Web Consortium gives.
 const CHECKSUM_LINK: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
-const CHECKSUM_NAME: &str = "SHA-256";
+pub(crate) const CHECKSUM_NAME: &str = "SHA-256";
 
 /// Gives who provides the documents. None: nobody declared it.
 pub(crate) fn provider(transaction: &Transaction) -> Result<Option<Party>> {
@@ -42,13 +42,22 @@ pub(crate) fn write_checksum(transaction: &Transaction, uuid: &str, core: &mut E
     Ok(())
 }
 
+/// Gives each checksum in `coreMetadata`: its value in small letters without spaces, and the name of its function.
+pub(crate) fn checksums_in(core: Node) -> Vec<(String, String)> {
+    let hashes = core.children().filter(|child| is_ebucore(*child, "format")).flat_map(|format| elements_at(format, &["hash"]));
+    let read = |hash: Node| {
+        let value = elements_at(hash, &["hashValue"]).into_iter().filter_map(text_of).flat_map(|text| text.to_ascii_lowercase().chars().collect::<Vec<_>>()).filter(|letter| !letter.is_whitespace()).collect();
+        let function = elements_at(hash, &["hashFunction"]).into_iter().find_map(|function| attribute_of(function, "typeLabel")).unwrap_or_default();
+        (value, function)
+    };
+    hashes.map(read).collect()
+}
+
 /// Tells what the document says of its provider and its checksum. Neither is taken: a provider is declared here, and a
 /// checksum is measured.
 pub(crate) fn compare(transaction: &Transaction, uuid: &str, core: Node, not_read: &mut Vec<String>) -> Result<()> {
     let known = checksum_of(transaction, uuid)?;
-    for hash in core.children().filter(|child| is_ebucore(*child, "format")).flat_map(|format| elements_at(format, &["hash"])) {
-        let value: String = elements_at(hash, &["hashValue"]).into_iter().filter_map(text_of).flat_map(|text| text.to_ascii_lowercase().chars().collect::<Vec<_>>()).filter(|letter| !letter.is_whitespace()).collect();
-        let function = elements_at(hash, &["hashFunction"]).into_iter().find_map(|function| attribute_of(function, "typeLabel")).unwrap_or_default();
+    for (value, function) in checksums_in(core) {
         not_read.extend(match &known {
             Some(known) if *known == value => None,
             Some(_) if function == CHECKSUM_NAME => Some("format: hash, which is not that of the audio of this asset".to_string()),

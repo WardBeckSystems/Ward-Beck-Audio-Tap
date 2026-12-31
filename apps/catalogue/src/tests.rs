@@ -264,6 +264,44 @@ fn check_the_named_data_types() {
     }
 }
 
+/// Checks the sidecars: off until they are asked for, written by the queue, compared, imported and accepted
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#163).
+fn a_sidecar_is_written_where_a_person_asks() {
+    const TAKE: &str = "019b7212-0000-7000-8000-0000000000b1";
+    let folder = wbs_log::test_folder().unwrap().join("sidecars");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let (take, sidecar) = (folder.join("take.wav"), folder.join("take.wav.ebucore.xml"));
+    let ixml = format!("<BWFXML><FILE_UID>{TAKE}</FILE_UID><WARD_BECK><AUDIO_SHA256>{}</AUDIO_SHA256></WARD_BECK></BWFXML>", "a".repeat(64));
+    let ixml = format!("{ixml}{}", " ".repeat(ixml.len() % 2));
+    std::fs::write(&take, [&b"RIFF"[..], &(ixml.len() as u32 + 20).to_le_bytes(), b"WAVEiXML", &(ixml.len() as u32).to_le_bytes(), ixml.as_bytes(), b"data\0\0\0\0"].concat()).unwrap();
+    assert_eq!(act(json!({"action": "register", "path": take})).0, 200);
+    let run = || queue::run_all(&open().unwrap()).unwrap();
+    run();
+    assert!(!sidecar.exists() && get("sidecars=1").1 == json!({"folders": [], "sidecars": []}));
+    assert_eq!(act(json!({"action": "profile", "name": "archive", "data_types": ["titles"]})).0, 200);
+    assert_eq!(act(json!({"action": "sidecar_folder", "folder": folder})).0, 400, "the profile is missing");
+    assert_eq!(act(json!({"action": "sidecar_folder", "folder": folder, "profile": "archive"})).0, 200);
+    run();
+    assert_eq!(get("sidecars=1").1["sidecars"][0]["state"], "done");
+    let text = std::fs::read_to_string(&sidecar).unwrap();
+    std::fs::write(&sidecar, text.replace("<ebucore:coreMetadata>", "<ebucore:coreMetadata><ebucore:title><dc:title>By hand</dc:title></ebucore:title>")).unwrap();
+    let question = format!("sidecar={}", take.display());
+    let seen = get(&question).1;
+    assert_eq!((&seen["differences"][0]["state"], &seen["is_of_this_catalogue"]), (&json!("only_in_sidecar"), &json!(false)), "{seen}");
+    let import = |checksum: &Value, choices: Value| act(json!({"action": "sidecar_import", "path": take, "sidecar_sha256": checksum, "choices": choices}));
+    assert_eq!((import(&json!("old"), json!({})).0, import(&seen["sidecar_sha256"], json!({"titles": "overwrite"})).0), (409, 400));
+    let (status, done) = import(&seen["sidecar_sha256"], json!({}));
+    assert_eq!((status, &done["added"], &done["asset"]["entries"]["titles"][0]["source"]), (200, &json!(1), &json!({"kind": "import", "reference": "EBUCore sidecar"})), "{done}");
+    let (status, filled) = act(json!({"action": "sidecar_fill", "folder": folder}));
+    assert_eq!((status, &filled["count"], &filled["recordings"][0]["added"]), (200, &json!(1), &json!(0)));
+    assert_eq!(act(json!({"action": "sidecar_accept", "path": take, "sidecar_sha256": seen["sidecar_sha256"]})).0, 200);
+    run();
+    assert!(std::fs::read_to_string(&sidecar).unwrap().contains("By hand") && get(&question).1["differences"] == json!([]));
+    assert_eq!(act(json!({"action": "sidecar_folder", "folder": folder, "profile": null})).0, 200);
+    assert_eq!((get("sidecar=/nowhere.wav").0, act(json!({"action": "sidecar_folder", "folder": folder, "profile": 7})).0), (404, 400));
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -308,6 +346,7 @@ fn the_routes_register_edit_search_and_export() {
     check_people();
     a_correction_goes_down_after_its_preview();
     crate::holds::tests::states_holds_and_the_question_before_a_deletion();
+    a_sidecar_is_written_where_a_person_asks();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),

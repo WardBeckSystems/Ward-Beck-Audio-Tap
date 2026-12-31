@@ -187,6 +187,17 @@ on each edit puts it into the queue. The writer makes a new file beside the old 
 stored checksum, and renames it into place; every other chunk is copied as it is. It refuses an archived asset, a link, a
 file above 4 gigabytes, a file whose audio has changed, and a file with an `axml` chunk of another program.
 
+## Sidecars (#163)
+
+An archived recording keeps its bytes. Where a person asks for it, the catalogue writes its EBUCore document beside it, as
+`take.wav.ebucore.xml`. [docs/METADATA-IN-FILES.md](../../docs/METADATA-IN-FILES.md) has the rules, what is never in it, and how a lost
+catalogue is filled from the sidecars.
+
+- The queue is the table `sidecar`, and `run_sidecar` works on it. `changed` in store.rs puts a sidecar there with every edit.
+- The table `sidecar_written` has the checksum of each document that this catalogue wrote. A sidecar with another checksum is
+  never replaced. So a new catalogue, or one restored from an old copy, cannot destroy a better sidecar.
+- `src/tests/archived_bytes.rs` has one test for each way to edit metadata: every byte of the recording stays. Add yours there.
+
 ## The files
 
 | File | What it has |
@@ -211,7 +222,8 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/`, `exchange/`, `history/`, `inheritance/` | The shared tables, the provider, the history, and what is inherited |
+| `src/sidecar.rs`, `sidecar_import.rs` | The sidecars of archived recordings, and the way back from them |
+| `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `sidecars/` | The shared tables, the provider, the history, what is inherited, and the sidecars |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type
