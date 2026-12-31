@@ -25,21 +25,21 @@ pub struct Found(BTreeSet<String>);
 
 impl Found {
     /// Keeps one secret value. "public" is the well known default community, not a secret.
-    pub(crate) fn add(&mut self, value: &str) {
+    pub fn add(&mut self, value: &str) {
         if value.len() >= SHORTEST_REPEATED_VALUE && value != "public" && value != REMOVED {
             self.0.insert(value.to_string());
         }
     }
 
     /// Takes each found value out of a text, the longest first. Why: one value can be a part of another.
-    pub(crate) fn remove_from(&self, text: &str) -> String {
+    pub fn remove_from(&self, text: &str) -> String {
         let mut values: Vec<&String> = self.0.iter().collect();
         values.sort_by_key(|value| std::cmp::Reverse(value.len()));
         values.iter().fold(text.to_string(), |clean, value| clean.replace(value.as_str(), REMOVED))
     }
 
     /// Takes each found value out of each text of a JSON (JavaScript Object Notation) tree.
-    pub(crate) fn remove_from_tree(&self, tree: &mut Value) {
+    pub fn remove_from_tree(&self, tree: &mut Value) {
         match tree {
             Value::String(text) => *text = self.remove_from(text),
             Value::Array(list) => list.iter_mut().for_each(|item| self.remove_from_tree(item)),
@@ -51,7 +51,7 @@ impl Found {
 
 /// Takes the secrets out of a JSON tree and keeps their values in `found`. `more_names` are names that are secret in
 /// this file only. Why: each settings file and the report go through it.
-pub(crate) fn redact_tree(tree: &mut Value, more_names: &[&str], found: &mut Found) {
+pub fn redact_tree(tree: &mut Value, more_names: &[&str], found: &mut Found) {
     match tree {
         Value::String(text) => *text = redact_text(text, found),
         Value::Array(list) => list.iter_mut().for_each(|item| redact_tree(item, more_names, found)),
