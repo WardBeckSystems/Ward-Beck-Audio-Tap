@@ -6071,6 +6071,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-recording-player"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-audio-profile",
+ "wbs-fault-detectors",
+ "wbs-pass-proof",
+ "wbs-sprockets",
+ "wbs-virtual-clips",
+]
+
+[[package]]
+name = "wbs-recording-player-app"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-common",
+ "wbs-log",
+ "wbs-mxl",
+ "wbs-pass-proof",
+ "wbs-plugin",
+ "wbs-plugin-build",
+ "wbs-rackio",
+ "wbs-recording-player",
+ "wbs-sprockets",
+ "wbs-virtual-clips",
+]
+
+[[package]]
 name = "wbs-rms-limiter"
 version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca#969ad51d63a1bb4744940cd64955c03a0ee5480c"

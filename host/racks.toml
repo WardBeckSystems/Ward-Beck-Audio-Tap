@@ -227,3 +227,7 @@ import = ["wbs-import"]
 # ASSET LEDGER: the record of what happened to each recording, and the scrubber that reads them again: a process of its own,
 # so that the disk work is away from the audio (WBSps.ca-Site-building-tools#154). Appended, as above.
 ledger = ["wbs-ledger"]
+# PLAYERS OF FINISHED RECORDINGS: a recording by its identifier, or a virtual clip, to an MXL (Media eXchange Layer) flow of
+# its own (WBSps.ca-Site-building-tools#155, #158, #160). A process of its own, so that a disk that hangs stops nothing else.
+# Appended, as above.
+recording-player = ["wbs-recording-player-app"]

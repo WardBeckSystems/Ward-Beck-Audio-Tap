@@ -163,6 +163,9 @@ wbs-x-player = { workspace = true, optional = true }
 wbs-catalogue = { workspace = true, optional = true }
 # ASSET LEDGER: what happened to each recording, and the scrubber of their audio (WBSps.ca-Site-building-tools#154)
 wbs-ledger = { workspace = true, optional = true }
+# PLAYERS OF FINISHED RECORDINGS: a recording by its identifier, or a virtual clip, to a flow of its own
+# (WBSps.ca-Site-building-tools#155, #158, #160)
+wbs-recording-player-app = { workspace = true, optional = true }
 wbs-x-companions = { workspace = true, optional = true }
 # by path, not from the workspace table: the root Cargo.toml is under an open pull request (build.rs reads either)
 wbs-x-blackmagic = { path = "../apps/x-blackmagic", optional = true }
@@ -204,6 +207,7 @@ plugins = [
     "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1", "wbs-x-vlc",
     "wbs-x-companions", "wbs-x-blackmagic", "wbs-transport-stream-receiver", "wbs-transport-stream-sender",
     "wbs-x-player", "wbs-x-camera-follow", "wbs-proxies", "wbs-catalogue", "wbs-import", "wbs-ledger",
+    "wbs-recording-player-app",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),
