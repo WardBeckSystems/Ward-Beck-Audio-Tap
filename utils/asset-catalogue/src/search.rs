@@ -57,4 +57,23 @@ impl Store {
         let rows = statement.query_map((query, &search.language, data_type, limit), |row| Ok(Found { uuid: row.get(0)?, entry_id: row.get(1)?, data_type: row.get(2)?, language: row.get(3)?, text: row.get(4)? }))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+
+    /// Gives the assets that have exactly this identifier (#172), in the order of their UUIDs (Universally Unique
+    /// Identifiers). `scheme`: only an identifier whose scheme has this label; capitals do not count there. The value is
+    /// compared as it is written: the zeros in front and the capitals count. Why: a line of a day log names its recording by
+    /// its house number, and the start of a word is not enough to play it (WardBeckSystems/WBSps.ca-Site-building-tools#166).
+    pub fn assets_with_identifier(&self, value: &str, scheme: Option<&str>) -> Result<Vec<String>> {
+        if value.is_empty() {
+            return refused("identifier: the value to look for");
+        }
+        let connection = self.connection();
+        let mut statement = connection.prepare(
+            "SELECT DISTINCT asset_uuid FROM identifier JOIN entry USING (entry_id)
+             WHERE value = ?1 AND data_type = 'identifiers'
+               AND (?2 IS NULL OR EXISTS (SELECT 1 FROM entry_term WHERE entry_term.entry_id = entry.entry_id AND field = 'scheme' AND lower(label) = lower(?2)))
+             ORDER BY asset_uuid",
+        )?;
+        let rows = statement.query_map((value, scheme), |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
 }
