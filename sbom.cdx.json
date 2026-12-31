@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:5eeb272a-e7f2-5c0c-a8e2-e32f50037014",
+  "serialNumber": "urn:uuid:1ed7fa04-07ca-5c25-83ae-99080ddb2e2b",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T11:22:11Z",
+    "timestamp": "2026-12-31T11:40:30Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@7438d9a22517f95be473b50b25231428690d8f72",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@3120630adde558c0ccead742859f1a89b1f1815d",
       "properties": [
         {
           "name": "git:commit",
-          "value": "7438d9a22517f95be473b50b25231428690d8f72"
+          "value": "3120630adde558c0ccead742859f1a89b1f1815d"
         }
       ]
     }
@@ -17412,7 +17412,7 @@
         },
         {
           "name": "cargo:origin",
-          "value": "registry"
+          "value": "workspace"
         }
       ],
       "description": "Ward-Beck M427 Flanger: fractional delay DELAY ... DELAY + DEPTH (0.1 ... 10 ms, 3rd-order Lagrange), sine LFO RATE, FEEDBACK +/-, MIX",
@@ -22926,10 +22926,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@382f8bc6071c77c3237ab29e9c9d4d44379d31fa",
+      "bom-ref": "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@680f93808f1039a9781f0399d836e82abcd32efc",
       "type": "library",
       "name": "SUB MODULE - Flanger.WBSps.ca",
-      "version": "382f8bc6071c",
+      "version": "680f93808f10",
       "scope": "required",
       "properties": [
         {
@@ -22942,10 +22942,10 @@
         },
         {
           "name": "git:commit",
-          "value": "382f8bc6071c77c3237ab29e9c9d4d44379d31fa"
+          "value": "680f93808f1039a9781f0399d836e82abcd32efc"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@382f8bc6071c77c3237ab29e9c9d4d44379d31fa",
+      "purl": "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@680f93808f1039a9781f0399d836e82abcd32efc",
       "externalReferences": [
         {
           "type": "vcs",
@@ -31039,7 +31039,7 @@
         "pkg:github/WardBeckSystems/M423C-CLD.WBSps.ca@52ab35b4e054913799ccb35022d8faaee815e2b0",
         "pkg:github/WardBeckSystems/M425-Trim.WBSps.ca@20bb0dbd7e2e15f93eb8ec9108328ad5a2f36920",
         "pkg:github/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca@1adca6abcf7bca29ce2674dad42866ecb885e100",
-        "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@382f8bc6071c77c3237ab29e9c9d4d44379d31fa",
+        "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@680f93808f1039a9781f0399d836e82abcd32efc",
         "pkg:github/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca@8e659f3c047f57b7ecb8ec682ddc33098a34e7ae",
         "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@8e7008c6b7364893ba5260203f3517b530f0f833",
         "pkg:github/WardBeckSystems/M437-Loudness.WBSps.ca@0dc322b3937b3c7ed5eba8922d6bb5172b5e04cf",

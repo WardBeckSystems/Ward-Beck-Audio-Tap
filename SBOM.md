@@ -2,7 +2,7 @@
 
 - **Version:** `26.12.30`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T11:22:11Z`
+- **Generated (UTC):** `2026-12-31T11:40:30Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
 - **Total Components:** `770`
 
@@ -277,7 +277,7 @@
 | `SUB MODULE - Faders.WBSps.ca` | `04c6100fdf96` | `UNSPECIFIED` |
 | `SUB MODULE - Feedback-Suppressor.WBSps.ca` | `516676bfa511` | `UNSPECIFIED` |
 | `SUB MODULE - FIR-Filter.WBSps.ca` | `e1d1bd755264` | `UNSPECIFIED` |
-| `SUB MODULE - Flanger.WBSps.ca` | `382f8bc6071c` | `UNSPECIFIED` |
+| `SUB MODULE - Flanger.WBSps.ca` | `680f93808f10` | `UNSPECIFIED` |
 | `SUB MODULE - Frequency-Shifter.WBSps.ca` | `8e659f3c047f` | `UNSPECIFIED` |
 | `SUB MODULE - Generators` | `c01c6645b339` | `UNSPECIFIED` |
 | `SUB MODULE - Graphic-EQ.WBSps.ca` | `ddbe21cb3e7b` | `UNSPECIFIED` |
