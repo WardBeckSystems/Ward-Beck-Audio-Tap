@@ -29,6 +29,11 @@ const FARTHEST_AHEAD: u64 = 10 * RATE;
 ///
 /// Why: audio with no presentation times goes behind the last one, at the speed the sender chooses. It filled the memory.
 const MOST_PIECES: usize = 3_000;
+/// The shortest time between two starts of the decoder of one stream, in samples: one second.
+///
+/// Why: a decoder is a program, and it starts again at each break in the times. A stream whose times jump at each unit
+/// started one for each of them. The units until the next start give no audio, and the break is counted as a slip.
+const BETWEEN_STARTS: u64 = RATE;
 
 /// Where the samples of one stream go.
 pub trait Sink {
@@ -43,6 +48,8 @@ pub struct Stream {
     pub coding: AudioCoding,
     pub language: Option<String>,
     decoder: Option<Decoder>,
+    /// the media-clock sample at which the last decoder started
+    decoder_started: Option<u64>,
     last_time: Option<u64>,
     /// the media-clock sample of the next queued sample; `None` until the first presentation time
     next_position: Option<u64>,
@@ -149,7 +156,7 @@ impl Engine {
             keep
         });
         for (packet_identifier, (coding, language)) in wanted {
-            self.streams.entry(packet_identifier).or_insert_with(|| Stream { coding, language, decoder: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 });
+            self.streams.entry(packet_identifier).or_insert_with(|| Stream { coding, language, decoder: None, decoder_started: None, last_time: None, next_position: None, queue: VecDeque::new(), channels: 0, meters: Meters::new(0), error: String::new(), slips: 0 });
         }
     }
 
@@ -196,7 +203,8 @@ impl Engine {
                 }
             }
             Some(format) => {
-                if stream.decoder.is_none() {
+                if stream.decoder.is_none() && stream.decoder_started.is_none_or(|started| media_now.abs_diff(started) >= BETWEEN_STARTS) {
+                    stream.decoder_started = Some(media_now);
                     match Decoder::start(format) {
                         Ok(decoder) => stream.decoder = Some(decoder),
                         Err(error) => stream.error = error,
