@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:b157e8c9-7c68-50c0-b48d-951bbd264c86",
+  "serialNumber": "urn:uuid:1fb58c25-dd88-5c4e-bf0e-e06478aa14ce",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T13:42:08Z",
+    "timestamp": "2026-12-31T20:58:44Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@5ad4af2e9d42d8f12fdc54957a313c1d9c99c817",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@0b351d8fedf25ee0e1264bf42293b1e5c9a944b8",
       "properties": [
         {
           "name": "git:commit",
-          "value": "5ad4af2e9d42d8f12fdc54957a313c1d9c99c817"
+          "value": "0b351d8fedf25ee0e1264bf42293b1e5c9a944b8"
         }
       ]
     }
@@ -16003,11 +16003,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/ward-beck-audio-tap@26.12.30",
+      "bom-ref": "pkg:cargo/ward-beck-audio-tap@26.12.31",
       "type": "library",
       "name": "ward-beck-audio-tap",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/ward-beck-audio-tap@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/ward-beck-audio-tap@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16262,11 +16262,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-aes67@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-aes67@26.12.31",
       "type": "library",
       "name": "wbs-aes67",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-aes67@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-aes67@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16377,11 +16377,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-aoip@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-aoip@26.12.31",
       "type": "library",
       "name": "wbs-aoip",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-aoip@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-aoip@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16415,11 +16415,11 @@
       "description": "What a player tells the as-run log: started, ended, stopped, cut, failed. The calls are for the audio pass: they take no memory, open no file and never wait"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-as-run-app@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-as-run-app@26.12.31",
       "type": "library",
       "name": "wbs-as-run-app",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-as-run-app@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-as-run-app@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16434,11 +16434,11 @@
       "description": "The routes of the as-run log: what was played on a day, the check of its chain, the comparison with a planned log, and the hand-over to the catalogue (WardBeckSystems/WBSps.ca-Site-building-tools#169)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-as-run-log@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-as-run-log@26.12.31",
       "type": "library",
       "name": "wbs-as-run-log",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-as-run-log@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-as-run-log@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16472,11 +16472,11 @@
       "description": "The address of an asset, which does not depend on its place: urn:uuid:\u2026; which file has it, and the saved lists that name assets by it"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-asset-catalogue@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-asset-catalogue@26.12.31",
       "type": "library",
       "name": "wbs-asset-catalogue",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-asset-catalogue@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-asset-catalogue@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16491,11 +16491,11 @@
       "description": "The asset catalogue: what is known of each recording (titles, identifiers and the other EBUCore data types) in a SQLite database keyed by the asset's UUID, with full-text search, EBUCore XML, and a queue that writes it into export files only"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-asset-checks@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-asset-checks@26.12.31",
       "type": "library",
       "name": "wbs-asset-checks",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-asset-checks@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-asset-checks@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16510,11 +16510,11 @@
       "description": "The gate checks of ingest: sample rate, start time, frame rate, clock and channel layout of an audio file (WBSps.ca-Site-building-tools #145)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-asset-ledger@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-asset-ledger@26.12.31",
       "type": "library",
       "name": "wbs-asset-ledger",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-asset-ledger@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-asset-ledger@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16529,11 +16529,11 @@
       "description": "The asset ledger: an append-only, hash-chained record of what happened to each recording, and the scrubber that reads the recordings again and compares their audio checksums (WardBeckSystems/WBSps.ca-Site-building-tools#154)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-audio-definition-model@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-audio-definition-model@26.12.31",
       "type": "library",
       "name": "wbs-audio-definition-model",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-audio-definition-model@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-audio-definition-model@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16548,11 +16548,11 @@
       "description": "The Audio Definition Model (ITU-R BS.2076) in Broadcast WAVE and BW64 files (ITU-R BS.2088): the axml and chna chunks read and written, beds and objects described, and a new linked file made from a recording"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-audio-groups@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-audio-groups@26.12.31",
       "type": "library",
       "name": "wbs-audio-groups",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-audio-groups@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-audio-groups@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16567,11 +16567,11 @@
       "description": "The map of the audio groups in one wide flow of up to 16 channels: content, loudspeaker layout, language and place of each, with the words of SMPTE ST 377-41, ST 377-42 and ST 2110-30"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-audio-profile@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-audio-profile@26.12.31",
       "type": "library",
       "name": "wbs-audio-profile",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-audio-profile@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-audio-profile@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16586,11 +16586,11 @@
       "description": "The loudness and quality control profile of one finished recording: BS.1770 loudness, loudness range, peaks, clipping, silence, DC offset, repeated blocks, phase and presence, judged against a named delivery target"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-audio-profiles@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-audio-profiles@26.12.31",
       "type": "library",
       "name": "wbs-audio-profiles",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-audio-profiles@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-audio-profiles@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16605,11 +16605,11 @@
       "description": "Measures the loudness of finished recordings and imported files in the background, and stores it where the players read it (WardBeckSystems/WBSps.ca-Site-building-tools#146)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-audio-proxies@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-audio-proxies@26.12.31",
       "type": "library",
       "name": "wbs-audio-proxies",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-audio-proxies@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-audio-proxies@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16696,11 +16696,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-bpm@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-bpm@26.12.31",
       "type": "library",
       "name": "wbs-bpm",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-bpm@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-bpm@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16715,11 +16715,11 @@
       "description": "BPM: the tempo of any flow over the last 5 seconds, with its history"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-broadcast-log@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-broadcast-log@26.12.31",
       "type": "library",
       "name": "wbs-broadcast-log",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-broadcast-log@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-broadcast-log@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16830,11 +16830,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-catalogue@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-catalogue@26.12.31",
       "type": "library",
       "name": "wbs-catalogue",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-catalogue@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-catalogue@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16849,11 +16849,11 @@
       "description": "The routes of the asset catalogue: read, search and edit what is known of each recording, and the thread that writes it into export files (WardBeckSystems/WBSps.ca-Site-building-tools#140)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-cbc@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-cbc@26.12.31",
       "type": "library",
       "name": "wbs-cbc",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-cbc@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-cbc@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -16868,11 +16868,11 @@
       "description": "CBC / Radio-Canada MXL test set proxy"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-changeover@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-changeover@26.12.31",
       "type": "library",
       "name": "wbs-changeover",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-changeover@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-changeover@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17050,11 +17050,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-console1@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-console1@26.12.31",
       "type": "library",
       "name": "wbs-console1",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-console1@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-console1@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17093,11 +17093,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-cue-markers@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-cue-markers@26.12.31",
       "type": "library",
       "name": "wbs-cue-markers",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-cue-markers@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-cue-markers@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17112,11 +17112,11 @@
       "description": "Cue markers of a recording: twelve optional places (start, intro, hook, outro, segue, fades, end of message, end) in samples at its own rate, each with who or what set it and whether a person accepted it"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-daw@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-daw@26.12.31",
       "type": "library",
       "name": "wbs-daw",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-daw@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-daw@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17131,11 +17131,11 @@
       "description": "DAW check-ins: the Ward-Beck VST3 / CLAP / AAX plug-ins running on this computer, for the XTM's M5212 DOWNLOADS module"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-delivery@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-delivery@26.12.31",
       "type": "library",
       "name": "wbs-delivery",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-delivery@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-delivery@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17150,11 +17150,11 @@
       "description": "The routes of the delivery packages and the thread that makes them, one at a time and at the lowest priority (WardBeckSystems/WBSps.ca-Site-building-tools#159)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-delivery-package@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-delivery-package@26.12.31",
       "type": "library",
       "name": "wbs-delivery-package",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-delivery-package@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-delivery-package@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17169,11 +17169,11 @@
       "description": "Delivery packages: renders recordings and virtual clips to a declared delivery profile, checks each file, and makes one folder with a manifest and checksums (WBSps.ca-Site-building-tools #159)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-diagnostics@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-diagnostics@26.12.31",
       "type": "library",
       "name": "wbs-diagnostics",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-diagnostics@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-diagnostics@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17188,11 +17188,11 @@
       "description": "Diagnostics: the report and bundle a tester sends"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-discovery@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-discovery@26.12.31",
       "type": "library",
       "name": "wbs-discovery",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-discovery@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-discovery@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17533,11 +17533,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-hardware@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-hardware@26.12.31",
       "type": "library",
       "name": "wbs-hardware",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-hardware@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-hardware@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17576,11 +17576,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-hold-gate@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-hold-gate@26.12.31",
       "type": "library",
       "name": "wbs-hold-gate",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-hold-gate@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-hold-gate@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17595,11 +17595,11 @@
       "description": "The question before a file is deleted, moved or replaced: does a legal hold cover it? Asked of the asset catalogue; no answer means no (WardBeckSystems/WBSps.ca-Site-building-tools#153)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-import@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-import@26.12.31",
       "type": "library",
       "name": "wbs-import",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-import@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-import@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17614,11 +17614,11 @@
       "description": "IMPORT: takes audio files from a card, a folder or an upload into a store, one at a time and at the lowest priority (WBSps.ca-Site-building-tools #144)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-ingest@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-ingest@26.12.31",
       "type": "library",
       "name": "wbs-ingest",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-ingest@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-ingest@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17657,11 +17657,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-ipmxl@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-ipmxl@26.12.31",
       "type": "library",
       "name": "wbs-ipmxl",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-ipmxl@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-ipmxl@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17724,11 +17724,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-is05-writer@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-is05-writer@26.12.31",
       "type": "library",
       "name": "wbs-is05-writer",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-is05-writer@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-is05-writer@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17791,11 +17791,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-ledger@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-ledger@26.12.31",
       "type": "library",
       "name": "wbs-ledger",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-ledger@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-ledger@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17834,11 +17834,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-listen@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-listen@26.12.31",
       "type": "library",
       "name": "wbs-listen",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-listen@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-listen@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -17872,11 +17872,11 @@
       "description": "Logging: console, rotating file, in-memory tail, client tracking"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-logic@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-logic@26.12.31",
       "type": "library",
       "name": "wbs-logic",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-logic@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-logic@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18347,11 +18347,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-music-analysis@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-music-analysis@26.12.31",
       "type": "library",
       "name": "wbs-music-analysis",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-music-analysis@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-music-analysis@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18385,11 +18385,11 @@
       "description": "Shell library: the MXL / EBU DMF ring format and writer (domains, flows, 64-byte MXL1 header, planar Float32 rings), used by every plugin that writes or reads a flow"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-mxl-app@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-mxl-app@26.12.31",
       "type": "library",
       "name": "wbs-mxl-app",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-mxl-app@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-mxl-app@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18428,11 +18428,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-mxl-sdk@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-mxl-sdk@26.12.31",
       "type": "library",
       "name": "wbs-mxl-sdk",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-mxl-sdk@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-mxl-sdk@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18490,11 +18490,11 @@
       "description": "Network helpers: host address, SDP / SAP parsing, RFC 7273 clock references, the gated multicast join"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-nmos@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-nmos@26.12.31",
       "type": "library",
       "name": "wbs-nmos",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-nmos@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-nmos@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18528,11 +18528,11 @@
       "description": "The NMOS IS-12 / MS-05-02 device model of a Tap module (objects, classes, datatypes) and its stable ids: read by IS-12, SNMP and Ember+"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-ntp@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-ntp@26.12.31",
       "type": "library",
       "name": "wbs-ntp",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-ntp@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-ntp@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18638,11 +18638,11 @@
       "description": "The proof of an audio pass, for tests only: it counts the allocations and the file opens of a warm pass, and records the output blocks so that a change can be compared byte for byte"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-patchbay@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-patchbay@26.12.31",
       "type": "library",
       "name": "wbs-patchbay",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-patchbay@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-patchbay@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18657,11 +18657,11 @@
       "description": "Patchbay: TAP buses and routes, sources and their meters, test tone, Bit Buddy, reset"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-phone@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-phone@26.12.31",
       "type": "library",
       "name": "wbs-phone",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-phone@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-phone@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18676,11 +18676,11 @@
       "description": "M447 TELEPHONE: four SIP (Session Initiation Protocol) lines, a mono receive flow each, a send with automatic mix-minus, caller chain and echo canceller; runs with no page open"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-pipeline@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-pipeline@26.12.31",
       "type": "library",
       "name": "wbs-pipeline",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-pipeline@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-pipeline@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18829,11 +18829,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-proxies@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-proxies@26.12.31",
       "type": "library",
       "name": "wbs-proxies",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-proxies@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-proxies@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18848,11 +18848,11 @@
       "description": "The route of the proxies of recordings: peak files, waveform picture and Opus listening proxy (utils/audio-proxies)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-ptz@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-ptz@26.12.31",
       "type": "library",
       "name": "wbs-ptz",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-ptz@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-ptz@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18886,11 +18886,11 @@
       "description": "What every rack module shares: the MXL reader (an engine flow or another writer's), its limits, the held peaks"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-racks@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-racks@26.12.31",
       "type": "library",
       "name": "wbs-racks",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-racks@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-racks@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18905,11 +18905,11 @@
       "description": "The FILTERS / DYNAMICS racks (the XTM's FILTERS and COMPRESSOR tabs): each module an MXL reader \u2192 DSP \u2192 MXL writer"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-receivers@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-receivers@26.12.31",
       "type": "library",
       "name": "wbs-receivers",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-receivers@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-receivers@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18924,11 +18924,11 @@
       "description": "Receivers: the test point and the network / MoIP receivers, each with its own ring"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-recording-player@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-recording-player@26.12.31",
       "type": "library",
       "name": "wbs-recording-player",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-recording-player@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-recording-player@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18943,11 +18943,11 @@
       "description": "Plays finished recordings and virtual clips from a chosen sample: a reading thread ahead of the audio thread, sample-exact start, seek and loop, matched loudness from the stored profile, and aligned players for an A/B comparison"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-recording-player-app@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-recording-player-app@26.12.31",
       "type": "library",
       "name": "wbs-recording-player-app",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-recording-player-app@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-recording-player-app@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -18960,6 +18960,25 @@
         }
       ],
       "description": "The players of finished recordings on the Tap port: a recording by its UUID, or a virtual clip, from a chosen sample to an MXL flow of its own, matched and compared (utils/recording-player)"
+    },
+    {
+      "bom-ref": "pkg:cargo/wbs-redact@26.12.31",
+      "type": "library",
+      "name": "wbs-redact",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-redact@26.12.31",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "wbs:ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "cargo:origin",
+          "value": "workspace"
+        }
+      ],
+      "description": "Takes passwords and keys out of text and JSON before they are written somewhere else"
     },
     {
       "bom-ref": "pkg:cargo/wbs-rms-limiter@26.12.13",
@@ -18986,11 +19005,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-room-response@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-room-response@26.12.31",
       "type": "library",
       "name": "wbs-room-response",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-room-response@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-room-response@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19005,11 +19024,11 @@
       "description": "ROOM RESPONSE: a logarithmic sine sweep on its own flow, one chosen flow recorded, the impulse response of the room and its decay slices (XTM.WBSps.ca#346)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-router@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-router@26.12.31",
       "type": "library",
       "name": "wbs-router",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-router@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-router@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19072,11 +19091,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-sacn@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-sacn@26.12.31",
       "type": "library",
       "name": "wbs-sacn",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-sacn@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-sacn@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19110,11 +19129,11 @@
       "description": "The sample-track library published on the web (tracks.json), fetched into memory for the cart players and the loop players"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-scte35@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-scte35@26.12.31",
       "type": "library",
       "name": "wbs-scte35",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-scte35@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-scte35@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19148,11 +19167,11 @@
       "description": "SDP homogenization, SAP packets, RTSP pieces and the host's mDNS name: shared by Discovery and DISTRIBUTION"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-setup@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-setup@26.12.31",
       "type": "library",
       "name": "wbs-setup",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-setup@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-setup@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19165,6 +19184,25 @@
         }
       ],
       "description": "/api/settings: every app's saved state in one go"
+    },
+    {
+      "bom-ref": "pkg:cargo/wbs-shows@26.12.31",
+      "type": "library",
+      "name": "wbs-shows",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-shows@26.12.31",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "wbs:ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "cargo:origin",
+          "value": "workspace"
+        }
+      ],
+      "description": "The shows: each declared show, its venue and its on-air state (OFF AIR, REHEARSE, ON AIR), one copy for every window, LOGIC and every control protocol (XTM #399), and the state of each venue for its ON AIR light (XTM #450)"
     },
     {
       "bom-ref": "pkg:cargo/wbs-signal-presence@26.12.30",
@@ -19191,11 +19229,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-siteupdate@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-siteupdate@26.12.31",
       "type": "library",
       "name": "wbs-siteupdate",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-siteupdate@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-siteupdate@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19210,11 +19248,11 @@
       "description": "The site self-update: a newer XTM site from the release, swapped in with the user's OK (Tap #16)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-snapshot@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-snapshot@26.12.31",
       "type": "library",
       "name": "wbs-snapshot",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-snapshot@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-snapshot@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19253,11 +19291,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-spectrolith@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-spectrolith@26.12.31",
       "type": "library",
       "name": "wbs-spectrolith",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-spectrolith@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-spectrolith@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19392,11 +19430,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-storage-tiers@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-storage-tiers@26.12.31",
       "type": "library",
       "name": "wbs-storage-tiers",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-storage-tiers@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-storage-tiers@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19473,11 +19511,11 @@
       "description": "The store of the Tap's tallies (IS-07 event sources): IS-07 writes and serves it, SNMP reads it"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-tap-inserts@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-tap-inserts@26.12.31",
       "type": "library",
       "name": "wbs-tap-inserts",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-tap-inserts@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-tap-inserts@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19583,11 +19621,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-transport-stream@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-transport-stream@26.12.31",
       "type": "library",
       "name": "wbs-transport-stream",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-transport-stream@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-transport-stream@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19602,11 +19640,11 @@
       "description": "MPEG transport stream for audio: demultiplexer, constant rate multiplexer and UDP / RTP output; SCTE 35 splice cues both ways"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-transport-stream-receiver@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-transport-stream-receiver@26.12.31",
       "type": "library",
       "name": "wbs-transport-stream-receiver",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-transport-stream-receiver@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-transport-stream-receiver@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19621,11 +19659,11 @@
       "description": "MOIP: MPEG transport stream input over UDP / RTP with ST 2022-1 FEC and ST 2022-7 two paths; every audio stream decoded to an MXL flow with its meters"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-transport-stream-sender@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-transport-stream-sender@26.12.31",
       "type": "library",
       "name": "wbs-transport-stream-sender",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-transport-stream-sender@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-transport-stream-sender@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19640,11 +19678,11 @@
       "description": "MOIP: MPEG transport stream output over UDP / RTP with ST 2022-1 FEC; console flows coded to MPEG audio, AAC, AC-3 or ST 302, a programme with language labels, and video and SCTE 35 splice cues passed on from an outside encoder"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-tsl@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-tsl@26.12.31",
       "type": "library",
       "name": "wbs-tsl",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-tsl@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-tsl@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19745,11 +19783,11 @@
       "description": "A picture delay on MXL (Media eXchange Layer) video flows that grows, dumps and covers while it runs, told by the sound delay it follows"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-virtual-clips@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-virtual-clips@26.12.31",
       "type": "library",
       "name": "wbs-virtual-clips",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-virtual-clips@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-virtual-clips@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19788,11 +19826,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-watermark-app@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-watermark-app@26.12.31",
       "type": "library",
       "name": "wbs-watermark-app",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-watermark-app@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-watermark-app@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19850,11 +19888,11 @@
       ]
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-blackmagic@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-blackmagic@26.12.31",
       "type": "library",
       "name": "wbs-x-blackmagic",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-blackmagic@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-blackmagic@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19869,11 +19907,11 @@
       "description": "BLACKMAGIC: ATEM switchers (tally, cut, auto, programme and preview), Videohub routers and HyperDeck recorders over their network protocols, with no vendor SDK; each control an IS-12 parameter, each lamp an IS-07 tally"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-camera-follow@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-camera-follow@26.12.31",
       "type": "library",
       "name": "wbs-x-camera-follow",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-camera-follow@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-camera-follow@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19888,11 +19926,11 @@
       "description": "CAMERA FOLLOW: an automatic camera director. The switcher follows the person who talks (A566 speech gates and fader starts), never cuts faster than the set time, and a manual cut wins"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-ccu@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-ccu@26.12.31",
       "type": "library",
       "name": "wbs-x-ccu",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-ccu@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-ccu@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19907,11 +19945,11 @@
       "description": "CCU (MXL VIDEO \u25b8 CCU BUCKET): camera shading for eight cameras, painted at the camera over VISCA where it has the control, else on its MXL flow by the mxl-color-corrector over HTTP (MIT, its own container); each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-companions@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-companions@26.12.31",
       "type": "library",
       "name": "wbs-x-companions",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-companions@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-companions@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19926,11 +19964,11 @@
       "description": "COMPANIONS: imports connection plugins of Bitfocus Companion and runs them without Companion"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-conditioning@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-conditioning@26.12.31",
       "type": "library",
       "name": "wbs-x-conditioning",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-conditioning@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-conditioning@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19945,11 +19983,11 @@
       "description": "CONDITIONING (MXL VIDEO \u25b8 CONDITIONING BUCKET): FRAME SYNC and COLOUR CORRECT on the mxl-color-corrector, FRAME RATE on the mxl-frame-rate-converter (both MIT, their own containers, driven over HTTP); each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-control-protocols@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-control-protocols@26.12.31",
       "type": "library",
       "name": "wbs-x-control-protocols",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-control-protocols@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-control-protocols@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19964,11 +20002,11 @@
       "description": "The check that every MXL VIDEO plugin (apps/x-*) publishes each of its controls on every control protocol of the Tap by default: NMOS IS-12, NMOS IS-07, Ember+, SMPTE ST 2138, RPC, OSC, SNMP and AES70 (user, 2026-12-19)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-encode@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-encode@26.12.31",
       "type": "library",
       "name": "wbs-x-encode",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-encode@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-encode@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -19983,11 +20021,11 @@
       "description": "MXL VIDEO \u25b8 ENCODE: X755 ENCODER (mxl-srt-gateway egress), X756 MONITOR OUT (mxl-webrtc-monitor channel routing by IS-05), X757 RECORD DESTINATION (OBS over obs-websocket). HTTP / WebSocket control only"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-gateways@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-gateways@26.12.31",
       "type": "library",
       "name": "wbs-x-gateways",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-gateways@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-gateways@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20002,11 +20040,11 @@
       "description": "GATEWAYS (MXL VIDEO \u25b8 GATEWAYS BUCKET): video in and out of the MXL domain. X760 ST 2110 IN/OUT (mxl-st2110-gateway), X761 SRT IN/OUT (mxl-srt-gateway), X762 SDI IN/OUT (mxl-decklink), X763 INTERCOM BRIDGE (mxl-talktome-bridge): MIT, their own containers, HTTP + NMOS IS-05; each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-gfx@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-gfx@26.12.31",
       "type": "library",
       "name": "wbs-x-gfx",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-gfx@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-gfx@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20021,11 +20059,11 @@
       "description": "GRAPHICS (MXL VIDEO \u25b8 GRAPHICS BUCKET): X770 CG (OGraf templates in the mxl-browser-source, MIT, its own container), X771 CLOCK / TIMER GFX and X772 PROMPTER (pages the Tap serves to a browser source); each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-lighting@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-lighting@26.12.31",
       "type": "library",
       "name": "wbs-x-lighting",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-lighting@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-lighting@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20040,11 +20078,11 @@
       "description": "LIGHTING (the MXL VIDEO set): LIGHT SCENES (scene ring, CUE GO / BACK, master) and LIGHT CHANNELS (key, fill, back, set per floor), sent as sACN (ANSI E1.31)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-meter-sacn@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-meter-sacn@26.12.31",
       "type": "library",
       "name": "wbs-x-meter-sacn",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-meter-sacn@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-meter-sacn@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20059,11 +20097,11 @@
       "description": "METERS AS sACN: every lamp of every bar meter (POD-22, micro POD-22, needle VU as a bar) a DMX fixture in its colour, from the Tap's meter levels, sent as ANSI E1.31"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-mv@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-mv@26.12.31",
       "type": "library",
       "name": "wbs-x-mv",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-mv@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-mv@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20078,11 +20116,11 @@
       "description": "MULTIVIEWER (MXL VIDEO \u25b8 MULTIVIEWER BUCKET): X745 MV LAYOUT, X746 MV TILES (IS-05 routes to the multiviewer's inputs, UMD labels, audio bars) and X747 MV TALLY IN (TSL), driving mxl-multiviewer (Apache-2.0, its own container) over its HTTP API; each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-player@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-player@26.12.31",
       "type": "library",
       "name": "wbs-x-player",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-player@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-player@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20097,11 +20135,11 @@
       "description": "A/V PLAYER (the XTM's PLAYOUT): a playlist of media files with cue, play and next, and a short memory-resident loop player, written as MXL picture and sound that start on one frame; GStreamer decodes in child programs"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-replay@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-replay@26.12.31",
       "type": "library",
       "name": "wbs-x-replay",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-replay@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-replay@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20116,11 +20154,11 @@
       "description": "MXL VIDEO \u25b8 REPLAY / ISO: X750 REPLAY CONTROL, X751 ISO RECORD, X752 CLIPS / PLAYLIST. Drives mxl-replay (GPL-3.0) over its HTTP API only, as a separate process"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-tally@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-tally@26.12.31",
       "type": "library",
       "name": "wbs-x-tally",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-tally@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-tally@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20135,11 +20173,11 @@
       "description": "TALLY (MXL VIDEO \u25b8 TALLY BUCKET, X738-X739): TALLY MASTER (LIVE / REH, source-to-lamp map, TEST ALL) from the VISION MIXER's PGM / PVW tallies, and TSL UMD v3.1 / v5.0 out over UDP or TCP to the multiviewer, replay and cameras; each lamp an IS-07 tally, each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-tsig@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-tsig@26.12.31",
       "type": "library",
       "name": "wbs-x-tsig",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-tsig@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-tsig@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20154,11 +20192,11 @@
       "description": "TEST SIGNALS (MXL VIDEO \u25b8 TEST SIGNALS BUCKET): the X765 TSG and X766 TEST PLAYER drive mxl-test-player, the X767 AV SYNC GENERATOR and X768 AV SYNC ANALYZER drive mxl-avsync (MIT, their own containers, HTTP + NMOS IS-05); each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-vlc@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-vlc@26.12.31",
       "type": "library",
       "name": "wbs-x-vlc",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-vlc@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-vlc@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20173,11 +20211,11 @@
       "description": "VLC REMOTE (MXL VIDEO): relays the XTM's keys to the web interface of a VLC media player and gives its state back, because a web page cannot read VLC itself (no cross-origin headers)"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-vmeasure@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-vmeasure@26.12.31",
       "type": "library",
       "name": "wbs-x-vmeasure",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-vmeasure@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-vmeasure@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20192,11 +20230,11 @@
       "description": "VIDEO MEASURE (MXL VIDEO \u25b8 VIDEO MEASURE BUCKET): X775 VIDEO INPUT METER (avg luma, edits, edit tempo from the mxl-scopes Prometheus metrics) and X776 SCOPE SETUP (mode and source of an mxl-scopes, MIT, its own container, over HTTP and NMOS IS-05), and X777 VIDEO SIGNAL PROBE (black, freeze and loss alarms, in one list with the audio alarms); numbers, not pictures; each control an IS-12 parameter"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-vmix@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-vmix@26.12.31",
       "type": "library",
       "name": "wbs-x-vmix",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-vmix@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-vmix@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -20211,11 +20249,11 @@
       "description": "VISION MIXER (MXL VIDEO \u25b8 VISION MIXER BUCKET, X730-X737, X743): PGM/PST buses, M/E transition, keyers, DSKs, aux buses, ME presets / macros / scenes and stills / clips, as keys and levers driving the FlowXer vision mixer over its HTTP API (/api/v1) only; each control an IS-12 parameter, PGM / PVW of each source an IS-07 tally"
     },
     {
-      "bom-ref": "pkg:cargo/wbs-x-vrouter@26.12.30",
+      "bom-ref": "pkg:cargo/wbs-x-vrouter@26.12.31",
       "type": "library",
       "name": "wbs-x-vrouter",
-      "version": "26.12.30",
-      "purl": "pkg:cargo/wbs-x-vrouter@26.12.30",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-x-vrouter@26.12.31",
       "scope": "required",
       "properties": [
         {
@@ -22366,10 +22404,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@e10bbdd7753a5964cfd77ad006fc01f731d308f3",
+      "bom-ref": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@4e4ec6cb5be52ff3d08510e1cfca894a471a1ece",
       "type": "library",
       "name": "SUB MODULE - ANC.WBSps.ca",
-      "version": "e10bbdd7753a",
+      "version": "4e4ec6cb5be5",
       "scope": "required",
       "properties": [
         {
@@ -22382,10 +22420,10 @@
         },
         {
           "name": "git:commit",
-          "value": "e10bbdd7753a5964cfd77ad006fc01f731d308f3"
+          "value": "4e4ec6cb5be52ff3d08510e1cfca894a471a1ece"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@e10bbdd7753a5964cfd77ad006fc01f731d308f3",
+      "purl": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@4e4ec6cb5be52ff3d08510e1cfca894a471a1ece",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22590,10 +22628,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@139073c9a0fb16aeee0ad9caf14240f4b8db8072",
+      "bom-ref": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@8bdb5976afdcb5aa97294ba67d6f8961a08f01c8",
       "type": "library",
       "name": "SUB MODULE - Codec-Link.WBSps.ca",
-      "version": "139073c9a0fb",
+      "version": "8bdb5976afdc",
       "scope": "required",
       "properties": [
         {
@@ -22606,10 +22644,10 @@
         },
         {
           "name": "git:commit",
-          "value": "139073c9a0fb16aeee0ad9caf14240f4b8db8072"
+          "value": "8bdb5976afdcb5aa97294ba67d6f8961a08f01c8"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@139073c9a0fb16aeee0ad9caf14240f4b8db8072",
+      "purl": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@8bdb5976afdcb5aa97294ba67d6f8961a08f01c8",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22646,10 +22684,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@313c71015d5ba6b004b66ff214bc01508adf1ff1",
+      "bom-ref": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@a0c059e065b8940ae68ddb32e02e5def739135db",
       "type": "library",
       "name": "SUB MODULE - COMS.WBSps.ca",
-      "version": "313c71015d5b",
+      "version": "a0c059e065b8",
       "scope": "required",
       "properties": [
         {
@@ -22662,10 +22700,10 @@
         },
         {
           "name": "git:commit",
-          "value": "313c71015d5ba6b004b66ff214bc01508adf1ff1"
+          "value": "a0c059e065b8940ae68ddb32e02e5def739135db"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@313c71015d5ba6b004b66ff214bc01508adf1ff1",
+      "purl": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@a0c059e065b8940ae68ddb32e02e5def739135db",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22674,10 +22712,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@23e1bcf0d4fd424c5a6c787eb4615d4fef5949de",
+      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@90be4d5beaac0c90465847d2068218dd5e1ce9c5",
       "type": "library",
       "name": "SUB MODULE - core",
-      "version": "23e1bcf0d4fd",
+      "version": "90be4d5beaac",
       "scope": "required",
       "properties": [
         {
@@ -22690,10 +22728,10 @@
         },
         {
           "name": "git:commit",
-          "value": "23e1bcf0d4fd424c5a6c787eb4615d4fef5949de"
+          "value": "90be4d5beaac0c90465847d2068218dd5e1ce9c5"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@23e1bcf0d4fd424c5a6c787eb4615d4fef5949de",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@90be4d5beaac0c90465847d2068218dd5e1ce9c5",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22758,10 +22796,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/E9000-Ember-Plus.WBSps.ca@1a7ba08edfd017bafac0a9082e0571b65eae3d32",
+      "bom-ref": "pkg:github/WardBeckSystems/E9000-Ember-Plus.WBSps.ca@6f6e08e4c3960eaaca4129db9584d8af1cd18bd8",
       "type": "library",
       "name": "SUB MODULE - Ember-Plus.WBSps.ca",
-      "version": "1a7ba08edfd0",
+      "version": "6f6e08e4c396",
       "scope": "required",
       "properties": [
         {
@@ -22774,10 +22812,10 @@
         },
         {
           "name": "git:commit",
-          "value": "1a7ba08edfd017bafac0a9082e0571b65eae3d32"
+          "value": "6f6e08e4c3960eaaca4129db9584d8af1cd18bd8"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/E9000-Ember-Plus.WBSps.ca@1a7ba08edfd017bafac0a9082e0571b65eae3d32",
+      "purl": "pkg:github/WardBeckSystems/E9000-Ember-Plus.WBSps.ca@6f6e08e4c3960eaaca4129db9584d8af1cd18bd8",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22842,10 +22880,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@06021ad6e838b909966dfd4e58dc051e82c64e3f",
+      "bom-ref": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@263e7c68c82534b92ba060d01b50a2e658e8897f",
       "type": "library",
       "name": "SUB MODULE - Faders.WBSps.ca",
-      "version": "06021ad6e838",
+      "version": "263e7c68c825",
       "scope": "required",
       "properties": [
         {
@@ -22858,10 +22896,10 @@
         },
         {
           "name": "git:commit",
-          "value": "06021ad6e838b909966dfd4e58dc051e82c64e3f"
+          "value": "263e7c68c82534b92ba060d01b50a2e658e8897f"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@06021ad6e838b909966dfd4e58dc051e82c64e3f",
+      "purl": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@263e7c68c82534b92ba060d01b50a2e658e8897f",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23206,10 +23244,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@1a36ba6bc30de53ffa42d77b8bff983e8aedf03b",
+      "bom-ref": "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@93b1f360fbf26d82091d7db07b37df07fd0de1d2",
       "type": "library",
       "name": "SUB MODULE - MIDI.WBSps.ca",
-      "version": "1a36ba6bc30d",
+      "version": "93b1f360fbf2",
       "scope": "required",
       "properties": [
         {
@@ -23222,10 +23260,10 @@
         },
         {
           "name": "git:commit",
-          "value": "1a36ba6bc30de53ffa42d77b8bff983e8aedf03b"
+          "value": "93b1f360fbf26d82091d7db07b37df07fd0de1d2"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@1a36ba6bc30de53ffa42d77b8bff983e8aedf03b",
+      "purl": "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@93b1f360fbf26d82091d7db07b37df07fd0de1d2",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23234,10 +23272,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@83ff5f4a2bf57aa3e56152ca41f19018088cd930",
+      "bom-ref": "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@ae2431796506a4ae161819128fa8578596925097",
       "type": "library",
       "name": "SUB MODULE - Monitor.WBSps.ca",
-      "version": "83ff5f4a2bf5",
+      "version": "ae2431796506",
       "scope": "required",
       "properties": [
         {
@@ -23250,10 +23288,10 @@
         },
         {
           "name": "git:commit",
-          "value": "83ff5f4a2bf57aa3e56152ca41f19018088cd930"
+          "value": "ae2431796506a4ae161819128fa8578596925097"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@83ff5f4a2bf57aa3e56152ca41f19018088cd930",
+      "purl": "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@ae2431796506a4ae161819128fa8578596925097",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23262,10 +23300,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M10540-MOS.WBSps.ca@27c8bf38e8bfd6ef67079c5bddd96ec01ee6c5e5",
+      "bom-ref": "pkg:github/WardBeckSystems/M10540-MOS.WBSps.ca@66b252ef09ae9b9b6fd4a1e9845c505ef1cff199",
       "type": "library",
       "name": "SUB MODULE - MOS.WBSps.ca",
-      "version": "27c8bf38e8bf",
+      "version": "66b252ef09ae",
       "scope": "required",
       "properties": [
         {
@@ -23278,10 +23316,10 @@
         },
         {
           "name": "git:commit",
-          "value": "27c8bf38e8bfd6ef67079c5bddd96ec01ee6c5e5"
+          "value": "66b252ef09ae9b9b6fd4a1e9845c505ef1cff199"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M10540-MOS.WBSps.ca@27c8bf38e8bfd6ef67079c5bddd96ec01ee6c5e5",
+      "purl": "pkg:github/WardBeckSystems/M10540-MOS.WBSps.ca@66b252ef09ae9b9b6fd4a1e9845c505ef1cff199",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23514,10 +23552,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@1cc9aa3479020fef3bcfeebfde26d5a37042080c",
+      "bom-ref": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@82284d739f894c9df16f112f0570f892ea22892b",
       "type": "library",
       "name": "SUB MODULE - NMOS-IS-07.WBSps.ca",
-      "version": "1cc9aa347902",
+      "version": "82284d739f89",
       "scope": "required",
       "properties": [
         {
@@ -23530,10 +23568,10 @@
         },
         {
           "name": "git:commit",
-          "value": "1cc9aa3479020fef3bcfeebfde26d5a37042080c"
+          "value": "82284d739f894c9df16f112f0570f892ea22892b"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@1cc9aa3479020fef3bcfeebfde26d5a37042080c",
+      "purl": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@82284d739f894c9df16f112f0570f892ea22892b",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23570,10 +23608,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@4f520f7973f978159f8704a9a5ad310194777f3c",
+      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@34f54f50030fcf87512c8ad284adb728ca8b33a9",
       "type": "library",
       "name": "SUB MODULE - OBS",
-      "version": "4f520f7973f9",
+      "version": "34f54f50030f",
       "scope": "required",
       "properties": [
         {
@@ -23586,10 +23624,10 @@
         },
         {
           "name": "git:commit",
-          "value": "4f520f7973f978159f8704a9a5ad310194777f3c"
+          "value": "34f54f50030fcf87512c8ad284adb728ca8b33a9"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@4f520f7973f978159f8704a9a5ad310194777f3c",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@34f54f50030fcf87512c8ad284adb728ca8b33a9",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23990,10 +24028,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@fc46712e0cbedfcb21859c34f6988a1c2c25002c",
+      "bom-ref": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@67ddbcdfcd65fe94957c7aa87025527cfe893c97",
       "type": "library",
       "name": "SUB MODULE - Sprockets.WBSps.ca",
-      "version": "fc46712e0cbe",
+      "version": "67ddbcdfcd65",
       "scope": "required",
       "properties": [
         {
@@ -24006,10 +24044,10 @@
         },
         {
           "name": "git:commit",
-          "value": "fc46712e0cbedfcb21859c34f6988a1c2c25002c"
+          "value": "67ddbcdfcd65fe94957c7aa87025527cfe893c97"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@fc46712e0cbedfcb21859c34f6988a1c2c25002c",
+      "purl": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@67ddbcdfcd65fe94957c7aa87025527cfe893c97",
       "externalReferences": [
         {
           "type": "vcs",
@@ -24046,10 +24084,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@cb90f31ec9821ffdff678484d117f89ea72c423e",
+      "bom-ref": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@bc733d1776f92eeec9f109ba78c87cfc2c82bb15",
       "type": "library",
       "name": "SUB MODULE - Stream-Deck.WBSps.ca",
-      "version": "cb90f31ec982",
+      "version": "bc733d1776f9",
       "scope": "required",
       "properties": [
         {
@@ -24062,10 +24100,10 @@
         },
         {
           "name": "git:commit",
-          "value": "cb90f31ec9821ffdff678484d117f89ea72c423e"
+          "value": "bc733d1776f92eeec9f109ba78c87cfc2c82bb15"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@cb90f31ec9821ffdff678484d117f89ea72c423e",
+      "purl": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@bc733d1776f92eeec9f109ba78c87cfc2c82bb15",
       "externalReferences": [
         {
           "type": "vcs",
@@ -27613,7 +27651,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/ward-beck-audio-tap@26.12.30",
+      "ref": "pkg:cargo/ward-beck-audio-tap@26.12.31",
       "dependsOn": [
         "pkg:cargo/crossterm@0.29.0",
         "pkg:cargo/flate2@1.1.11",
@@ -27627,25 +27665,25 @@
         "pkg:cargo/ureq@2.12.1",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-a566@26.12.30",
-        "pkg:cargo/wbs-aes67@26.12.30",
+        "pkg:cargo/wbs-aes67@26.12.31",
         "pkg:cargo/wbs-aes70@26.12.30",
         "pkg:cargo/wbs-anc@26.12.30",
-        "pkg:cargo/wbs-aoip@26.12.30",
-        "pkg:cargo/wbs-as-run-app@26.12.30",
-        "pkg:cargo/wbs-as-run-log@26.12.30",
+        "pkg:cargo/wbs-aoip@26.12.31",
+        "pkg:cargo/wbs-as-run-app@26.12.31",
+        "pkg:cargo/wbs-as-run-log@26.12.31",
         "pkg:cargo/wbs-as-run@26.12.22",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
-        "pkg:cargo/wbs-audio-profiles@26.12.30",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
+        "pkg:cargo/wbs-audio-profiles@26.12.31",
         "pkg:cargo/wbs-bcp008@26.12.30",
         "pkg:cargo/wbs-bluetooth@26.12.30",
-        "pkg:cargo/wbs-bpm@26.12.30",
+        "pkg:cargo/wbs-bpm@26.12.31",
         "pkg:cargo/wbs-browser@26.12.30",
         "pkg:cargo/wbs-c303@26.12.30",
         "pkg:cargo/wbs-captions@26.12.30",
         "pkg:cargo/wbs-carts@26.12.30",
-        "pkg:cargo/wbs-catalogue@26.12.30",
-        "pkg:cargo/wbs-cbc@26.12.30",
-        "pkg:cargo/wbs-changeover@26.12.30",
+        "pkg:cargo/wbs-catalogue@26.12.31",
+        "pkg:cargo/wbs-cbc@26.12.31",
+        "pkg:cargo/wbs-changeover@26.12.31",
         "pkg:cargo/wbs-cinema@26.12.30",
         "pkg:cargo/wbs-cld@26.12.30",
         "pkg:cargo/wbs-clocks@26.12.30",
@@ -27653,100 +27691,101 @@
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-computer@26.12.30",
         "pkg:cargo/wbs-coms@26.12.30",
-        "pkg:cargo/wbs-console1@26.12.30",
-        "pkg:cargo/wbs-daw@26.12.30",
-        "pkg:cargo/wbs-delivery@26.12.30",
-        "pkg:cargo/wbs-diagnostics@26.12.30",
-        "pkg:cargo/wbs-discovery@26.12.30",
+        "pkg:cargo/wbs-console1@26.12.31",
+        "pkg:cargo/wbs-daw@26.12.31",
+        "pkg:cargo/wbs-delivery@26.12.31",
+        "pkg:cargo/wbs-diagnostics@26.12.31",
+        "pkg:cargo/wbs-discovery@26.12.31",
         "pkg:cargo/wbs-dist@26.12.30",
         "pkg:cargo/wbs-ember@26.12.30",
         "pkg:cargo/wbs-faders@26.12.30",
-        "pkg:cargo/wbs-hardware@26.12.30",
+        "pkg:cargo/wbs-hardware@26.12.31",
         "pkg:cargo/wbs-headphones@26.12.30",
-        "pkg:cargo/wbs-import@26.12.30",
-        "pkg:cargo/wbs-ipmxl@26.12.30",
+        "pkg:cargo/wbs-import@26.12.31",
+        "pkg:cargo/wbs-ipmxl@26.12.31",
         "pkg:cargo/wbs-is04@26.12.30",
         "pkg:cargo/wbs-is05@26.12.30",
         "pkg:cargo/wbs-is07@26.12.30",
         "pkg:cargo/wbs-is12@26.12.30",
-        "pkg:cargo/wbs-ledger@26.12.30",
-        "pkg:cargo/wbs-listen@26.12.30",
+        "pkg:cargo/wbs-ledger@26.12.31",
+        "pkg:cargo/wbs-listen@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
-        "pkg:cargo/wbs-logic@26.12.30",
+        "pkg:cargo/wbs-logic@26.12.31",
         "pkg:cargo/wbs-loops@26.12.30",
         "pkg:cargo/wbs-ltc@26.12.30",
         "pkg:cargo/wbs-m826@26.12.30",
         "pkg:cargo/wbs-microcom@26.12.30",
         "pkg:cargo/wbs-midi@26.12.30",
         "pkg:cargo/wbs-mos@26.12.30",
-        "pkg:cargo/wbs-mxl-app@26.12.30",
+        "pkg:cargo/wbs-mxl-app@26.12.31",
         "pkg:cargo/wbs-mxl-explorer@26.12.30",
-        "pkg:cargo/wbs-mxl-sdk@26.12.30",
+        "pkg:cargo/wbs-mxl-sdk@26.12.31",
         "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-ndi@26.12.30",
         "pkg:cargo/wbs-net@26.12.22",
-        "pkg:cargo/wbs-nmos@26.12.30",
-        "pkg:cargo/wbs-ntp@26.12.30",
+        "pkg:cargo/wbs-nmos@26.12.31",
+        "pkg:cargo/wbs-ntp@26.12.31",
         "pkg:cargo/wbs-osc@26.12.30",
         "pkg:cargo/wbs-paging@26.12.30",
         "pkg:cargo/wbs-pass-proof@26.12.22",
-        "pkg:cargo/wbs-patchbay@26.12.30",
-        "pkg:cargo/wbs-phone@26.12.30",
-        "pkg:cargo/wbs-pipeline@26.12.30",
+        "pkg:cargo/wbs-patchbay@26.12.31",
+        "pkg:cargo/wbs-phone@26.12.31",
+        "pkg:cargo/wbs-pipeline@26.12.31",
         "pkg:cargo/wbs-plugin@26.12.22",
         "pkg:cargo/wbs-pods@26.12.30",
         "pkg:cargo/wbs-premix@26.12.30",
         "pkg:cargo/wbs-programme@26.12.30",
-        "pkg:cargo/wbs-proxies@26.12.30",
-        "pkg:cargo/wbs-ptz@26.12.30",
-        "pkg:cargo/wbs-racks@26.12.30",
-        "pkg:cargo/wbs-receivers@26.12.30",
-        "pkg:cargo/wbs-recording-player-app@26.12.30",
-        "pkg:cargo/wbs-recording-player@26.12.30",
-        "pkg:cargo/wbs-room-response@26.12.30",
-        "pkg:cargo/wbs-router@26.12.30",
+        "pkg:cargo/wbs-proxies@26.12.31",
+        "pkg:cargo/wbs-ptz@26.12.31",
+        "pkg:cargo/wbs-racks@26.12.31",
+        "pkg:cargo/wbs-receivers@26.12.31",
+        "pkg:cargo/wbs-recording-player-app@26.12.31",
+        "pkg:cargo/wbs-recording-player@26.12.31",
+        "pkg:cargo/wbs-room-response@26.12.31",
+        "pkg:cargo/wbs-router@26.12.31",
         "pkg:cargo/wbs-rpc@26.12.30",
-        "pkg:cargo/wbs-setup@26.12.30",
+        "pkg:cargo/wbs-setup@26.12.31",
+        "pkg:cargo/wbs-shows@26.12.31",
         "pkg:cargo/wbs-signal-presence@26.12.30",
-        "pkg:cargo/wbs-siteupdate@26.12.30",
-        "pkg:cargo/wbs-snapshot@26.12.30",
+        "pkg:cargo/wbs-siteupdate@26.12.31",
+        "pkg:cargo/wbs-snapshot@26.12.31",
         "pkg:cargo/wbs-snmp@26.12.30",
-        "pkg:cargo/wbs-spectrolith@26.12.30",
+        "pkg:cargo/wbs-spectrolith@26.12.31",
         "pkg:cargo/wbs-sprockets@26.12.30",
         "pkg:cargo/wbs-st2138@26.12.30",
         "pkg:cargo/wbs-stage@26.12.30",
         "pkg:cargo/wbs-statebase@26.12.30",
         "pkg:cargo/wbs-streamdeck@26.12.30",
         "pkg:cargo/wbs-tally@26.12.22",
-        "pkg:cargo/wbs-tap-inserts@26.12.30",
+        "pkg:cargo/wbs-tap-inserts@26.12.31",
         "pkg:cargo/wbs-timer@26.12.30",
         "pkg:cargo/wbs-touchpanel@26.12.30",
-        "pkg:cargo/wbs-transport-stream-receiver@26.12.30",
-        "pkg:cargo/wbs-transport-stream-sender@26.12.30",
+        "pkg:cargo/wbs-transport-stream-receiver@26.12.31",
+        "pkg:cargo/wbs-transport-stream-sender@26.12.31",
         "pkg:cargo/wbs-values@26.12.22",
         "pkg:cargo/wbs-venues@26.12.30",
-        "pkg:cargo/wbs-virtual-clips@26.12.30",
-        "pkg:cargo/wbs-watermark-app@26.12.30",
+        "pkg:cargo/wbs-virtual-clips@26.12.31",
+        "pkg:cargo/wbs-watermark-app@26.12.31",
         "pkg:cargo/wbs-webrtc@26.12.30",
-        "pkg:cargo/wbs-x-blackmagic@26.12.30",
-        "pkg:cargo/wbs-x-camera-follow@26.12.30",
-        "pkg:cargo/wbs-x-ccu@26.12.30",
-        "pkg:cargo/wbs-x-companions@26.12.30",
-        "pkg:cargo/wbs-x-conditioning@26.12.30",
-        "pkg:cargo/wbs-x-encode@26.12.30",
-        "pkg:cargo/wbs-x-gateways@26.12.30",
-        "pkg:cargo/wbs-x-gfx@26.12.30",
-        "pkg:cargo/wbs-x-lighting@26.12.30",
-        "pkg:cargo/wbs-x-meter-sacn@26.12.30",
-        "pkg:cargo/wbs-x-mv@26.12.30",
-        "pkg:cargo/wbs-x-player@26.12.30",
-        "pkg:cargo/wbs-x-replay@26.12.30",
-        "pkg:cargo/wbs-x-tally@26.12.30",
-        "pkg:cargo/wbs-x-tsig@26.12.30",
-        "pkg:cargo/wbs-x-vlc@26.12.30",
-        "pkg:cargo/wbs-x-vmeasure@26.12.30",
-        "pkg:cargo/wbs-x-vmix@26.12.30",
-        "pkg:cargo/wbs-x-vrouter@26.12.30"
+        "pkg:cargo/wbs-x-blackmagic@26.12.31",
+        "pkg:cargo/wbs-x-camera-follow@26.12.31",
+        "pkg:cargo/wbs-x-ccu@26.12.31",
+        "pkg:cargo/wbs-x-companions@26.12.31",
+        "pkg:cargo/wbs-x-conditioning@26.12.31",
+        "pkg:cargo/wbs-x-encode@26.12.31",
+        "pkg:cargo/wbs-x-gateways@26.12.31",
+        "pkg:cargo/wbs-x-gfx@26.12.31",
+        "pkg:cargo/wbs-x-lighting@26.12.31",
+        "pkg:cargo/wbs-x-meter-sacn@26.12.31",
+        "pkg:cargo/wbs-x-mv@26.12.31",
+        "pkg:cargo/wbs-x-player@26.12.31",
+        "pkg:cargo/wbs-x-replay@26.12.31",
+        "pkg:cargo/wbs-x-tally@26.12.31",
+        "pkg:cargo/wbs-x-tsig@26.12.31",
+        "pkg:cargo/wbs-x-vlc@26.12.31",
+        "pkg:cargo/wbs-x-vmeasure@26.12.31",
+        "pkg:cargo/wbs-x-vmix@26.12.31",
+        "pkg:cargo/wbs-x-vrouter@26.12.31"
       ]
     },
     {
@@ -27808,7 +27847,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-aes67@26.12.30",
+      "ref": "pkg:cargo/wbs-aes67@26.12.31",
       "dependsOn": [
         "pkg:cargo/mdns-sd@0.20.3",
         "pkg:cargo/serde_json@1.0.157",
@@ -27866,7 +27905,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-aoip@26.12.30",
+      "ref": "pkg:cargo/wbs-aoip@26.12.31",
       "dependsOn": [
         "pkg:cargo/apkaudio-maclookup@2.0.0",
         "pkg:cargo/apkaudio-ptp@2.0.0",
@@ -27885,23 +27924,23 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-as-run-app@26.12.30",
+      "ref": "pkg:cargo/wbs-as-run-app@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-as-run-log@26.12.30",
+        "pkg:cargo/wbs-as-run-log@26.12.31",
         "pkg:cargo/wbs-as-run@26.12.22",
-        "pkg:cargo/wbs-asset-catalogue@26.12.30",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
-        "pkg:cargo/wbs-broadcast-log@26.12.30",
+        "pkg:cargo/wbs-asset-catalogue@26.12.31",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-broadcast-log@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-as-run-log@26.12.30",
+      "ref": "pkg:cargo/wbs-as-run-log@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde@1.0.229",
@@ -27911,9 +27950,9 @@
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-as-run@26.12.22",
         "pkg:cargo/wbs-asset-address@26.12.22",
-        "pkg:cargo/wbs-asset-catalogue@26.12.30",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
-        "pkg:cargo/wbs-broadcast-log@26.12.30",
+        "pkg:cargo/wbs-asset-catalogue@26.12.31",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-broadcast-log@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22"
       ]
@@ -27933,7 +27972,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-asset-catalogue@26.12.30",
+      "ref": "pkg:cargo/wbs-asset-catalogue@26.12.31",
       "dependsOn": [
         "pkg:cargo/roxmltree@0.21.3",
         "pkg:cargo/rusqlite@0.44.0",
@@ -27942,18 +27981,19 @@
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-asset-address@26.12.22",
-        "pkg:cargo/wbs-virtual-clips@26.12.30"
+        "pkg:cargo/wbs-virtual-clips@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-asset-checks@26.12.30",
+      "ref": "pkg:cargo/wbs-asset-checks@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
-        "pkg:cargo/wbs-ingest@26.12.30"
+        "pkg:cargo/wbs-generators@1.0.0",
+        "pkg:cargo/wbs-ingest@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-asset-ledger@26.12.30",
+      "ref": "pkg:cargo/wbs-asset-ledger@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde@1.0.229",
@@ -27964,7 +28004,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-audio-definition-model@26.12.30",
+      "ref": "pkg:cargo/wbs-audio-definition-model@26.12.31",
       "dependsOn": [
         "pkg:cargo/quick-xml@0.43.0",
         "pkg:cargo/serde@1.0.229",
@@ -27974,14 +28014,14 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-audio-groups@26.12.30",
+      "ref": "pkg:cargo/wbs-audio-groups@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-audio-profile@26.12.30",
+      "ref": "pkg:cargo/wbs-audio-profile@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde@1.0.229",
@@ -27991,14 +28031,14 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-audio-profiles@26.12.30",
+      "ref": "pkg:cargo/wbs-audio-profiles@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
@@ -28006,7 +28046,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-audio-proxies@26.12.30",
+      "ref": "pkg:cargo/wbs-audio-proxies@26.12.31",
       "dependsOn": [
         "pkg:cargo/flate2@1.1.11",
         "pkg:cargo/libc@0.2.191",
@@ -28050,24 +28090,24 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-bpm@26.12.30",
+      "ref": "pkg:cargo/wbs-bpm@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
-        "pkg:cargo/wbs-music-analysis@26.12.30",
+        "pkg:cargo/wbs-music-analysis@26.12.31",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-broadcast-log@26.12.30",
+      "ref": "pkg:cargo/wbs-broadcast-log@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/time@0.3.55",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-cue-markers@26.12.30"
+        "pkg:cargo/wbs-cue-markers@26.12.31"
       ]
     },
     {
@@ -28135,28 +28175,28 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-catalogue@26.12.30",
+      "ref": "pkg:cargo/wbs-catalogue@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-asset-address@26.12.22",
-        "pkg:cargo/wbs-asset-catalogue@26.12.30",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
+        "pkg:cargo/wbs-asset-catalogue@26.12.31",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-hold-gate@26.12.30",
-        "pkg:cargo/wbs-ingest@26.12.30",
+        "pkg:cargo/wbs-hold-gate@26.12.31",
+        "pkg:cargo/wbs-ingest@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
-        "pkg:cargo/wbs-music-analysis@26.12.30",
+        "pkg:cargo/wbs-music-analysis@26.12.31",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-storage-tiers@26.12.30",
-        "pkg:cargo/wbs-virtual-clips@26.12.30"
+        "pkg:cargo/wbs-storage-tiers@26.12.31",
+        "pkg:cargo/wbs-virtual-clips@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-cbc@26.12.30",
+      "ref": "pkg:cargo/wbs-cbc@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/ureq@2.12.1",
@@ -28168,7 +28208,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-changeover@26.12.30",
+      "ref": "pkg:cargo/wbs-changeover@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -28282,7 +28322,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-console1@26.12.30",
+      "ref": "pkg:cargo/wbs-console1@26.12.31",
       "dependsOn": [
         "pkg:cargo/midir@0.11.2",
         "pkg:cargo/serde_json@1.0.157",
@@ -28300,7 +28340,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-cue-markers@26.12.30",
+      "ref": "pkg:cargo/wbs-cue-markers@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
@@ -28308,7 +28348,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-daw@26.12.30",
+      "ref": "pkg:cargo/wbs-daw@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-plugin-build@26.12.22",
@@ -28316,45 +28356,47 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-delivery-package@26.12.30",
+      "ref": "pkg:cargo/wbs-delivery-package@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-asset-checks@26.12.30",
-        "pkg:cargo/wbs-audio-definition-model@26.12.30",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
-        "pkg:cargo/wbs-ingest@26.12.30",
-        "pkg:cargo/wbs-virtual-clips@26.12.30"
+        "pkg:cargo/wbs-asset-checks@26.12.31",
+        "pkg:cargo/wbs-audio-definition-model@26.12.31",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
+        "pkg:cargo/wbs-ingest@26.12.31",
+        "pkg:cargo/wbs-virtual-clips@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-delivery@26.12.30",
+      "ref": "pkg:cargo/wbs-delivery@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-delivery-package@26.12.30",
+        "pkg:cargo/wbs-delivery-package@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-diagnostics@26.12.30",
+      "ref": "pkg:cargo/wbs-diagnostics@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
+        "pkg:cargo/wbs-redact@26.12.31",
         "pkg:cargo/zip@2.4.2"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-discovery@26.12.30",
+      "ref": "pkg:cargo/wbs-discovery@26.12.31",
       "dependsOn": [
         "pkg:cargo/mdns-sd@0.20.3",
         "pkg:cargo/serde_json@1.0.157",
@@ -28414,6 +28456,7 @@
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
         "pkg:cargo/wbs-rackio@26.12.22",
+        "pkg:cargo/wbs-tally@26.12.22",
         "pkg:cargo/wbs-values@26.12.22"
       ]
     },
@@ -28476,7 +28519,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-hardware@26.12.30",
+      "ref": "pkg:cargo/wbs-hardware@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -28493,35 +28536,38 @@
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
+        "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
+        "pkg:cargo/wbs-rackio@26.12.22",
         "pkg:cargo/wbs-sys@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-hold-gate@26.12.30",
+      "ref": "pkg:cargo/wbs-hold-gate@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-import@26.12.30",
+      "ref": "pkg:cargo/wbs-import@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-asset-checks@26.12.30",
+        "pkg:cargo/wbs-asset-checks@26.12.31",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-hold-gate@26.12.30",
-        "pkg:cargo/wbs-ingest@26.12.30",
+        "pkg:cargo/wbs-hold-gate@26.12.31",
+        "pkg:cargo/wbs-ingest@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-ingest@26.12.30",
+      "ref": "pkg:cargo/wbs-ingest@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde@1.0.229",
@@ -28566,7 +28612,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-ipmxl@26.12.30",
+      "ref": "pkg:cargo/wbs-ipmxl@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde_json@1.0.157",
@@ -28593,7 +28639,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-is05-writer@26.12.30",
+      "ref": "pkg:cargo/wbs-is05-writer@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/ureq@2.12.1"
@@ -28645,12 +28691,12 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-ledger@26.12.30",
+      "ref": "pkg:cargo/wbs-ledger@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
@@ -28664,7 +28710,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-listen@26.12.30",
+      "ref": "pkg:cargo/wbs-listen@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -28681,7 +28727,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-logic@26.12.30",
+      "ref": "pkg:cargo/wbs-logic@26.12.31",
       "dependsOn": [
         "pkg:cargo/midir@0.11.2",
         "pkg:cargo/serde_json@1.0.157",
@@ -28832,14 +28878,14 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-music-analysis@26.12.30",
+      "ref": "pkg:cargo/wbs-music-analysis@26.12.31",
       "dependsOn": [
         "pkg:cargo/rustfft@6.4.1",
-        "pkg:cargo/wbs-audio-profile@26.12.30"
+        "pkg:cargo/wbs-audio-profile@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-mxl-app@26.12.30",
+      "ref": "pkg:cargo/wbs-mxl-app@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/memmap2@0.9.12",
@@ -28869,7 +28915,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-mxl-sdk@26.12.30",
+      "ref": "pkg:cargo/wbs-mxl-sdk@26.12.31",
       "dependsOn": [
         "pkg:cargo/mxl@0.2.0",
         "pkg:cargo/serde_json@1.0.157",
@@ -28932,7 +28978,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-nmos@26.12.30",
+      "ref": "pkg:cargo/wbs-nmos@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -28943,7 +28989,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-ntp@26.12.30",
+      "ref": "pkg:cargo/wbs-ntp@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -28997,7 +29043,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-patchbay@26.12.30",
+      "ref": "pkg:cargo/wbs-patchbay@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29011,7 +29057,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-phone@26.12.30",
+      "ref": "pkg:cargo/wbs-phone@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tokio@1.55.0",
@@ -29028,7 +29074,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-pipeline@26.12.30",
+      "ref": "pkg:cargo/wbs-pipeline@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29099,21 +29145,21 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-proxies@26.12.30",
+      "ref": "pkg:cargo/wbs-proxies@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
-        "pkg:cargo/wbs-audio-proxies@26.12.30",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-audio-proxies@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-hold-gate@26.12.30",
+        "pkg:cargo/wbs-hold-gate@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-ptz@26.12.30",
+      "ref": "pkg:cargo/wbs-ptz@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29121,8 +29167,8 @@
         "pkg:cargo/wbs-net@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-sacn@26.12.30",
-        "pkg:cargo/wbs-tsl@26.12.30"
+        "pkg:cargo/wbs-sacn@26.12.31",
+        "pkg:cargo/wbs-tsl@26.12.31"
       ]
     },
     {
@@ -29135,7 +29181,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-racks@26.12.30",
+      "ref": "pkg:cargo/wbs-racks@26.12.31",
       "dependsOn": [
         "pkg:cargo/mxl@0.2.0",
         "pkg:cargo/serde@1.0.229",
@@ -29143,7 +29189,7 @@
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-inserts@26.12.30",
         "pkg:cargo/wbs-log@26.12.22",
-        "pkg:cargo/wbs-mxl-app@26.12.30",
+        "pkg:cargo/wbs-mxl-app@26.12.31",
         "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-pass-proof@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
@@ -29155,7 +29201,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-receivers@26.12.30",
+      "ref": "pkg:cargo/wbs-receivers@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/socket2@0.5.10",
@@ -29170,32 +29216,40 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-recording-player-app@26.12.30",
+      "ref": "pkg:cargo/wbs-recording-player-app@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
         "pkg:cargo/wbs-rackio@26.12.22",
-        "pkg:cargo/wbs-recording-player@26.12.30",
-        "pkg:cargo/wbs-virtual-clips@26.12.30"
+        "pkg:cargo/wbs-recording-player@26.12.31",
+        "pkg:cargo/wbs-virtual-clips@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-recording-player@26.12.30",
+      "ref": "pkg:cargo/wbs-recording-player@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-fault-detectors@26.12.30",
         "pkg:cargo/wbs-pass-proof@26.12.22",
-        "pkg:cargo/wbs-virtual-clips@26.12.30"
+        "pkg:cargo/wbs-virtual-clips@26.12.31"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wbs-redact@26.12.31",
+      "dependsOn": [
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/wbs-common@26.12.22"
       ]
     },
     {
@@ -29205,7 +29259,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-room-response@26.12.30",
+      "ref": "pkg:cargo/wbs-room-response@26.12.31",
       "dependsOn": [
         "pkg:cargo/rustfft@6.4.1",
         "pkg:cargo/serde_json@1.0.157",
@@ -29219,7 +29273,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-router@26.12.30",
+      "ref": "pkg:cargo/wbs-router@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29250,7 +29304,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-sacn@26.12.30",
+      "ref": "pkg:cargo/wbs-sacn@26.12.31",
       "dependsOn": [
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-net@26.12.22"
@@ -29265,7 +29319,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-scte35@26.12.30",
+      "ref": "pkg:cargo/wbs-scte35@26.12.31",
       "dependsOn": [
         "pkg:cargo/wbs-anc-wire@26.12.30"
       ]
@@ -29277,11 +29331,20 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-setup@26.12.30",
+      "ref": "pkg:cargo/wbs-setup@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-diagnostics@26.12.30",
+        "pkg:cargo/wbs-log@26.12.22",
+        "pkg:cargo/wbs-plugin-build@26.12.22",
+        "pkg:cargo/wbs-plugin@26.12.22",
+        "pkg:cargo/wbs-redact@26.12.31"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wbs-shows@26.12.31",
+      "dependsOn": [
+        "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
@@ -29300,7 +29363,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-siteupdate@26.12.30",
+      "ref": "pkg:cargo/wbs-siteupdate@26.12.31",
       "dependsOn": [
         "pkg:cargo/ring@0.17.14",
         "pkg:cargo/serde_json@1.0.157",
@@ -29314,7 +29377,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-snapshot@26.12.30",
+      "ref": "pkg:cargo/wbs-snapshot@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29341,7 +29404,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-spectrolith@26.12.30",
+      "ref": "pkg:cargo/wbs-spectrolith@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde_json@1.0.157",
@@ -29423,7 +29486,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-storage-tiers@26.12.30",
+      "ref": "pkg:cargo/wbs-storage-tiers@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/serde@1.0.229",
@@ -29431,8 +29494,8 @@
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-asset-address@26.12.22",
-        "pkg:cargo/wbs-asset-catalogue@26.12.30",
-        "pkg:cargo/wbs-ingest@26.12.30"
+        "pkg:cargo/wbs-asset-catalogue@26.12.31",
+        "pkg:cargo/wbs-ingest@26.12.31"
       ]
     },
     {
@@ -29464,7 +29527,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-tap-inserts@26.12.30",
+      "ref": "pkg:cargo/wbs-tap-inserts@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-inserts@26.12.30",
@@ -29521,7 +29584,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-transport-stream-receiver@26.12.30",
+      "ref": "pkg:cargo/wbs-transport-stream-receiver@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/socket2@0.5.10",
@@ -29534,13 +29597,13 @@
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
         "pkg:cargo/wbs-rackio@26.12.22",
-        "pkg:cargo/wbs-scte35@26.12.30",
+        "pkg:cargo/wbs-scte35@26.12.31",
         "pkg:cargo/wbs-sdp@26.12.22",
-        "pkg:cargo/wbs-transport-stream@26.12.30"
+        "pkg:cargo/wbs-transport-stream@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-transport-stream-sender@26.12.30",
+      "ref": "pkg:cargo/wbs-transport-stream-sender@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29548,22 +29611,22 @@
         "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-scte35@26.12.30",
-        "pkg:cargo/wbs-transport-stream-receiver@26.12.30",
-        "pkg:cargo/wbs-transport-stream@26.12.30"
+        "pkg:cargo/wbs-scte35@26.12.31",
+        "pkg:cargo/wbs-transport-stream-receiver@26.12.31",
+        "pkg:cargo/wbs-transport-stream@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-transport-stream@26.12.30",
+      "ref": "pkg:cargo/wbs-transport-stream@26.12.31",
       "dependsOn": [
         "pkg:cargo/socket2@0.5.10",
         "pkg:cargo/wbs-gpu@26.12.13",
         "pkg:cargo/wbs-net@26.12.22",
-        "pkg:cargo/wbs-scte35@26.12.30"
+        "pkg:cargo/wbs-scte35@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-tsl@26.12.30",
+      "ref": "pkg:cargo/wbs-tsl@26.12.31",
       "dependsOn": []
     },
     {
@@ -29602,7 +29665,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-virtual-clips@26.12.30",
+      "ref": "pkg:cargo/wbs-virtual-clips@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
@@ -29610,7 +29673,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-watermark-app@26.12.30",
+      "ref": "pkg:cargo/wbs-watermark-app@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/ureq@2.12.1",
@@ -29648,7 +29711,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-blackmagic@26.12.30",
+      "ref": "pkg:cargo/wbs-x-blackmagic@26.12.31",
       "dependsOn": [
         "pkg:cargo/mdns-sd@0.20.3",
         "pkg:cargo/serde_json@1.0.157",
@@ -29661,7 +29724,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-camera-follow@26.12.30",
+      "ref": "pkg:cargo/wbs-x-camera-follow@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29671,7 +29734,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-ccu@26.12.30",
+      "ref": "pkg:cargo/wbs-x-ccu@26.12.31",
       "dependsOn": [
         "pkg:cargo/schemars@0.8.22",
         "pkg:cargo/serde@1.0.229",
@@ -29685,7 +29748,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-companions@26.12.30",
+      "ref": "pkg:cargo/wbs-x-companions@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-log@26.12.22",
@@ -29694,7 +29757,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-conditioning@26.12.30",
+      "ref": "pkg:cargo/wbs-x-conditioning@26.12.31",
       "dependsOn": [
         "pkg:cargo/libc@0.2.191",
         "pkg:cargo/mxl@0.2.0",
@@ -29711,7 +29774,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-control-protocols@26.12.30",
+      "ref": "pkg:cargo/wbs-x-control-protocols@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-a566@26.12.30",
@@ -29723,32 +29786,32 @@
         "pkg:cargo/wbs-nmos-model@26.12.22",
         "pkg:cargo/wbs-osc@26.12.30",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-ptz@26.12.30",
+        "pkg:cargo/wbs-ptz@26.12.31",
         "pkg:cargo/wbs-rpc@26.12.30",
         "pkg:cargo/wbs-snmp@26.12.30",
         "pkg:cargo/wbs-st2138@26.12.30",
         "pkg:cargo/wbs-tally@26.12.22",
-        "pkg:cargo/wbs-x-blackmagic@26.12.30",
-        "pkg:cargo/wbs-x-camera-follow@26.12.30",
-        "pkg:cargo/wbs-x-ccu@26.12.30",
-        "pkg:cargo/wbs-x-conditioning@26.12.30",
-        "pkg:cargo/wbs-x-encode@26.12.30",
-        "pkg:cargo/wbs-x-gateways@26.12.30",
-        "pkg:cargo/wbs-x-gfx@26.12.30",
-        "pkg:cargo/wbs-x-lighting@26.12.30",
-        "pkg:cargo/wbs-x-meter-sacn@26.12.30",
-        "pkg:cargo/wbs-x-mv@26.12.30",
-        "pkg:cargo/wbs-x-player@26.12.30",
-        "pkg:cargo/wbs-x-replay@26.12.30",
-        "pkg:cargo/wbs-x-tally@26.12.30",
-        "pkg:cargo/wbs-x-tsig@26.12.30",
-        "pkg:cargo/wbs-x-vmeasure@26.12.30",
-        "pkg:cargo/wbs-x-vmix@26.12.30",
-        "pkg:cargo/wbs-x-vrouter@26.12.30"
+        "pkg:cargo/wbs-x-blackmagic@26.12.31",
+        "pkg:cargo/wbs-x-camera-follow@26.12.31",
+        "pkg:cargo/wbs-x-ccu@26.12.31",
+        "pkg:cargo/wbs-x-conditioning@26.12.31",
+        "pkg:cargo/wbs-x-encode@26.12.31",
+        "pkg:cargo/wbs-x-gateways@26.12.31",
+        "pkg:cargo/wbs-x-gfx@26.12.31",
+        "pkg:cargo/wbs-x-lighting@26.12.31",
+        "pkg:cargo/wbs-x-meter-sacn@26.12.31",
+        "pkg:cargo/wbs-x-mv@26.12.31",
+        "pkg:cargo/wbs-x-player@26.12.31",
+        "pkg:cargo/wbs-x-replay@26.12.31",
+        "pkg:cargo/wbs-x-tally@26.12.31",
+        "pkg:cargo/wbs-x-tsig@26.12.31",
+        "pkg:cargo/wbs-x-vmeasure@26.12.31",
+        "pkg:cargo/wbs-x-vmix@26.12.31",
+        "pkg:cargo/wbs-x-vrouter@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-encode@26.12.30",
+      "ref": "pkg:cargo/wbs-x-encode@26.12.31",
       "dependsOn": [
         "pkg:cargo/base64@0.22.1",
         "pkg:cargo/schemars@0.8.22",
@@ -29765,7 +29828,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-gateways@26.12.30",
+      "ref": "pkg:cargo/wbs-x-gateways@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
@@ -29777,7 +29840,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-gfx@26.12.30",
+      "ref": "pkg:cargo/wbs-x-gfx@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tiny_http@0.12.2",
@@ -29788,7 +29851,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-lighting@26.12.30",
+      "ref": "pkg:cargo/wbs-x-lighting@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29796,12 +29859,12 @@
         "pkg:cargo/wbs-net@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-sacn@26.12.30",
+        "pkg:cargo/wbs-sacn@26.12.31",
         "pkg:cargo/wbs-sys@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-meter-sacn@26.12.30",
+      "ref": "pkg:cargo/wbs-x-meter-sacn@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29809,25 +29872,25 @@
         "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-sacn@26.12.30",
+        "pkg:cargo/wbs-sacn@26.12.31",
         "pkg:cargo/wbs-sys@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-mv@26.12.30",
+      "ref": "pkg:cargo/wbs-x-mv@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tiny_http@0.12.2",
         "pkg:cargo/ureq@2.12.1",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-is05-writer@26.12.30",
+        "pkg:cargo/wbs-is05-writer@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-player@26.12.30",
+      "ref": "pkg:cargo/wbs-x-player@26.12.31",
       "dependsOn": [
         "pkg:cargo/mxl@0.2.0",
         "pkg:cargo/serde@1.0.229",
@@ -29847,7 +29910,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-replay@26.12.30",
+      "ref": "pkg:cargo/wbs-x-replay@26.12.31",
       "dependsOn": [
         "pkg:cargo/schemars@0.8.22",
         "pkg:cargo/serde@1.0.229",
@@ -29860,7 +29923,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-tally@26.12.30",
+      "ref": "pkg:cargo/wbs-x-tally@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/wbs-common@26.12.22",
@@ -29868,13 +29931,13 @@
         "pkg:cargo/wbs-net@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-sacn@26.12.30",
+        "pkg:cargo/wbs-sacn@26.12.31",
         "pkg:cargo/wbs-tally@26.12.22",
-        "pkg:cargo/wbs-tsl@26.12.30"
+        "pkg:cargo/wbs-tsl@26.12.31"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-tsig@26.12.30",
+      "ref": "pkg:cargo/wbs-x-tsig@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
@@ -29886,7 +29949,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-vlc@26.12.30",
+      "ref": "pkg:cargo/wbs-x-vlc@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/ureq@2.12.1",
@@ -29895,7 +29958,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-vmeasure@26.12.30",
+      "ref": "pkg:cargo/wbs-x-vmeasure@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tiny_http@0.12.2",
@@ -29906,7 +29969,7 @@
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-vmix@26.12.30",
+      "ref": "pkg:cargo/wbs-x-vmix@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tiny_http@0.12.2",
@@ -29915,19 +29978,19 @@
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
-        "pkg:cargo/wbs-ptz@26.12.30",
+        "pkg:cargo/wbs-ptz@26.12.31",
         "pkg:cargo/wbs-tally@26.12.22"
       ]
     },
     {
-      "ref": "pkg:cargo/wbs-x-vrouter@26.12.30",
+      "ref": "pkg:cargo/wbs-x-vrouter@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/tiny_http@0.12.2",
         "pkg:cargo/ureq@2.12.1",
         "pkg:cargo/wbs-common@26.12.22",
-        "pkg:cargo/wbs-is05-writer@26.12.30",
+        "pkg:cargo/wbs-is05-writer@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
@@ -30769,7 +30832,7 @@
         "pkg:cargo/vcpkg@0.2.15",
         "pkg:cargo/version_check@0.9.5",
         "pkg:cargo/walkdir@2.5.1",
-        "pkg:cargo/ward-beck-audio-tap@26.12.30",
+        "pkg:cargo/ward-beck-audio-tap@26.12.31",
         "pkg:cargo/wasi@0.11.1+wasi-snapshot-preview1",
         "pkg:cargo/wasip2@1.0.4+wasi-0.2.12",
         "pkg:cargo/wasm-bindgen-macro-support@0.2.130",
@@ -30777,36 +30840,36 @@
         "pkg:cargo/wasm-bindgen-shared@0.2.130",
         "pkg:cargo/wasm-bindgen@0.2.130",
         "pkg:cargo/wbs-a566@26.12.30",
-        "pkg:cargo/wbs-aes67@26.12.30",
+        "pkg:cargo/wbs-aes67@26.12.31",
         "pkg:cargo/wbs-aes70@26.12.30",
         "pkg:cargo/wbs-ambient-compensator@26.12.13",
         "pkg:cargo/wbs-anc-wire@26.12.30",
         "pkg:cargo/wbs-anc@26.12.30",
-        "pkg:cargo/wbs-aoip@26.12.30",
-        "pkg:cargo/wbs-as-run-app@26.12.30",
-        "pkg:cargo/wbs-as-run-log@26.12.30",
+        "pkg:cargo/wbs-aoip@26.12.31",
+        "pkg:cargo/wbs-as-run-app@26.12.31",
+        "pkg:cargo/wbs-as-run-log@26.12.31",
         "pkg:cargo/wbs-as-run@26.12.22",
         "pkg:cargo/wbs-asset-address@26.12.22",
-        "pkg:cargo/wbs-asset-catalogue@26.12.30",
-        "pkg:cargo/wbs-asset-checks@26.12.30",
-        "pkg:cargo/wbs-asset-ledger@26.12.30",
-        "pkg:cargo/wbs-audio-definition-model@26.12.30",
-        "pkg:cargo/wbs-audio-groups@26.12.30",
-        "pkg:cargo/wbs-audio-profile@26.12.30",
-        "pkg:cargo/wbs-audio-profiles@26.12.30",
-        "pkg:cargo/wbs-audio-proxies@26.12.30",
+        "pkg:cargo/wbs-asset-catalogue@26.12.31",
+        "pkg:cargo/wbs-asset-checks@26.12.31",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-audio-definition-model@26.12.31",
+        "pkg:cargo/wbs-audio-groups@26.12.31",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
+        "pkg:cargo/wbs-audio-profiles@26.12.31",
+        "pkg:cargo/wbs-audio-proxies@26.12.31",
         "pkg:cargo/wbs-bchain@26.12.30",
         "pkg:cargo/wbs-bcp008@26.12.30",
         "pkg:cargo/wbs-bluetooth@26.12.30",
-        "pkg:cargo/wbs-bpm@26.12.30",
-        "pkg:cargo/wbs-broadcast-log@26.12.30",
+        "pkg:cargo/wbs-bpm@26.12.31",
+        "pkg:cargo/wbs-broadcast-log@26.12.31",
         "pkg:cargo/wbs-browser@26.12.30",
         "pkg:cargo/wbs-c303@26.12.30",
         "pkg:cargo/wbs-captions@26.12.30",
         "pkg:cargo/wbs-carts@26.12.30",
-        "pkg:cargo/wbs-catalogue@26.12.30",
-        "pkg:cargo/wbs-cbc@26.12.30",
-        "pkg:cargo/wbs-changeover@26.12.30",
+        "pkg:cargo/wbs-catalogue@26.12.31",
+        "pkg:cargo/wbs-cbc@26.12.31",
+        "pkg:cargo/wbs-changeover@26.12.31",
         "pkg:cargo/wbs-cinema@26.12.30",
         "pkg:cargo/wbs-cld@26.12.30",
         "pkg:cargo/wbs-clocks@26.12.30",
@@ -30814,14 +30877,14 @@
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-computer@26.12.30",
         "pkg:cargo/wbs-coms@26.12.30",
-        "pkg:cargo/wbs-console1@26.12.30",
+        "pkg:cargo/wbs-console1@26.12.31",
         "pkg:cargo/wbs-crossover@26.12.13",
-        "pkg:cargo/wbs-cue-markers@26.12.30",
-        "pkg:cargo/wbs-daw@26.12.30",
-        "pkg:cargo/wbs-delivery-package@26.12.30",
-        "pkg:cargo/wbs-delivery@26.12.30",
-        "pkg:cargo/wbs-diagnostics@26.12.30",
-        "pkg:cargo/wbs-discovery@26.12.30",
+        "pkg:cargo/wbs-cue-markers@26.12.31",
+        "pkg:cargo/wbs-daw@26.12.31",
+        "pkg:cargo/wbs-delivery-package@26.12.31",
+        "pkg:cargo/wbs-delivery@26.12.31",
+        "pkg:cargo/wbs-diagnostics@26.12.31",
+        "pkg:cargo/wbs-discovery@26.12.31",
         "pkg:cargo/wbs-dist@26.12.30",
         "pkg:cargo/wbs-ember@26.12.30",
         "pkg:cargo/wbs-expander@26.12.13",
@@ -30836,23 +30899,23 @@
         "pkg:cargo/wbs-golden@26.12.22",
         "pkg:cargo/wbs-gpu@26.12.13",
         "pkg:cargo/wbs-graphic-eq@26.12.13",
-        "pkg:cargo/wbs-hardware@26.12.30",
+        "pkg:cargo/wbs-hardware@26.12.31",
         "pkg:cargo/wbs-headphones@26.12.30",
-        "pkg:cargo/wbs-hold-gate@26.12.30",
-        "pkg:cargo/wbs-import@26.12.30",
-        "pkg:cargo/wbs-ingest@26.12.30",
+        "pkg:cargo/wbs-hold-gate@26.12.31",
+        "pkg:cargo/wbs-import@26.12.31",
+        "pkg:cargo/wbs-ingest@26.12.31",
         "pkg:cargo/wbs-inserts@26.12.30",
-        "pkg:cargo/wbs-ipmxl@26.12.30",
+        "pkg:cargo/wbs-ipmxl@26.12.31",
         "pkg:cargo/wbs-is04@26.12.30",
-        "pkg:cargo/wbs-is05-writer@26.12.30",
+        "pkg:cargo/wbs-is05-writer@26.12.31",
         "pkg:cargo/wbs-is05@26.12.30",
         "pkg:cargo/wbs-is07@26.12.30",
         "pkg:cargo/wbs-is12@26.12.30",
-        "pkg:cargo/wbs-ledger@26.12.30",
+        "pkg:cargo/wbs-ledger@26.12.31",
         "pkg:cargo/wbs-leveler@26.12.13",
-        "pkg:cargo/wbs-listen@26.12.30",
+        "pkg:cargo/wbs-listen@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
-        "pkg:cargo/wbs-logic@26.12.30",
+        "pkg:cargo/wbs-logic@26.12.31",
         "pkg:cargo/wbs-loops@26.12.30",
         "pkg:cargo/wbs-ltc@26.12.30",
         "pkg:cargo/wbs-m402b@26.12.30",
@@ -30872,98 +30935,100 @@
         "pkg:cargo/wbs-midi@26.12.30",
         "pkg:cargo/wbs-mos@26.12.30",
         "pkg:cargo/wbs-multi-tap-echo@26.12.13",
-        "pkg:cargo/wbs-music-analysis@26.12.30",
-        "pkg:cargo/wbs-mxl-app@26.12.30",
+        "pkg:cargo/wbs-music-analysis@26.12.31",
+        "pkg:cargo/wbs-mxl-app@26.12.31",
         "pkg:cargo/wbs-mxl-explorer@26.12.30",
-        "pkg:cargo/wbs-mxl-sdk@26.12.30",
+        "pkg:cargo/wbs-mxl-sdk@26.12.31",
         "pkg:cargo/wbs-mxl@26.12.22",
         "pkg:cargo/wbs-ndi@26.12.30",
         "pkg:cargo/wbs-net@26.12.22",
         "pkg:cargo/wbs-nmos-model@26.12.22",
-        "pkg:cargo/wbs-nmos@26.12.30",
-        "pkg:cargo/wbs-ntp@26.12.30",
+        "pkg:cargo/wbs-nmos@26.12.31",
+        "pkg:cargo/wbs-ntp@26.12.31",
         "pkg:cargo/wbs-osc@26.12.30",
         "pkg:cargo/wbs-paging@26.12.30",
         "pkg:cargo/wbs-parametric-eq@26.12.13",
         "pkg:cargo/wbs-pass-proof@26.12.22",
-        "pkg:cargo/wbs-patchbay@26.12.30",
-        "pkg:cargo/wbs-phone@26.12.30",
-        "pkg:cargo/wbs-pipeline@26.12.30",
+        "pkg:cargo/wbs-patchbay@26.12.31",
+        "pkg:cargo/wbs-phone@26.12.31",
+        "pkg:cargo/wbs-pipeline@26.12.31",
         "pkg:cargo/wbs-pitch-shifter@26.12.13",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
         "pkg:cargo/wbs-pods@26.12.30",
         "pkg:cargo/wbs-premix@26.12.30",
         "pkg:cargo/wbs-programme@26.12.30",
-        "pkg:cargo/wbs-proxies@26.12.30",
-        "pkg:cargo/wbs-ptz@26.12.30",
+        "pkg:cargo/wbs-proxies@26.12.31",
+        "pkg:cargo/wbs-ptz@26.12.31",
         "pkg:cargo/wbs-rackio@26.12.22",
-        "pkg:cargo/wbs-racks@26.12.30",
-        "pkg:cargo/wbs-receivers@26.12.30",
-        "pkg:cargo/wbs-recording-player-app@26.12.30",
-        "pkg:cargo/wbs-recording-player@26.12.30",
+        "pkg:cargo/wbs-racks@26.12.31",
+        "pkg:cargo/wbs-receivers@26.12.31",
+        "pkg:cargo/wbs-recording-player-app@26.12.31",
+        "pkg:cargo/wbs-recording-player@26.12.31",
+        "pkg:cargo/wbs-redact@26.12.31",
         "pkg:cargo/wbs-rms-limiter@26.12.13",
-        "pkg:cargo/wbs-room-response@26.12.30",
-        "pkg:cargo/wbs-router@26.12.30",
+        "pkg:cargo/wbs-room-response@26.12.31",
+        "pkg:cargo/wbs-router@26.12.31",
         "pkg:cargo/wbs-rpc@26.12.30",
         "pkg:cargo/wbs-rta@26.12.13",
-        "pkg:cargo/wbs-sacn@26.12.30",
+        "pkg:cargo/wbs-sacn@26.12.31",
         "pkg:cargo/wbs-samples@26.12.22",
-        "pkg:cargo/wbs-scte35@26.12.30",
+        "pkg:cargo/wbs-scte35@26.12.31",
         "pkg:cargo/wbs-sdp@26.12.22",
-        "pkg:cargo/wbs-setup@26.12.30",
+        "pkg:cargo/wbs-setup@26.12.31",
+        "pkg:cargo/wbs-shows@26.12.31",
         "pkg:cargo/wbs-signal-presence@26.12.30",
-        "pkg:cargo/wbs-siteupdate@26.12.30",
-        "pkg:cargo/wbs-snapshot@26.12.30",
+        "pkg:cargo/wbs-siteupdate@26.12.31",
+        "pkg:cargo/wbs-snapshot@26.12.31",
         "pkg:cargo/wbs-snmp@26.12.30",
-        "pkg:cargo/wbs-spectrolith@26.12.30",
+        "pkg:cargo/wbs-spectrolith@26.12.31",
         "pkg:cargo/wbs-speech@26.12.30",
         "pkg:cargo/wbs-sprockets@26.12.30",
         "pkg:cargo/wbs-st2138@26.12.30",
         "pkg:cargo/wbs-stage@26.12.30",
         "pkg:cargo/wbs-statebase@26.12.30",
-        "pkg:cargo/wbs-storage-tiers@26.12.30",
+        "pkg:cargo/wbs-storage-tiers@26.12.31",
         "pkg:cargo/wbs-streamdeck@26.12.30",
         "pkg:cargo/wbs-sys@26.12.22",
         "pkg:cargo/wbs-tally@26.12.22",
-        "pkg:cargo/wbs-tap-inserts@26.12.30",
+        "pkg:cargo/wbs-tap-inserts@26.12.31",
         "pkg:cargo/wbs-telephone@26.12.22",
         "pkg:cargo/wbs-timer@26.12.30",
         "pkg:cargo/wbs-touchpanel@26.12.30",
         "pkg:cargo/wbs-transfer-function@26.12.13",
-        "pkg:cargo/wbs-transport-stream-receiver@26.12.30",
-        "pkg:cargo/wbs-transport-stream-sender@26.12.30",
-        "pkg:cargo/wbs-transport-stream@26.12.30",
-        "pkg:cargo/wbs-tsl@26.12.30",
+        "pkg:cargo/wbs-transport-stream-receiver@26.12.31",
+        "pkg:cargo/wbs-transport-stream-sender@26.12.31",
+        "pkg:cargo/wbs-transport-stream@26.12.31",
+        "pkg:cargo/wbs-tsl@26.12.31",
         "pkg:cargo/wbs-values@26.12.22",
         "pkg:cargo/wbs-variable-filter@26.12.13",
         "pkg:cargo/wbs-venues@26.12.30",
         "pkg:cargo/wbs-video-delay@26.12.28",
-        "pkg:cargo/wbs-virtual-clips@26.12.30",
-        "pkg:cargo/wbs-watermark-app@26.12.30",
+        "pkg:cargo/wbs-virtual-clips@26.12.31",
+        "pkg:cargo/wbs-watermark-app@26.12.31",
         "pkg:cargo/wbs-watermark@0.1.0",
         "pkg:cargo/wbs-wave@26.12.22",
         "pkg:cargo/wbs-webrtc@26.12.30",
-        "pkg:cargo/wbs-x-blackmagic@26.12.30",
-        "pkg:cargo/wbs-x-camera-follow@26.12.30",
-        "pkg:cargo/wbs-x-ccu@26.12.30",
-        "pkg:cargo/wbs-x-companions@26.12.30",
-        "pkg:cargo/wbs-x-conditioning@26.12.30",
-        "pkg:cargo/wbs-x-control-protocols@26.12.30",
-        "pkg:cargo/wbs-x-encode@26.12.30",
-        "pkg:cargo/wbs-x-gateways@26.12.30",
-        "pkg:cargo/wbs-x-gfx@26.12.30",
-        "pkg:cargo/wbs-x-lighting@26.12.30",
-        "pkg:cargo/wbs-x-meter-sacn@26.12.30",
-        "pkg:cargo/wbs-x-mv@26.12.30",
-        "pkg:cargo/wbs-x-player@26.12.30",
-        "pkg:cargo/wbs-x-replay@26.12.30",
-        "pkg:cargo/wbs-x-tally@26.12.30",
-        "pkg:cargo/wbs-x-tsig@26.12.30",
-        "pkg:cargo/wbs-x-vlc@26.12.30",
-        "pkg:cargo/wbs-x-vmeasure@26.12.30",
-        "pkg:cargo/wbs-x-vmix@26.12.30",
-        "pkg:cargo/wbs-x-vrouter@26.12.30",
+        "pkg:cargo/wbs-x-blackmagic@26.12.31",
+        "pkg:cargo/wbs-x-camera-follow@26.12.31",
+        "pkg:cargo/wbs-x-ccu@26.12.31",
+        "pkg:cargo/wbs-x-companions@26.12.31",
+        "pkg:cargo/wbs-x-conditioning@26.12.31",
+        "pkg:cargo/wbs-x-control-protocols@26.12.31",
+        "pkg:cargo/wbs-x-encode@26.12.31",
+        "pkg:cargo/wbs-x-gateways@26.12.31",
+        "pkg:cargo/wbs-x-gfx@26.12.31",
+        "pkg:cargo/wbs-x-lighting@26.12.31",
+        "pkg:cargo/wbs-x-meter-sacn@26.12.31",
+        "pkg:cargo/wbs-x-mv@26.12.31",
+        "pkg:cargo/wbs-x-player@26.12.31",
+        "pkg:cargo/wbs-x-replay@26.12.31",
+        "pkg:cargo/wbs-x-tally@26.12.31",
+        "pkg:cargo/wbs-x-tsig@26.12.31",
+        "pkg:cargo/wbs-x-vlc@26.12.31",
+        "pkg:cargo/wbs-x-vmeasure@26.12.31",
+        "pkg:cargo/wbs-x-vmix@26.12.31",
+        "pkg:cargo/wbs-x-vrouter@26.12.31",
         "pkg:cargo/web-sys@0.3.107",
         "pkg:cargo/webpki-roots@0.26.11",
         "pkg:cargo/webpki-roots@1.0.12",
@@ -31027,15 +31092,15 @@
         "pkg:github/WardBeckSystems/CM-14-RTA.WBSps.ca@dd9c937e7f41f21221ed4aa34d637500f7a5c0b4",
         "pkg:github/WardBeckSystems/CM-15-Transfer-Function.WBSps.ca@9113ff5b8e7eec0e6256b4bca2f341711fef8264",
         "pkg:github/WardBeckSystems/CM444-Computer.WBSps.ca@9f0516ec0751f55400d7b2e3acad970deb72a77d",
-        "pkg:github/WardBeckSystems/E9000-Ember-Plus.WBSps.ca@1a7ba08edfd017bafac0a9082e0571b65eae3d32",
+        "pkg:github/WardBeckSystems/E9000-Ember-Plus.WBSps.ca@6f6e08e4c3960eaaca4129db9584d8af1cd18bd8",
         "pkg:github/WardBeckSystems/ENGINE.PLACE.WBSps.ca@051677a833421e2679820e7a127859e4f7557f7b",
-        "pkg:github/WardBeckSystems/M10540-MOS.WBSps.ca@27c8bf38e8bfd6ef67079c5bddd96ec01ee6c5e5",
+        "pkg:github/WardBeckSystems/M10540-MOS.WBSps.ca@66b252ef09ae9b9b6fd4a1e9845c505ef1cff199",
         "pkg:github/WardBeckSystems/M161-SNMP.WBSps.ca@6e2dd2bb192113abc07e1309bda03dbd1626707c",
         "pkg:github/WardBeckSystems/M401F-Feedback-Suppressor.WBSps.ca@516676bfa511e295b10ff23874aceee34fe5dee6",
         "pkg:github/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca@ddbe21cb3e7bb40595a947abb07be476d89fc3c6",
         "pkg:github/WardBeckSystems/M404F-FIR-Filter.WBSps.ca@97eed942a351b6a3b3d0ff6885bb8fd4fbc89bcf",
         "pkg:github/WardBeckSystems/M406L-Leveler.WBSps.ca@7e43f4742566542a17642c488a26c24455275584",
-        "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@fc46712e0cbedfcb21859c34f6988a1c2c25002c",
+        "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@67ddbcdfcd65fe94957c7aa87025527cfe893c97",
         "pkg:github/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca@66a8ff1ce9b1b56630aa83279fb9024d52b6cfbb",
         "pkg:github/WardBeckSystems/M418-Crossover.WBSps.ca@689d89cd2e190c7edaf97498631f38d330b89ba9",
         "pkg:github/WardBeckSystems/M419-Cinema-Processor.WBSps.ca@bb156a58057542af462439f6889b5426066ca9f7",
@@ -31046,9 +31111,9 @@
         "pkg:github/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca@1adca6abcf7bca29ce2674dad42866ecb885e100",
         "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@680f93808f1039a9781f0399d836e82abcd32efc",
         "pkg:github/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca@8e659f3c047f57b7ecb8ec682ddc33098a34e7ae",
-        "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@139073c9a0fb16aeee0ad9caf14240f4b8db8072",
+        "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@8bdb5976afdcb5aa97294ba67d6f8961a08f01c8",
         "pkg:github/WardBeckSystems/M437-Loudness.WBSps.ca@bc099f73d8ab610849c610873c62fc14c6775a9d",
-        "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@313c71015d5ba6b004b66ff214bc01508adf1ff1",
+        "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@a0c059e065b8940ae68ddb32e02e5def739135db",
         "pkg:github/WardBeckSystems/M452S-Generators.WBSps.ca@c01c6645b339f87076e6357ca4c174f615308bb4",
         "pkg:github/WardBeckSystems/M457-PreMix.WBSps.ca@393650ff4597a477bab027596934cd294c9d2e70",
         "pkg:github/WardBeckSystems/M458S-Signal-Presence.WBSps.ca@ccfaba450253ddb137e659740716f5b4ff835d6c",
@@ -31058,12 +31123,12 @@
         "pkg:github/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca@969ad51d63a1bb4744940cd64955c03a0ee5480c",
         "pkg:github/WardBeckSystems/M467E-Expander.WBSps.ca@699df7760fb685dfb202808f4b939c6c75dc458f",
         "pkg:github/WardBeckSystems/M468S-Channel-Shuffler.WBSps.ca@5d88c05994fe7688e8666931d2bd4471d5ade20d",
-        "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@06021ad6e838b909966dfd4e58dc051e82c64e3f",
-        "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@83ff5f4a2bf57aa3e56152ca41f19018088cd930",
+        "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@263e7c68c82534b92ba060d01b50a2e658e8897f",
+        "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@ae2431796506a4ae161819128fa8578596925097",
         "pkg:github/WardBeckSystems/M490W-Browser.WBSps.ca@621b31726f9cc8aeb7270cde8591ea1cc8259e86",
-        "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@e10bbdd7753a5964cfd77ad006fc01f731d308f3",
-        "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@1a36ba6bc30de53ffa42d77b8bff983e8aedf03b",
-        "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@cb90f31ec9821ffdff678484d117f89ea72c423e",
+        "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@4e4ec6cb5be52ff3d08510e1cfca894a471a1ece",
+        "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@93b1f360fbf26d82091d7db07b37df07fd0de1d2",
+        "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@bc733d1776f92eeec9f109ba78c87cfc2c82bb15",
         "pkg:github/WardBeckSystems/M5204-Touch-Panel-Builder.WBSps.ca@471f73487aeffa7b43e3d691a5c8fb602b377f98",
         "pkg:github/WardBeckSystems/M605N-Distribution.WBSps.ca@00e0b584fba0bd9526bb05de2190edee8fc4f892",
         "pkg:github/WardBeckSystems/M718P-Paging-Router.WBSps.ca@f92674e84e19956fa349cbf70e6cd2195a35bd6e",
@@ -31082,13 +31147,13 @@
         "pkg:github/WardBeckSystems/N705-NMOS-IS-05.WBSps.ca@1f7348ba164afa634fb01732240f1b2ca29b34bb",
         "pkg:github/WardBeckSystems/N708-NMOS-BCP-008.WBSps.ca@39fe0966349e1120b9978d01c564a72aeabd9723",
         "pkg:github/WardBeckSystems/N9012-NMOS-IS-04.WBSps.ca@19a3dc854b3e165a57d552acf0111a98f0a02df1",
-        "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@1cc9aa3479020fef3bcfeebfde26d5a37042080c",
+        "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@82284d739f894c9df16f112f0570f892ea22892b",
         "pkg:github/WardBeckSystems/N9014-NMOS-IS-12.WBSps.ca@bb32db2fb69daf2e56afc7959e0caf9654223204",
         "pkg:github/WardBeckSystems/P160-AutoFader.WBSps.ca@0565b7cf00142e532133f666490e11c2137c1b00",
         "pkg:github/WardBeckSystems/PL800-Loop-Player.WBSps.ca@8c2a458466b001fa69af05e95dabcbe699c61846",
         "pkg:github/WardBeckSystems/PLACE.STAGE.WBSps.ca@d39e55b281af7c1fe40dc31cdf608d0175f2e340",
-        "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@23e1bcf0d4fd424c5a6c787eb4615d4fef5949de",
-        "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@4f520f7973f978159f8704a9a5ad310194777f3c",
+        "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@90be4d5beaac0c90465847d2068218dd5e1ce9c5",
+        "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@34f54f50030fcf87512c8ad284adb728ca8b33a9",
         "pkg:github/WardBeckSystems/Ward-Beck-Watermark@ab9287390b6037a1122f63571b2cc0648390a321",
         "pkg:github/WardBeckSystems/X700-MXL-Explorer.WBSps.ca@bb17ff666db977f3cc302609df5b2fa96cc3ec63",
         "pkg:github/cbcrc/mxl-hands-on@e437053d3e6c067f8538917f3b163b7588563042",
