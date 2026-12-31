@@ -48,6 +48,16 @@ fn profile_folder() -> PathBuf {
     wbs_audio_profile::profile_folder(&wbs_log::log_path())
 }
 
+/// Writes into the asset ledger that the audio of a recording is given to a player
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#154). A ledger that refuses is told in the log, and the player plays.
+fn note_audition(identifier: Uuid) {
+    use wbs_asset_ledger::{ActorKind, Entry, Event};
+    let entry = Entry { code: Some("audition".into()), ..Entry::new(Event::Accessed, identifier, ActorKind::Person, "recording-player") };
+    if let Err(error) = wbs_asset_ledger::shared().record(&entry) {
+        wbs_log::warn("recording-player", &format!("the asset ledger did not take the audition of {identifier}: {error}"));
+    }
+}
+
 /// Asks SPROCKETS where a recording is.
 ///
 /// Why by its route: a plugin does not depend on another one, and SPROCKETS runs in another process.
@@ -55,7 +65,11 @@ fn locate(identifier: Uuid) -> Result<Vec<PathBuf>, String> {
     match wbs_plugin::route_get("/api/sprockets/asset", &format!("uuid={identifier}")) {
         Some(Ok(Reply::Json(200, body))) => {
             let answer: Value = serde_json::from_slice(&body).map_err(|error| format!("the answer of SPROCKETS cannot be read: {error}"))?;
-            Ok(answer["files"].as_array().into_iter().flatten().filter_map(|file| file["path"].as_str().map(PathBuf::from)).collect())
+            let files: Vec<PathBuf> = answer["files"].as_array().into_iter().flatten().filter_map(|file| file["path"].as_str().map(PathBuf::from)).collect();
+            if !files.is_empty() {
+                note_audition(identifier);
+            }
+            Ok(files)
         }
         Some(Err(reason)) => Err(format!("SPROCKETS could not look for it: {reason}")),
         _ => Err("SPROCKETS, which finds the recordings, does not answer".into()),

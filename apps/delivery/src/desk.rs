@@ -84,6 +84,18 @@ fn lock<Value>(mutex: &Mutex<Value>) -> MutexGuard<'_, Value> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Writes into the asset ledger each recording that a package was made from, with the package as the other asset
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#154). A ledger that refuses is told in the log: the package is made.
+pub(crate) fn note_delivery(package: Uuid, sources: std::collections::BTreeSet<Uuid>) {
+    use wbs_asset_ledger::{ActorKind, Entry, Event};
+    for source in sources {
+        let entry = Entry { code: Some("delivery-package".into()), related: Some(package), ..Entry::new(Event::Exported, source, ActorKind::Person, "delivery") };
+        if let Err(error) = wbs_asset_ledger::shared().record(&entry) {
+            wbs_log::warn("delivery", &format!("the asset ledger did not take the delivery of {source}: {error}"));
+        }
+    }
+}
+
 /// Gives the state and the result of a job for the status.
 fn outcome_of(result: Result<Delivered, Failure>) -> (&'static str, Value) {
     match result {
@@ -225,6 +237,9 @@ impl Desk {
         // A damaged file must not end the thread, and with it every delivery after it.
         let result = wbs_common::guard(|| self.depot()?.deliver(&request, self.profiles().map_err(Failure::Refused)?, recordings, &stopped));
         let result = result.unwrap_or_else(|| Err(Failure::Failed("the program failed on this delivery".into())));
+        if let Ok(Delivered { manifest, .. }) = &result {
+            note_delivery(manifest.uuid, manifest.files.iter().flat_map(|file| file.sources.iter().map(|source| source.uuid)).collect());
+        }
         let (state, value) = outcome_of(result);
         // No title: it can have a name in it.
         wbs_log::information("delivery", &format!("job {number}: {state} {}", value["uuid"].as_str().unwrap_or_default()));

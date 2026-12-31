@@ -8,6 +8,7 @@
 //!   list of whole paths with `:` between them (`;` on Windows). Why not over the network: then who can reach the Tap could
 //!   read every folder of the computer. Without them every import is refused.
 //! - The gate checks (utils/asset-checks), the profiling and the catalogue join in `Desk::from_environment` (wbs_ingest::Hooks).
+//! - Each file that came in, and each one that left the quarantine, is an entry of the asset ledger (trail.rs).
 //!
 //! ```text
 //! GET  /api/import                 the folders, the stores and the jobs
@@ -26,5 +27,6 @@ mod job;
 mod plugin;
 #[cfg(test)]
 mod tests;
+mod trail;
 
 pub use plugin::plug;

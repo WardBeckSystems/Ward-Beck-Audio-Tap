@@ -5289,6 +5289,7 @@ version = "26.12.31"
 dependencies = [
  "serde_json",
  "uuid",
+ "wbs-asset-ledger",
  "wbs-audio-profile",
  "wbs-common",
  "wbs-delivery-package",
@@ -5506,6 +5507,7 @@ dependencies = [
  "serde_json",
  "uuid",
  "wbs-asset-checks",
+ "wbs-asset-ledger",
  "wbs-common",
  "wbs-hold-gate",
  "wbs-ingest",
@@ -6249,6 +6251,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+ "wbs-asset-ledger",
  "wbs-audio-profile",
  "wbs-common",
  "wbs-log",

@@ -19,6 +19,13 @@ impl Place {
         Place::with_gate(Box::new(wbs_asset_checks::Checks::default()))
     }
 
+    /// A place whose imports go into the asset ledger, as in the running Tap.
+    fn with_ledger() -> Place {
+        let mut place = Place::new();
+        place.desk = Desk::new(Allowed::new(vec![place.folder.join("card")], vec![place.folder.join("store")]), Hooks { guard: Some(Box::new(crate::desk::Holds)), gates: vec![Box::new(wbs_asset_checks::Checks::default())], followers: vec![Box::new(crate::trail::Trail)] }, 0);
+        place
+    }
+
     fn with_gate(gate: Box<dyn Gate>) -> Place {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("wbs-import-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
@@ -191,7 +198,7 @@ impl wbs_plugin::Plugin for Catalogue {
 /// A file with a wrong value goes to the quarantine. A person takes it out, and the record says who and why.
 #[test]
 fn a_rejected_file_comes_in_with_an_override() {
-    let place = Place::new();
+    let place = Place::with_ledger();
     let rate = 47_952u32.to_le_bytes();
     let mut bytes = wave(1);
     let at = bytes.windows(4).position(|window| window == 48_000u32.to_le_bytes()).unwrap();
@@ -228,6 +235,12 @@ fn a_rejected_file_comes_in_with_an_override() {
     assert_eq!((&result["outcome"], &result["overrides"][0]["by"], &result["overrides"][0]["why"]), (&json!("imported"), &json!("Editor"), &json!("wanted")));
     assert!(place.folder.join("store/slow.wav").is_file());
     assert_eq!(place.desk.quarantine(), json!({"quarantine": [], "closed": []}));
+    // The asset ledger has both, with no name and no reason (WardBeckSystems/WBSps.ca-Site-building-tools#154).
+    let asset = Uuid::parse_str(result["uuid"].as_str().unwrap()).unwrap();
+    let entries: Vec<Value> = wbs_asset_ledger::shared().history(asset, None, 10).unwrap().lines.iter().rev().map(|line| line.entry.clone()).collect();
+    let told: Vec<(&Value, &Value)> = entries.iter().map(|entry| (&entry["event"], &entry["code"])).collect();
+    assert_eq!(told, [(&json!("ingested"), &json!("quarantined")), (&json!("override"), &json!("quarantine"))], "{entries:?}");
+    assert!(!format!("{entries:?}").contains("Editor") && !format!("{entries:?}").contains("wanted"), "{entries:?}");
 }
 
 #[test]
@@ -278,4 +291,21 @@ fn the_results_of_one_job_have_a_limit() {
     (0..3000).for_each(|_| job.note("a.wav", &Err(wbs_ingest::Failure::Failed("no such file".into()))));
     let status = job.json();
     assert_eq!((status["results"].as_array().unwrap().len(), &status["counts"]["failed"]), (1000, &json!(3000)));
+}
+
+/// Each file that comes in is in the asset ledger (WardBeckSystems/WBSps.ca-Site-building-tools#154). The override is in the
+/// test of the quarantine.
+#[test]
+fn an_import_is_in_the_asset_ledger() {
+    let place = Place::with_ledger();
+    place.put("good.wav", 7);
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let asset = Uuid::parse_str(place.desk.status()["jobs"][0]["results"][0]["uuid"].as_str().unwrap()).unwrap();
+    let ledger = wbs_asset_ledger::shared();
+    let entries: Vec<Value> = ledger.history(asset, None, 10).unwrap().lines.iter().map(|line| line.entry.clone()).collect();
+    assert_eq!((entries.len(), &entries[0]["event"], &entries[0]["code"], &entries[0]["actor"]), (1, &json!("ingested"), &json!("imported"), &json!({"kind": "person", "program": "import"})), "{entries:?}");
+    assert_eq!(entries[0]["place"], json!(wbs_asset_ledger::place_of(&place.folder.join("store/good.wav"))));
+    assert!(entries[0]["audio_sha256"].is_string());
+    assert!(ledger.chain.verify(&[]).unwrap().intact);
 }

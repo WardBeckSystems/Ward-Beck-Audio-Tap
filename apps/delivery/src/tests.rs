@@ -111,3 +111,18 @@ fn without_the_other_plugins_the_reason_is_told() {
     assert!(TapRecordings.files(identifier).unwrap_err().contains("SPROCKETS does not answer"));
     assert!(TapRecordings.document(identifier, &[]).unwrap_err().contains("catalogue does not answer"));
 }
+
+/// Each recording that a package was made from is in the asset ledger, one time, with the package
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#154).
+#[test]
+fn a_delivery_is_in_the_asset_ledger_for_each_recording_in_it() {
+    let asset = |number: u128| uuid::Uuid::from_u128(0x0195d3a0_0000_7000_8000_0000000000b0 + number);
+    crate::desk::note_delivery(asset(0), [asset(1), asset(2), asset(1)].into_iter().collect());
+    let ledger = wbs_asset_ledger::shared();
+    for source in [asset(1), asset(2)] {
+        let lines = ledger.history(source, None, 10).unwrap().lines;
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].entry, json!({"event": "exported", "asset": source, "actor": {"kind": "person", "program": "delivery"}, "related": asset(0), "code": "delivery-package"}));
+    }
+    assert!(ledger.history(asset(0), None, 10).unwrap().lines.is_empty() && ledger.chain.verify(&[]).unwrap().intact);
+}

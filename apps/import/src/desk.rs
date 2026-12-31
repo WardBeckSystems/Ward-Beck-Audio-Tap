@@ -116,7 +116,7 @@ impl Desk {
     /// the catalogue (#140) go into the `Hooks` here.
     pub fn from_environment() -> Desk {
         let folders = |name: &str| std::env::var_os(name).map(|list| std::env::split_paths(&list).filter(|folder| !folder.as_os_str().is_empty()).collect()).unwrap_or_default();
-        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], ..Hooks::default() };
+        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], followers: vec![Box::new(crate::trail::Trail)] };
         Desk::new(Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES")), hooks, RESERVE_BYTES)
     }
 

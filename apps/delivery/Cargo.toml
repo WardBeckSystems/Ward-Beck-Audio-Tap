@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 uuid = "1"
+# a delivery is an entry of the asset ledger for each recording in it
+wbs-asset-ledger.workspace = true
 wbs-audio-profile.workspace = true
 wbs-common.workspace = true
 wbs-delivery-package.workspace = true
