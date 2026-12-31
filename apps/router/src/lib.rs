@@ -138,6 +138,9 @@ pub fn output_flow_id(destination: usize) -> String {
 const GAIN_LOWEST: f64 = -96.0;
 const GAIN_HIGHEST: f64 = 20.0;
 
+/// The most inputs of one destination. Why: each input is a reader, and each look at the list goes over all of them.
+const MOST_INPUTS: usize = 256;
+
 /// The route and the state of one destination: its inputs, label, gain, width, levels and error.
 /// Why: the POST writes the route; the worker writes the width, the levels and the error.
 #[derive(Clone, Default)]
@@ -264,6 +267,9 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         return Err(format!("out: 1 … {DESTINATIONS}"));
     }
     {
+        if fields.get("inputs").and_then(Value::as_array).is_some_and(|list| list.len() > MOST_INPUTS) {
+            return Err(format!("inputs: at most {MOST_INPUTS}"));
+        }
         // One change at a time. Why: two changes checked together could close a loop that neither of them sees.
         static CHANGE: Mutex<()> = Mutex::new(());
         let _change = lock(&CHANGE);
@@ -275,6 +281,9 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
             no_loop(destination, flow)?;
         }
         // Checked before anything changes. Why: a refused request changes nothing.
+        if switched_on.is_some_and(|flow| routed.len() >= MOST_INPUTS && !routed.iter().any(|input| input == flow)) {
+            return Err(format!("inputs: at most {MOST_INPUTS}"));
+        }
         let gain = match fields.get("gain_decibels") {
             Some(value) => Some(value.as_f64().filter(|decibels| (GAIN_LOWEST..=GAIN_HIGHEST).contains(decibels)).ok_or(format!("gain_decibels: {GAIN_LOWEST} … {GAIN_HIGHEST}"))?),
             None => None,
@@ -391,6 +400,20 @@ mod tests {
         assert_eq!(lock(router()).outputs[DESTINATIONS - 1].inputs, ["wbs-faders-gins-8"]);
         fields.insert("ins_sg".into(), json!(9));
         assert!(post(&fields).is_err());
+    }
+
+    /// Checks that a destination takes no list without end, and that a refused request changes nothing.
+    #[test]
+    fn a_destination_has_a_limit_of_inputs() {
+        let flows: Vec<String> = (0..MOST_INPUTS + 1).map(|number| format!("wbs-test-{number}")).collect();
+        let send = |body: Value| post(body.as_object().unwrap());
+        assert!(send(json!({"out": 9, "inputs": flows})).is_err());
+        send(json!({"out": 9, "inputs": flows[1..]})).unwrap();
+        assert!(send(json!({"out": 9, "flow": flows[0], "gain_decibels": -3})).is_err());
+        let kept = { let state = lock(router()); (state.outputs[8].inputs.len(), state.outputs[8].gain_decibels) };
+        assert_eq!(kept, (MOST_INPUTS, 0.0));
+        assert!(send(json!({"out": 9, "flow": flows[1]})).is_ok(), "one that is there");
+        send(json!({"out": 9, "inputs": []})).unwrap();
     }
 
     /// Checks that a gain is set, shown and held to its range (XTM#247: the SA141's programme gain).
