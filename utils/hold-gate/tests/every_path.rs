@@ -47,6 +47,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("SUB MODULE - core/utils/sdp/src/files.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/aes67/src/remembered.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/catalogue/src/unregistered.rs", ItsOwn, "its own unfinished record `<name>.json` beside a file with no UUID; the rename never goes over a file"),
+    ("utils/asset-catalogue/src/migrations.rs", NoRecording, "its own older copies of the database, made before a migration: the newest three stay"),
     ("apps/import/src/watch.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/as-run/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/catalogue/src/takes.rs", NoRecording, "the imported list of sound categories"),
