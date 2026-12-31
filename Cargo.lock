@@ -4555,6 +4555,7 @@ dependencies = [
  "wbs-coms",
  "wbs-console1",
  "wbs-daw",
+ "wbs-delivery",
  "wbs-diagnostics",
  "wbs-discovery",
  "wbs-dist",
@@ -5183,6 +5184,35 @@ dependencies = [
  "serde_json",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-delivery"
+version = "26.12.30"
+dependencies = [
+ "serde_json",
+ "uuid",
+ "wbs-audio-profile",
+ "wbs-common",
+ "wbs-delivery-package",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-delivery-package"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+ "wbs-asset-checks",
+ "wbs-audio-definition-model",
+ "wbs-audio-profile",
+ "wbs-ingest",
+ "wbs-virtual-clips",
 ]
 
 [[package]]

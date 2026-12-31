@@ -29,8 +29,8 @@ tally = "is07"
 # IS-12 servers, ST 2138, Ember+, RPC, OSC, SNMP), the MXL rings and AES67 transmitters of the engine, the PipeWire sinks of
 # the patchbay, a USB device (STREAM DECK, MIDI), the Bluetooth adapter or an sACN (streaming Architecture for Control
 # Networks) stream (one source identifier: the old process's "stream terminated" would end the new one's stream,
-# Ward-Beck-Audio-Tap#120) or the lock of an asset store (IMPORT). Two at once would fight; a request to them waits for the new one (a second or two).
-stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "aes70", "is07", "is12", "st2138", "snmp", "ember", "mos", "meter-sacn", "lighting", "import"]
+# Ward-Beck-Audio-Tap#120) or the lock of an asset store (IMPORT) or of the folder of the deliveries (DELIVERY). Two at once would fight; a request to them waits for the new one (a second or two).
+stop_first = ["engine", "patchbay", "hardware", "discovery", "bluetooth", "streamdeck", "midi", "rpc", "osc", "aes70", "is07", "is12", "st2138", "snmp", "ember", "mos", "meter-sacn", "lighting", "import", "delivery"]
 # `lazy` names worker lines (or worker processes) that the supervisor does not start at boot: the plugin that owns
 # them asks for one (wbs_plugin::process::wake_worker → /__rack/wake) at its first use; from then on it runs and is
 # restarted as any other. WBS_LAZY_RACKS=0 starts them all at boot as before.
@@ -227,3 +227,6 @@ import = ["wbs-import"]
 # ASSET LEDGER: the record of what happened to each recording, and the scrubber that reads them again: a process of its own,
 # so that the disk work is away from the audio (WBSps.ca-Site-building-tools#154). Appended, as above.
 ledger = ["wbs-ledger"]
+# DELIVERY: files for a receiver, rendered to a declared profile, checked, in one folder with a manifest: a process of its own,
+# so that the disk work is away from the audio (WBSps.ca-Site-building-tools#159). Appended, as above.
+delivery = ["wbs-delivery"]

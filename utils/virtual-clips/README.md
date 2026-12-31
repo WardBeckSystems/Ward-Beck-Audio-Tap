@@ -4,8 +4,8 @@ A virtual clip is a record of pointers into recordings: which recording, from wh
 fades, crossfades and gaps, and in what order. No audio is copied
 ([WBSps.ca-Site-building-tools#160](https://github.com/WardBeckSystems/WBSps.ca-Site-building-tools/issues/160)).
 
-This crate has the record, its checks and a renderer. It opens no file and knows no path. Nothing in the running Tap
-uses it yet.
+This crate has the record, its checks and a renderer. It opens no file and knows no path. The delivery
+packages use it ([utils/delivery-package](../delivery-package/README.md)).
 
 ## The record
 

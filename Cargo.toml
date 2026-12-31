@@ -139,6 +139,8 @@ wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 # what happened to each recording, in a hash-chained record, and the scrubber that finds changed audio
 # (WBSps.ca-Site-building-tools#154)
 wbs-asset-ledger = { path = "utils/asset-ledger" }
+# delivery packages: files rendered to a declared profile, checked, with a manifest (Site-building-tools #159)
+wbs-delivery-package = { path = "utils/delivery-package" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
@@ -242,6 +244,8 @@ wbs-catalogue = { path = "apps/catalogue" }
 wbs-import = { path = "apps/import" }
 # the routes of the asset ledger, and the thread that scrubs the recordings (WBSps.ca-Site-building-tools#154)
 wbs-ledger = { path = "apps/ledger" }
+# the routes and the worker of the delivery packages (Site-building-tools #159)
+wbs-delivery = { path = "apps/delivery" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }
