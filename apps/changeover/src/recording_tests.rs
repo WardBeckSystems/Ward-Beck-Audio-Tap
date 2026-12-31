@@ -56,11 +56,11 @@ impl Studio {
 
     pub(super) fn settle(&mut self) {
         for _look in 0..4 {
-            self.worker.pass(TestClock::now());
+            self.worker.pass_at(TestClock::now());
             self.look();
             self.recording.follow();
         }
-        self.worker.pass(TestClock::now());
+        self.worker.pass_at(TestClock::now());
         self.recording.take();
     }
 
@@ -86,7 +86,7 @@ impl Studio {
     pub(super) fn run(&mut self, passes: usize) {
         for _pass in 0..passes {
             self.feed();
-            self.worker.pass(TestClock::now());
+            self.worker.pass_at(TestClock::now());
             self.look();
             self.recording.take();
         }

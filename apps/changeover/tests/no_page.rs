@@ -48,7 +48,7 @@ fn run(worker: &mut Worker, at: &mut Instant, milliseconds: u64, writers: &[&Mxl
             wbs_mxl::write_planar(writer, &[tone.clone(), tone.clone()]);
         }
         *at += Duration::from_millis(10);
-        worker.pass(*at);
+        worker.pass_at(*at);
         worker.look(*at); // the opener thread of the test
     }
 }
