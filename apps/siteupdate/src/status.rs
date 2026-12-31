@@ -157,21 +157,30 @@ fn download(url: &str, to: &std::path::Path) -> Result<(), String> {
 }
 
 /// Downloads `site.zip.sig`, at most one byte more than a signature. Why: the check of the signature needs it.
-fn download_signature(url: Option<&str>) -> Result<Vec<u8>, String> {
-    let response = release::agent(release::CHECK_TIMEOUT).get(url.ok_or("the release carries no signed site")?).call().map_err(|error| error.to_string())?;
+fn download_signature(url: &str) -> Result<Vec<u8>, String> {
+    let response = release::agent(release::CHECK_TIMEOUT).get(url).call().map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), signature::SIGNATURE_BYTES as u64 + 1), &mut bytes).map_err(|error| error.to_string())?;
     Ok(bytes)
 }
 
-/// The update after the user's OK: download, verify, unpack, swap, repoint. Err keeps `site/`.
+/// The update after the user's OK, with the key of this Tap. Err keeps `site/`.
 /// Why: `update_now` runs it on its own thread.
 fn update(release: &Release) -> Result<(), String> {
     let site = wbs_common::site::current().ok_or("no site")?;
-    let work = swap::work(&site);
-    let public_key = signature::public_key()?;
+    replace(&site, release, &signature::public_key()?)?;
+    if !wbs_common::site::repoint(&site) {
+        return Err("the new site has no index.html".into());
+    }
+    Ok(())
+}
+
+/// Downloads the site of `release`, verifies it with `public_key`, and puts it in the place of `site`.
+/// Why apart from `update`: the tests give their own folder, release and key.
+fn replace(site: &std::path::Path, release: &Release, public_key: &[u8; 32]) -> Result<(), String> {
+    let work = swap::work(site);
     set_state("downloading", None);
-    let signature_bytes = public_key.map(|_| download_signature(release.signature_url.as_deref())).transpose()?;
+    let signature = download_signature(&release.signature_url)?;
     let sum = download(&release.zip_url, &work.zip).and_then(|_| {
         release::agent(release::CHECK_TIMEOUT).get(&release.sum_url).call().map_err(|error| error.to_string())?.into_string().map_err(|error| error.to_string())
     });
@@ -180,12 +189,7 @@ fn update(release: &Release) -> Result<(), String> {
         return sum.map(|_| ());
     };
     set_state("verifying", None);
-    let signed = signature_bytes.as_deref().zip(public_key.as_ref()).map(|(signature, public_key)| swap::Signed { signature, public_key });
-    swap::install(&site, &sum, signed, &release.version, || set_state("swapping", None))?;
-    if !wbs_common::site::repoint(&site) {
-        return Err("the new site has no index.html".into());
-    }
-    Ok(())
+    swap::install(site, &sum, swap::Signed { signature: &signature, public_key }, &release.version, || set_state("swapping", None))
 }
 
 /// Starts the update on its own thread, when a newer site is known and no update runs. Gives the state JSON.
@@ -222,6 +226,9 @@ pub fn rollback() -> Result<Value, String> {
     set_state("done", None);
     Ok(json())
 }
+
+#[cfg(test)]
+mod download_tests;
 
 #[cfg(test)]
 mod tests {

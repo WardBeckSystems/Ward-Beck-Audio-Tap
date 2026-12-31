@@ -25,8 +25,7 @@ pub struct Release {
     pub tag: String,
     pub zip_url: String,
     pub sum_url: String,
-    /// `site.zip.sig`, when the release has one
-    pub signature_url: Option<String>,
+    pub signature_url: String,
     /// the release page
     pub notes_url: String,
 }
@@ -52,7 +51,7 @@ pub fn api_url(channel: Channel) -> String {
 
 /// Finds site.zip, site.zip.sha256 and site-version.json in the API answer of a release. None when one is missing
 /// (an older release, from before the site assets). Why: the check needs all three. `site.zip.sig` is noted when
-/// it is there; `fetch` needs it when this Tap has a key.
+/// it is there; `read` refuses a release without it.
 pub fn assets(release: &Value) -> Option<Assets> {
     let list = release["assets"].as_array()?;
     let url = |name: &str| {
@@ -73,20 +72,23 @@ pub fn agent(timeout: Duration) -> ureq::Agent {
     ureq::AgentBuilder::new().timeout_connect(CHECK_TIMEOUT).timeout(timeout).user_agent(concat!("ward-beck-audio-tap/", env!("CARGO_PKG_VERSION"))).build()
 }
 
-/// Reads the release of `channel` and the site version it carries. Err offline, on a release with no site, or
-/// on any other fault. Why: the daily check compares it with the site of this Tap.
+/// Reads the release of `channel`. Why: the daily check compares it with the site of this Tap.
 pub fn fetch(channel: Channel) -> Result<Release, String> {
+    read(&api_url(channel))
+}
+
+/// Reads the release at `address` and the site version it carries. Err offline, on a release with no site or no signature,
+/// or on any other fault. Why apart from `fetch`: the tests give a release of their own.
+pub fn read(address: &str) -> Result<Release, String> {
     let http_agent = agent(CHECK_TIMEOUT);
     let get = |url: &str| -> Result<Value, String> {
         let response = http_agent.get(url).set("Accept", "application/vnd.github+json").call().map_err(|error| error.to_string())?;
         serde_json::from_str(&response.into_string().map_err(|error| error.to_string())?).map_err(|error| error.to_string())
     };
-    let assets = assets(&get(&api_url(channel))?).ok_or("the release carries no site")?;
-    if crate::signature::public_key()?.is_some() && assets.signature_url.is_none() {
-        return Err("the release carries no signed site".into());
-    }
+    let assets = assets(&get(address)?).ok_or("the release carries no site")?;
+    let signature_url = assets.signature_url.ok_or("the release carries no signed site")?;
     let version = wbs_common::site::parse_version(&get(&assets.version_url)?.to_string()).and_then(|parsed| parsed.xtm_version).ok_or("site-version.json names no xtm_version")?;
-    Ok(Release { version, tag: assets.tag, zip_url: assets.zip_url, sum_url: assets.sum_url, signature_url: assets.signature_url, notes_url: assets.notes_url })
+    Ok(Release { version, tag: assets.tag, zip_url: assets.zip_url, sum_url: assets.sum_url, signature_url, notes_url: assets.notes_url })
 }
 
 #[cfg(test)]

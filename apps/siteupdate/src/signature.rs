@@ -15,26 +15,26 @@ const PUBLIC_KEY_FILE: &str = include_str!("../site-signing-key.pub");
 /// The size of an Ed25519 signature. Why: the download of `site.zip.sig` reads no more than it needs.
 pub const SIGNATURE_BYTES: usize = 64;
 
-/// Gives the key in the text of the key file: None when it names none (only comments and empty lines). Err on a
-/// line that is not one key. Why: a key that is typed wrong must not turn the check off.
-pub fn parse_public_key(text: &str) -> Result<Option<[u8; 32]>, String> {
+/// Gives the key in the text of the key file. Err when it names none (only comments and empty lines) or a line is not one
+/// key. Why: a key that is lost or typed wrong must not turn the check off.
+pub fn parse_public_key(text: &str) -> Result<[u8; 32], String> {
     let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
     let bad = || "site-signing-key.pub does not hold one key of 64 hexadecimal characters".to_string();
     match lines[..] {
-        [] => Ok(None),
+        [] => Err("this Tap was built with no key in site-signing-key.pub: it cannot tell who made a site".into()),
         [line] if line.len() == 64 && line.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
             let mut key = [0u8; 32];
             for (position, byte) in key.iter_mut().enumerate() {
                 *byte = u8::from_str_radix(&line[position * 2..position * 2 + 2], 16).map_err(|_| bad())?;
             }
-            Ok(Some(key))
+            Ok(key)
         }
         _ => Err(bad()),
     }
 }
 
-/// Gives the key of this Tap, or None when no key is set yet. Why: the check and the update ask for it.
-pub fn public_key() -> Result<Option<[u8; 32]>, String> {
+/// Gives the key of this Tap. Why: the check and the update ask for it.
+pub fn public_key() -> Result<[u8; 32], String> {
     parse_public_key(PUBLIC_KEY_FILE)
 }
 
@@ -43,6 +43,22 @@ pub fn verify(zip: &Path, signature: &[u8], public_key: &[u8; 32]) -> Result<(),
     // Ed25519 takes the whole message at once; a site is tens of MB.
     let message = std::fs::read(zip).map_err(|error| format!("{}: {error}", zip.display()))?;
     UnparsedPublicKey::new(&ED25519, public_key).verify(&message, signature).map_err(|_| "bad signature: site.zip.sig does not sign this site.zip with the key of this Tap".to_string())
+}
+
+/// A key pair for the tests of this crate: its public key, and what it signs.
+#[cfg(test)]
+pub mod test_key {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    fn pair() -> Ed25519KeyPair {
+        Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap()
+    }
+    pub fn public() -> [u8; 32] {
+        pair().public_key().as_ref().try_into().unwrap()
+    }
+    pub fn sign(message: &[u8]) -> Vec<u8> {
+        pair().sign(message).as_ref().to_vec()
+    }
 }
 
 #[cfg(test)]
@@ -62,7 +78,7 @@ mod tests {
     #[test]
     fn an_openssl_signature_passes_and_a_changed_file_does_not() {
         let path = std::env::temp_dir().join(format!("wbs-siteupdate-signature-{}", std::process::id()));
-        let key = parse_public_key(TEST_KEY).unwrap().unwrap();
+        let key = parse_public_key(TEST_KEY).unwrap();
         std::fs::write(&path, "site").unwrap();
         verify(&path, &bytes(TEST_SIGNATURE), &key).unwrap();
         assert!(verify(&path, &[], &key).is_err(), "no signature");
@@ -73,10 +89,10 @@ mod tests {
     }
 
     #[test]
-    fn the_key_file_names_one_key_or_none() {
-        public_key().expect("the committed key file is good");
-        assert_eq!(parse_public_key("# no key yet\n\n"), Ok(None));
-        assert_eq!(parse_public_key(&format!("# the key\n{}\n", "0a".repeat(32))), Ok(Some([10; 32])));
+    fn the_key_file_names_one_key() {
+        public_key().expect("the committed key file names a key");
+        assert!(parse_public_key("# no key yet\n\n").is_err(), "no key");
+        assert_eq!(parse_public_key(&format!("# the key\n{}\n", "0a".repeat(32))), Ok([10; 32]));
         assert!(parse_public_key("0a0a").is_err(), "too short");
         assert!(parse_public_key(&"+f".repeat(32)).is_err(), "not hexadecimal");
         assert!(parse_public_key(&format!("{0}\n{0}", "0a".repeat(32))).is_err(), "two keys");
