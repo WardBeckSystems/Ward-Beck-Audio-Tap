@@ -264,3 +264,41 @@ fn the_markers_of_another_program_are_kept() {
     assert_eq!(store.run_write_back().unwrap().unwrap().state, "done");
     assert!(std::fs::read(&copy).unwrap().windows(theirs.len()).any(|window| window == theirs));
 }
+
+/// Two small files, each with the one before it two thousand times, give a note no four million places.
+#[test]
+fn a_file_with_very_many_pieces_gives_a_reason() {
+    let folder = Folder::new("follow-many-pieces");
+    let store = folder.store();
+    make(&folder, &store, TAKE, None, 48_000, &Value::Null);
+    write(&store, TAKE, "everywhere", 0, None, 48_000);
+    for (asset, source, last) in [(SECOND, TAKE, 0), (THIRD, SECOND, 1999)] {
+        let piece = json!({"source": {"kind": "asset", "uuid": source, "sample_rate": 48_000}, "first_sample": 0, "last_sample": last, "tracks": [1]});
+        let clip = json!({"schema": "wbs-virtual-clip/1", "uuid": "019b7212-0000-7000-8000-000000000099", "sample_rate": 48_000, "pieces": vec![piece; 2000]});
+        make(&folder, &store, asset, Some(source), 48_000, &json!({"make": "export", "clip": clip}));
+    }
+    assert_eq!(store.notes(SECOND).unwrap()["notes"][0]["places"].as_array().unwrap().len(), 2000);
+    let answer = store.notes(THIRD).unwrap();
+    assert_eq!((&answer["notes"][0]["places"], answer["notes"][0]["reason"].as_str().unwrap().contains("too many pieces")), (&json!([]), true));
+}
+
+/// A file with the longest chunk of metadata hundreds of times is not read to its end, and nothing is written into it.
+#[test]
+fn the_metadata_of_one_file_has_a_limit() {
+    let folder = Folder::new("follow-metadata");
+    let path = folder.0.join("many.wav");
+    write_wave_of(&path, TAKE, None, 48_000, AUDIO, &[]);
+    let bytes = std::fs::read(&path).unwrap();
+    let (length, path) = (bytes.len() as u64, folder.0.join("larger.wav"));
+    std::fs::write(&path, bytes).unwrap();
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let step = 8 + (16u64 << 20);
+    for place in 0..6 {
+        std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(length + place * step)).unwrap();
+        std::io::Write::write_all(&mut file, &[&b"LIST"[..], &(16u32 << 20).to_le_bytes()].concat()).unwrap();
+    }
+    file.set_len(length + 6 * step).unwrap();
+    let wave = WaveFile::read(&path).unwrap();
+    assert!(wave.fault.as_deref().is_some_and(|fault| fault.contains("more metadata")), "{:?}", wave.fault);
+    assert_eq!(wave.uuid.as_deref(), Some(TAKE));
+}

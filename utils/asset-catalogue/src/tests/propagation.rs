@@ -460,3 +460,25 @@ fn a_correction_leaves_the_review_notes_alone() {
     let assets: Vec<&Value> = shown["notes"].as_array().unwrap().iter().map(|note| &note["asset"]).collect();
     assert!(assets.contains(&&json!(TAKE)) && assets.contains(&&json!(EDIT)) && assets.len() == 2, "{shown}");
 }
+
+/// Thousands of values that all differ are paired soon: the catalogue waits meanwhile.
+#[test]
+fn thousands_of_values_are_corrected_soon() {
+    const COUNT: usize = 2000;
+    let (_folder, store) = chain("propagation-many");
+    for (asset, name) in [(TAKE, "New"), (EDIT, "Old")] {
+        let titles: String = (0..COUNT).map(|number| format!("<ebucore:title><dc:title>{name} {number}</dc:title></ebucore:title>")).collect();
+        let document = store.ebucore(asset).unwrap().replace("</ebucore:coreMetadata>", &format!("{titles}</ebucore:coreMetadata>"));
+        store.import_ebucore(asset, &document, &operator()).unwrap();
+        assert_eq!(titles_count(&store, asset), COUNT);
+    }
+    store.set_inheritance(EDIT, "titles", Some("main"), false, &operator()).unwrap();
+    let start = Instant::now();
+    propagate(&store, TAKE, "titles");
+    assert_eq!(titles(&store, EDIT), titles(&store, TAKE));
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+fn titles_count(store: &Store, uuid: &str) -> usize {
+    titles(store, uuid).len()
+}

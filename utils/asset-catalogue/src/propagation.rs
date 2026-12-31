@@ -25,7 +25,7 @@ use crate::types::relations::{Family, Side};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// The most assets in each list of one answer.
 const MOST_LISTED: usize = 1000;
@@ -168,19 +168,25 @@ fn current(connection: &Connection, uuid: &str, data_type: &DataType) -> Result<
 /// Finds for each wanted value the entry that it takes the place of: its copy, else an entry of no known origin with the same
 /// value, else the next one of no known origin. Why: the note of the file stays with it.
 fn pair(data_type: &DataType, wanted: &[Passed], current: &[Current]) -> Vec<Option<usize>> {
-    let mut pairs: Vec<Option<usize>> = vec![None; wanted.len()];
-    let bare = |value: &Value| without(data_type, value, &[Passing::OwnStays, Passing::NeverCopied]);
-    let fits: [&dyn Fn(&Passed, &Current) -> bool; 3] = [
-        &|passed, entry| entry.origin == Some(passed.entry),
-        &|passed, entry| entry.origin.is_none() && bare(&entry.value) == bare(&passed.value),
-        &|_, entry| entry.origin.is_none(),
-    ];
-    for fit in fits {
-        for place in 0..wanted.len() {
-            if pairs[place].is_none() {
-                pairs[place] = (0..current.len()).find(|entry| !pairs.contains(&Some(*entry)) && fit(&wanted[place], &current[*entry]));
-            }
+    let bare = |value: &Value| without(data_type, value, &[Passing::OwnStays, Passing::NeverCopied]).to_string();
+    // Each entry is looked up and not searched for: an imported document can have thousands of values.
+    let mut copies: HashMap<i64, VecDeque<usize>> = HashMap::new();
+    let mut alike: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (place, entry) in current.iter().enumerate() {
+        match entry.origin {
+            Some(origin) => copies.entry(origin).or_default().push_back(place),
+            None => alike.entry(bare(&entry.value)).or_default().push_back(place),
         }
+    }
+    let mut pairs: Vec<Option<usize>> = wanted.iter().map(|passed| copies.get_mut(&passed.entry).and_then(VecDeque::pop_front)).collect();
+    for (pair, passed) in pairs.iter_mut().zip(wanted).filter(|(pair, _)| pair.is_none()) {
+        *pair = alike.get_mut(&bare(&passed.value)).and_then(VecDeque::pop_front);
+    }
+    let mut left: Vec<usize> = alike.into_values().flatten().collect();
+    left.sort_unstable();
+    let mut left = left.into_iter();
+    for pair in pairs.iter_mut().filter(|pair| pair.is_none()) {
+        *pair = left.next();
     }
     pairs
 }
@@ -188,7 +194,8 @@ fn pair(data_type: &DataType, wanted: &[Passed], current: &[Current]) -> Vec<Opt
 /// Gives what happens to each entry of one field: nothing for one that is right already.
 fn steps(data_type: &DataType, wanted: &[Passed], current: &[Current]) -> Result<Vec<Step>> {
     let pairs = pair(data_type, wanted, current);
-    let gone = current.iter().enumerate().filter(|(place, _)| !pairs.contains(&Some(*place)));
+    let taken: HashSet<usize> = pairs.iter().flatten().copied().collect();
+    let gone = current.iter().enumerate().filter(|(place, _)| !taken.contains(place));
     let mut steps: Vec<Step> = gone.map(|(_, entry)| Step { entry: Some(entry.entry), position: None, old: Some(entry.value.clone()), new: None }).collect();
     for (place, passed) in wanted.iter().enumerate() {
         let before = pairs[place].map(|entry| &current[entry]);

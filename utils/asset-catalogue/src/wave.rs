@@ -22,6 +22,10 @@ use uuid::Uuid;
 const LONGEST_METADATA: u64 = 16 << 20;
 /// The most chunks of a file. Why: a file of zeros would give a chunk for every eight of them.
 const MOST_CHUNKS: usize = 1000;
+/// The most metadata of one file that is read. Why: a file can have the longest chunk hundreds of times.
+const MOST_METADATA: u64 = 4 * LONGEST_METADATA;
+/// The chunks that are read, and not only passed.
+const READ_CHUNKS: [&[u8; 4]; 7] = [b"iXML", b"axml", b"fmt ", b"ds64", b"bext", b"cue ", b"LIST"];
 /// Why the chunks of a file with sizes of 64 bits are not copied.
 const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64), and nothing is written into such a file";
 /// The size in a 32-bit field that says: the size is in the chunk `ds64`.
@@ -64,7 +68,7 @@ pub(crate) struct WaveFile {
     /// The file is RF64 or BW64: its sizes have 64 bits.
     is_long: bool,
     /// Why the chunks cannot be copied one by one: a size is wrong. None: they can.
-    fault: Option<String>,
+    pub(crate) fault: Option<String>,
 }
 
 /// Gives a failure of the disk with the path.
@@ -127,7 +131,7 @@ impl WaveFile {
             return refused(format!("{}: not a WAVE file", path.display()));
         }
         let mut wave = WaveFile { length: file_length, is_long, ..WaveFile::default() };
-        let mut position = 12;
+        let (mut position, mut metadata) = (12, 0);
         let (mut ixml, mut long_size) = (None, None);
         while position < file_length {
             let mut header = [0u8; 8];
@@ -138,6 +142,13 @@ impl WaveFile {
             let mut chunk = Chunk { name: [header[0], header[1], header[2], header[3]], start: position + 8, length: u64::from(u32::from_le_bytes([header[4], header[5], header[6], header[7]])), is_our_markers: false };
             if !chunk.name.iter().all(|letter| (b' '..=b'~').contains(letter)) || wave.chunks.len() == MOST_CHUNKS {
                 wave.fault = Some("there is something other than a chunk in it".into());
+                break;
+            }
+            if READ_CHUNKS.contains(&&chunk.name) {
+                metadata += chunk.length.min(LONGEST_METADATA);
+            }
+            if metadata > MOST_METADATA {
+                wave.fault = Some("there is more metadata in it than is read".into());
                 break;
             }
             match &chunk.name {

@@ -33,6 +33,9 @@ use wbs_virtual_clips::{Clip, SourceKind};
 
 /// The most assets that are looked at for one answer.
 const MOST_WALKED: usize = 1000;
+/// The most places that are compared with a piece of a file, for one answer. Why: a few small files that each hold the next one many
+/// times would give a note millions of places, and the catalogue waits meanwhile.
+const MOST_COMPARED: usize = 2_000_000;
 
 /// A time from the start of an asset, in seconds, as a fraction in its lowest terms. None from its functions: a number that is
 /// too large to count.
@@ -209,11 +212,13 @@ struct Walk<'walk> {
     /// What could not be followed, with the reason.
     not_followed: BTreeSet<String>,
     walked: usize,
+    /// How many places can still be compared with a piece of a file.
+    left: usize,
 }
 
 impl<'walk> Walk<'walk> {
     fn new(transaction: &'walk Transaction) -> Walk<'walk> {
-        Walk { transaction, origins: HashMap::new(), found: Vec::new(), cut: BTreeSet::new(), not_followed: BTreeSet::new(), walked: 0 }
+        Walk { transaction, origins: HashMap::new(), found: Vec::new(), cut: BTreeSet::new(), not_followed: BTreeSet::new(), walked: 0, left: MOST_COMPARED }
     }
 
     /// Reads the header of the first file of the asset that is there.
@@ -333,8 +338,10 @@ impl<'walk> Walk<'walk> {
         let start = Place { first: time(position.sample), end: position.duration_samples.map(|duration| time(position.sample + duration)), limit: None, is_cut: false };
         // With no rate of the asset, its own notes still count in theirs.
         let rate = rate.or(way.is_empty().then_some(position.sample_rate));
+        let left = &mut self.left;
         let places = way.iter().rev().try_fold(vec![start], |places, step| {
             let stretches = step.as_ref().map_err(String::clone)?;
+            *left = left.checked_sub(places.len().saturating_mul(stretches.len())).ok_or("there are too many pieces between its file and this one")?;
             let moved = places.into_iter().map(|place| place.through(stretches)).collect::<Option<Vec<_>>>();
             moved.map(|places| places.concat()).ok_or_else(|| "the numbers of its samples are too large".to_string())
         });
@@ -351,7 +358,12 @@ impl<'walk> Walk<'walk> {
             Err(reason) => found.reason = Some(reason),
         }
         match self.found.iter_mut().find(|known| known.entry == found.entry) {
+            // Each of its places is compared with all that are known.
+            Some(known) if known.places.len().saturating_mul(found.places.len()) > self.left => {
+                self.not_followed.insert(format!("a note of {} has too many places", known.asset));
+            }
             Some(known) => {
+                self.left -= known.places.len() * found.places.len();
                 known.places.extend(found.places.into_iter().filter(|place| !known.places.contains(place)).collect::<Vec<_>>());
                 known.steps = known.steps.min(found.steps);
             }
