@@ -214,6 +214,13 @@ EBUCore element `artefact`, with the typeLabel `microphone` or `audio equipment`
 and every other artefact are metadata of the picture and out of scope: an import tells them as not read. Of an artefact,
 its prices, dates of purchase, owners and suppliers and its box on the picture are not kept.
 
+## The Audio Definition Model (#179)
+
+The data type `audio_definition_model` (`src/types/audio_definition_model.rs`) is the declaration of the beds and objects of
+a recording. In a document it is an `audioFormatExtended` in `format`, without the performer and the role. Only a model that
+the catalogue wrote is read back: a model of another maker does not say which track is which without its file.
+`apps/catalogue` has the route `/api/catalogue/adm`, which also makes the ADM file.
+
 ## Write-back
 
 An export file gets the EBUCore document in its chunk `axml` (EBU Tech 3285 supplement 5) after three things: it is

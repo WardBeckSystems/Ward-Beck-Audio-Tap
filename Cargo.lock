@@ -4880,6 +4880,7 @@ dependencies = [
  "sha2 0.10.9",
  "uuid",
  "wbs-asset-address",
+ "wbs-audio-definition-model",
  "wbs-virtual-clips",
 ]
 
@@ -5100,6 +5101,7 @@ dependencies = [
  "wbs-asset-address",
  "wbs-asset-catalogue",
  "wbs-asset-ledger",
+ "wbs-audio-definition-model",
  "wbs-common",
  "wbs-hold-gate",
  "wbs-ingest",

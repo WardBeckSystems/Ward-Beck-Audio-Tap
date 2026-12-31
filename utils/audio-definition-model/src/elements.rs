@@ -233,7 +233,8 @@ const CONTENT_KINDS: [(ContentKind, u8, u8); 16] = [
 ];
 
 impl ContentKind {
-    fn from_numbers(flag: u8, kind: u8) -> Option<ContentKind> {
+    /// Gives the kind of a dialogue flag and the number of its kind (tables A1-35 and A1-36). None: not in the tables.
+    pub fn from_numbers(flag: u8, kind: u8) -> Option<ContentKind> {
         CONTENT_KINDS.iter().find(|(_, known_flag, known_kind)| (*known_flag, *known_kind) == (flag, kind)).map(|(content_kind, ..)| *content_kind)
     }
 

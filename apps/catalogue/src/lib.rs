@@ -80,6 +80,7 @@
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
 //! The version stacks and the comparison of two recordings are `/api/catalogue/stacks`: stacks.rs.
 //! The review notes have a route of their own, /api/catalogue/notes (notes.rs).
+//! So has the Audio Definition Model of a recording, /api/catalogue/adm (audio_definition_model.rs).
 //!
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
@@ -87,6 +88,7 @@
 
 mod address;
 mod affected;
+mod audio_definition_model;
 mod holds;
 mod listener;
 mod notes;

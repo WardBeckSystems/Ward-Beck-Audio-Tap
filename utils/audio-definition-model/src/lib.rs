@@ -15,7 +15,7 @@
 //!
 //! Files: container.rs (the chunks of the file), channel_allocation.rs (`chna`), document.rs (`axml`), elements.rs (the typed
 //! elements), identifier.rs, time.rs, common_definitions.rs (ITU-R BS.2094), xml.rs (the tree that keeps what is not known),
-//! check.rs, declaration.rs (beds and objects), linked_file.rs and recording_identity.rs (the new file and its link).
+//! check.rs, declaration.rs (beds and objects), summary.rs (what a model of any maker says, for a person), linked_file.rs and recording_identity.rs (the new file and its link).
 //! Each says which recommendation its layout comes from. README.md has the list, and what is not here.
 
 mod channel_allocation;
@@ -28,6 +28,7 @@ mod elements;
 mod identifier;
 mod linked_file;
 mod recording_identity;
+mod summary;
 mod time;
 mod xml;
 
@@ -39,5 +40,6 @@ pub use document::{AudioFormatExtended, Document};
 pub use elements::{BlockFormat, ChannelFormat, Content, ContentKind, Object, PackFormat, Position, Programme, StreamFormat, TrackFormat, TrackUnique};
 pub use identifier::{Identifier, IdentifierKind};
 pub use linked_file::{add_to_recording, write_linked_file, ExistingModel, LinkedFile};
+pub use summary::{describe, ModelSummary, ProgrammeSummary, SourceSummary};
 pub use time::Time;
 pub use xml::{Element, Node};

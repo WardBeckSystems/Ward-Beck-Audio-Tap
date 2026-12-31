@@ -21,6 +21,10 @@ here is absent in the file.
 }
 ```
 
+`describe` gives what the model of any file says in a few words (programmes, objects, tracks, layouts). A program that keeps
+names gives `without_names_not_agreed()` to a new file: a performer is personal data, and `agreed` says that the person may be
+named. The asset catalogue of the Tap does that (`/api/catalogue/adm`); the crate itself writes what it is given.
+
 ## The new file
 
 - Its name is the source's with ` adm`, then ` adm (2)` and so on. A name that is taken is never written over.
