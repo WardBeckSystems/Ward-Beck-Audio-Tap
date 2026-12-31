@@ -43,6 +43,7 @@ data_types! {
     // #191 part
     parts::Part,
     // #192 textLine
+    text_lines::TextLine,
     // #193 artefact, costume, food, animal and the stage properties
     // #194 the Ward-Beck extensions
 }
