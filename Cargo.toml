@@ -72,7 +72,7 @@ exclude = ["SUB MODULE - OBS", "SUB MODULE - PTP", "SUB MODULE - Generators", "S
 resolver = "2"
 
 [workspace.package]
-version = "26.12.30"
+version = "26.12.31"
 edition = "2021"
 license-file = "LICENSE"
 publish = false
