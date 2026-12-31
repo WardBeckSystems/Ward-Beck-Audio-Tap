@@ -9,6 +9,7 @@ use crate::response::{self, CLIPPING, CLIPS, NOT_NUMBERS, RATE};
 use crate::{lock, Stage, SWEEP_FLOW};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wbs_rackio::block_loop::{self, BlockWorker};
 use wbs_rackio::{pace, Reader, MAXIMUM_BLOCK, RING_SECONDS};
 
 /// What is recorded after the sweep ends, for the room to die away, in seconds.
@@ -159,7 +160,7 @@ impl Worker {
 
     /// One pass: the sweep's flow gets its next samples (silence but in a take), and the take gets the input's. Gives the
     /// time to the next pass.
-    fn pass(&mut self, now: Instant) -> Duration {
+    fn pass_at(&mut self, now: Instant) -> Duration {
         let due = self.due(now);
         // before the input runs only silence goes out, and to make the sweep takes a while: no harm
         if due > MAXIMUM_BLOCK && self.take.as_ref().is_some_and(|take| take.cursor.is_some()) {
@@ -237,14 +238,21 @@ impl Worker {
     }
 }
 
-/// Starts the worker thread. Why: the plugin's start calls it once.
+impl BlockWorker for Worker {
+    /// Nothing: `pass_at` follows the state itself. Why: the whole pass has one time.
+    fn rewire(&mut self) {}
+
+    /// Does the pass of now. Gives the time to the next one.
+    fn mix_block(&mut self) -> Duration {
+        self.pass_at(Instant::now())
+    }
+}
+
+/// Starts the worker thread. Why: the plugin's start calls it once. The loop is the shared one of wbs_rackio, at
+/// ordinary priority as always (XTM.WBSps.ca#301).
 pub fn start() {
     wbs_plugin::spawn_named("room-response", || {
-        let mut worker = Worker::new(Instant::now());
-        while !wbs_common::is_shutting_down() {
-            let rest = worker.pass(Instant::now());
-            std::thread::sleep(rest);
-        }
+        block_loop::run_at_ordinary_priority(|| Worker::new(Instant::now()), Some(&wbs_common::shutdown_flag()));
     });
 }
 
@@ -280,6 +288,11 @@ fn compute(take: Take) {
         Err(error) => fail(run, error),
     });
 }
+
+/// The recorded blocks of a run.
+#[cfg(test)]
+#[path = "recording_tests.rs"]
+mod recording_tests;
 
 #[cfg(test)]
 mod tests {

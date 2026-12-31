@@ -1,0 +1,38 @@
+{
+  "no take": {
+    "flows": {
+      "wbs-room-sweep": "4800 frames 135aacab1219cacb"
+    },
+    "recorded": null,
+    "progress": "0",
+    "stage": "Idle",
+    "error": ""
+  },
+  "a take": {
+    "flows": {
+      "wbs-room-sweep": "76800 frames 786b6e103945b016"
+    },
+    "recorded": "71520 samples 0b8b75513221ba18",
+    "progress": "0.49666666666666665",
+    "stage": "Running",
+    "error": ""
+  },
+  "a take that was stopped": {
+    "flows": {
+      "wbs-room-sweep": "81600 frames 4cdf6aaa37c3c900"
+    },
+    "recorded": null,
+    "progress": "0.49666666666666665",
+    "stage": "Idle",
+    "error": ""
+  },
+  "a microphone that stopped": {
+    "flows": {
+      "wbs-room-sweep": "141600 frames 3e297285a5a95cfd"
+    },
+    "recorded": null,
+    "progress": "0.16333333333333333",
+    "stage": "Failed",
+    "error": "the input stopped: no sound comes from it"
+  }
+}
