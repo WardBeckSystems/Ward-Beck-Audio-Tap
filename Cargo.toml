@@ -210,6 +210,8 @@ wbs-router = { path = "apps/router" }
 wbs-changeover = { path = "apps/changeover" }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { path = "apps/snapshot" }
+# the routes of the asset catalogue, and its write-back into export files (WBSps.ca-Site-building-tools#140)
+wbs-catalogue = { path = "apps/catalogue" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }

@@ -1,0 +1,166 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The asset catalogue of the Tap: what is known of each recording, apart from its audio
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#140). The crate wbs-asset-catalogue does the work; this one has the
+//! routes and the thread of the write-back queue. The database is catalogue.sqlite beside the log.
+//!
+//! ```text
+//! GET  /api/catalogue                    {state, assets, write_back, data_types, profiles}: no metadata, as every
+//!                                        control protocol reads it
+//! GET  /api/catalogue?uuid=…             the asset with its files and values
+//! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
+//! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
+//! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
+//! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document
+//! POST /api/catalogue {"action": "register", path | uuid}
+//!                     {"action": "add",      uuid, data_type, value, source?, revision?}
+//!                     {"action": "change",   uuid, entry_id, value, source?, revision?}
+//!                     {"action": "remove",   uuid, entry_id, revision?}
+//!                     {"action": "import",   uuid, xml, source?, revision?}
+//!                     {"action": "archive",  uuid}                       an export becomes archived, for good
+//!                     {"action": "profile",  name, data_types | null}    null removes it
+//!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
+//!                     {"action": "retry",    path}
+//! ```
+//! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
+//!
+//! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
+
+mod plugin;
+mod queue;
+
+pub use plugin::plug;
+
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use wbs_asset_catalogue::types::DATA_TYPES;
+use wbs_asset_catalogue::{Authority, Edit, Error, Result, Search, Source, Store};
+use wbs_plugin::reply::query_value;
+
+/// Gives the path of the database, beside the log.
+fn file() -> PathBuf {
+    wbs_log::log_path().with_file_name("catalogue.sqlite")
+}
+
+/// Opens the database. Its folder is made first: the log can still be missing.
+fn open() -> Result<Store> {
+    let path = file();
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder).map_err(|error| Error::Storage(format!("{}: {error}", folder.display())))?;
+    }
+    Store::open(&path)
+}
+
+/// Gives the store of the routes, opened at the first call. A failure is not kept: the next call tries again.
+fn store() -> Result<Arc<Store>> {
+    static STORE: Mutex<Option<Arc<Store>>> = Mutex::new(None);
+    let mut kept = STORE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(store) = kept.as_ref() {
+        return Ok(store.clone());
+    }
+    let store = Arc::new(open().inspect_err(|error| wbs_log::log_limited(wbs_log::Level::Warn, "catalogue", "open", Duration::from_secs(600), &format!("{}: {error}", file().display())))?);
+    *kept = Some(store.clone());
+    Ok(store)
+}
+
+/// Gives the state of the catalogue, with no metadata in it.
+fn status() -> Value {
+    let read = || {
+        // The control protocols ask for the state many times: that alone does not make a database.
+        if !file().exists() {
+            return Ok((json!({"assets": 0, "write_back": {}}), json!([])));
+        }
+        let store = store()?;
+        Ok((store.counts()?, store.profiles()?))
+    };
+    let data_types: Vec<Value> = DATA_TYPES.iter().map(|data_type| json!({"name": data_type.name, "tier": data_type.tier.name(), "elements": data_type.elements, "editable": Authority::Operator.may_edit(data_type.tier)})).collect();
+    match read() {
+        Ok::<_, Error>((counts, profiles)) => json!({"state": "ready", "assets": counts["assets"], "write_back": counts["write_back"], "data_types": data_types, "profiles": profiles}),
+        Err(error) => json!({"state": "unavailable", "error": error.to_string(), "data_types": data_types}),
+    }
+}
+
+/// Reads a number from the query. It is `otherwise` when it is not there.
+fn number(query: &str, key: &str, otherwise: u32) -> Result<u32> {
+    query_value(query, key).map_or(Ok(otherwise), |text| text.trim().parse().map_err(|_| Error::Refused(format!("{key} is a whole number"))))
+}
+
+/// Answers GET /api/catalogue.
+fn read(query: &str) -> Result<Value> {
+    if let Some(uuid) = query_value(query, "uuid") {
+        store()?.asset(&uuid)
+    } else if let Some(words) = query_value(query, "search") {
+        let search = Search { words, language: query_value(query, "language"), data_type: query_value(query, "data_type"), limit: number(query, "limit", 0)? };
+        Ok(json!({"found": store()?.search(&search)?}))
+    } else if query_value(query, "assets").is_some() {
+        Ok(json!({"assets": store()?.assets(number(query, "assets", 0)?, number(query, "limit", 50)?)?}))
+    } else if query_value(query, "queue").is_some() {
+        Ok(json!({"queue": store()?.write_backs()?}))
+    } else {
+        Ok(status())
+    }
+}
+
+/// Gives the EBUCore document of the asset in the query.
+fn ebucore(query: &str) -> Result<String> {
+    let uuid = query_value(query, "uuid").ok_or_else(|| Error::Refused("uuid is the UUID of an asset".into()))?;
+    store()?.ebucore(&uuid)
+}
+
+/// The body of a POST. A wrong name or a missing value is refused with its name.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Register { path: Option<PathBuf>, uuid: Option<String> },
+    Add { uuid: String, data_type: String, value: Value, source: Option<Source>, revision: Option<i64> },
+    Change { uuid: String, entry_id: i64, value: Value, source: Option<Source>, revision: Option<i64> },
+    Remove { uuid: String, entry_id: i64, revision: Option<i64> },
+    Import { uuid: String, xml: String, source: Option<Source>, revision: Option<i64> },
+    Archive { uuid: String },
+    Profile { name: String, data_types: Option<Vec<String>> },
+    FileProfile { path: String, profile: Option<String> },
+    Retry { path: String },
+}
+
+/// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
+fn edit(kind: &str, source: Option<Source>, revision: Option<i64>) -> Edit {
+    Edit { source: source.unwrap_or_else(|| Source::of(kind)), authority: Authority::Operator, revision }
+}
+
+/// Registers a file by its path, or an asset with no file by its UUID (Universally Unique Identifier).
+fn register(store: &Store, path: Option<&Path>, uuid: Option<&str>) -> Result<Value> {
+    match (path, uuid) {
+        (Some(path), None) => store.register_file(path),
+        (None, Some(uuid)) => store.register_asset(uuid),
+        _ => Err(Error::Refused("register has a path or a uuid".into())),
+    }
+}
+
+/// Does POST /api/catalogue.
+fn post(fields: Map<String, Value>) -> Result<Value> {
+    let action = fields.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
+    let request: Request = serde_json::from_value(Value::Object(fields)).map_err(|error| Error::Refused(error.to_string()))?;
+    let store = store()?;
+    let nothing = |()| json!({"done": true});
+    let answer = match request {
+        Request::Register { path, uuid } => register(&store, path.as_deref(), uuid.as_deref()),
+        Request::Add { uuid, data_type, value, source, revision } => store.add(&uuid, &data_type, &value, &edit("operator", source, revision)),
+        Request::Change { uuid, entry_id, value, source, revision } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision)),
+        Request::Remove { uuid, entry_id, revision } => store.remove(&uuid, entry_id, &edit("operator", None, revision)),
+        Request::Import { uuid, xml, source, revision } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision)).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
+        Request::Archive { uuid } => store.archive(&uuid),
+        Request::Profile { name, data_types: Some(data_types) } => store.set_profile(&name, &data_types).map(nothing),
+        Request::Profile { name, data_types: None } => store.remove_profile(&name).map(nothing),
+        Request::FileProfile { path, profile } => store.set_file_profile(&path, profile.as_deref()).map(nothing),
+        Request::Retry { path } => store.retry_write_back(&path).map(nothing),
+    }?;
+    // The UUID and not the values: names and rights do not belong in the log.
+    wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));
+    queue::wake();
+    Ok(answer)
+}
+
+#[cfg(test)]
+mod tests;

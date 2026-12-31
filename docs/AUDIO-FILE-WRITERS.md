@@ -25,6 +25,7 @@ in SPROCKETS and are closed:
 |---|---|---|
 | SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second, changes of the capture context in their room in the header, the checksum at the close | No. The checksum is the last write, then the file is read-only |
 | SPROCKETS, `derive.rs` | Exports and repaired copies, through the same `WaveWriter` | No. It opens the source for reading only, and makes a new file |
+| Asset catalogue, `utils/asset-catalogue/src/write_back.rs` | Exports only: a new file with the same chunks and the metadata in `axml`, renamed onto the old one (#140) | No. An archived file is refused, and an export only by a new file whose audio has the stored checksum |
 | MOS (Media Object Server protocol), `transfer.rs` | Copies of the media of another machine, in the MOS media folder (`<family>-<machine>_<file>`) | **It can replace an earlier copy**, see below. It cannot reach a capture: another folder and other names |
 | Loop Player, `samples.rs` | The sixteen counting voices, when they are missing | No. A file that exists is kept |
 | X757 RECORD DESTINATION, `x-encode` | Nothing itself. OBS (Open Broadcaster Software) Studio writes the video file with its sound | Outside the Tap: the file belongs to OBS |
