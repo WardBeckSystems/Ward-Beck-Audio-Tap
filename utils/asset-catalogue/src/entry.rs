@@ -1,0 +1,150 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The contract of a data type. Each EBUCore data type is one file in `types/` with one structure that implements
+//! `Entry`; the catalogue does the rest: the edits, the sources, the search, the XML (Extensible Markup Language) document
+//! and the write-back.
+
+use crate::error::{refused, Error, Result};
+use crate::shared::LanguageText;
+use crate::xml::{is_ebucore, Element};
+use roxmltree::Node;
+use rusqlite::Connection;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+/// How dangerous a wrong edit is (the three permission tiers of WardBeckSystems/WBSps.ca-Site-building-tools#161).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// Read from the file and never typed by hand: a wrong value can break the sync or the playback.
+    Technical,
+    /// Titles, descriptions, tags: everybody may edit them.
+    Descriptive,
+    /// Rights and approvals: a wrong value has a legal or a financial cost.
+    Rights,
+}
+
+impl Tier {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tier::Technical => "technical",
+            Tier::Descriptive => "descriptive",
+            Tier::Rights => "rights",
+        }
+    }
+}
+
+/// The place of one entry in the database, for `Entry::save` and `Entry::load`. shared.rs adds the helpers for text with
+/// its language, terms and dates.
+pub struct EntryRow<'connection> {
+    pub connection: &'connection Connection,
+    pub entry: i64,
+}
+
+/// One value of one data type: one title, one identifier.
+///
+/// Its JSON (JavaScript Object Notation) form is what the API (Application Programming Interface) reads and gives. Put
+/// `#[serde(deny_unknown_fields)]` on the structure, so that a wrong name is told and not lost.
+pub trait Entry: Serialize + DeserializeOwned {
+    /// The name in the API, in the migrations and in the export profiles: `titles`.
+    const NAME: &'static str;
+    const TIER: Tier;
+    /// The child elements of `coreMetadata` that this type reads and writes.
+    const ELEMENTS: &'static [&'static str];
+    /// Its migrations, in order: `&[include_str!("../../migrations/titles/1.sql")]`.
+    const MIGRATIONS: &'static [&'static str];
+
+    /// Checks the value before it is kept.
+    fn check(&self) -> std::result::Result<(), String>;
+    /// Writes the row of this type. Why there is no "update": a change removes the entry and saves it again.
+    fn save(&self, row: &EntryRow) -> rusqlite::Result<()>;
+    fn load(row: &EntryRow) -> rusqlite::Result<Self>;
+    /// The texts by which a person finds this value.
+    fn search_lines(&self) -> Vec<LanguageText>;
+    fn to_xml(&self) -> Element;
+    /// Reads one element of `ELEMENTS`. What it has and this type cannot keep goes to `not_read`, so that no loss is silent.
+    fn from_xml(node: Node, not_read: &mut Vec<String>) -> std::result::Result<Self, String>;
+
+    /// False: the value stays in the catalogue and goes into no file. Why: personal data leaves only when it is declared.
+    fn may_leave(&self) -> bool {
+        true
+    }
+    /// Values that every asset has without anybody entering them. They are shown and exported, and not kept.
+    fn always(_asset: &str) -> Vec<Self> {
+        Vec::new()
+    }
+    /// Puts the element into `coreMetadata`. A type inside a shared parent does
+    /// `core.child_named("ebucore:format").push(element)`.
+    fn place(core: &mut Element, element: Element) {
+        core.push(element);
+    }
+    /// Gives the elements of this type in `coreMetadata`. A type inside a shared parent looks there.
+    fn find<'node, 'input>(core: Node<'node, 'input>) -> Vec<Node<'node, 'input>> {
+        core.children().filter(|child| Self::ELEMENTS.iter().any(|name| is_ebucore(*child, name) || is_dublin_core(*child, name))).collect()
+    }
+}
+
+/// Tells whether `node` is the Dublin Core element `name`. Why: EBUCore takes `dc:source` as it is.
+fn is_dublin_core(node: Node, name: &str) -> bool {
+    node.is_element() && node.tag_name().name() == name && node.tag_name().namespace() == Some("http://purl.org/dc/elements/1.1/")
+}
+
+/// A data type without its Rust type: what the registration line in types/mod.rs makes of each `Entry`.
+pub struct DataType {
+    pub name: &'static str,
+    pub tier: Tier,
+    pub elements: &'static [&'static str],
+    pub migrations: &'static [&'static str],
+    /// Checks a value and gives it in its full form.
+    pub(crate) check: fn(&Value) -> Result<Value>,
+    pub(crate) save: fn(&EntryRow, &Value) -> Result<()>,
+    pub(crate) load: fn(&EntryRow) -> Result<Value>,
+    pub(crate) may_leave: fn(&Value) -> bool,
+    pub(crate) always: fn(&str) -> Vec<Value>,
+    /// Puts a value into `coreMetadata`.
+    pub(crate) write_xml: fn(&Value, &mut Element) -> Result<()>,
+    /// Reads all the values of this type: each one, or why it cannot be kept.
+    pub(crate) read_xml: fn(Node, &mut Vec<String>) -> Vec<Result<Value>>,
+}
+
+impl DataType {
+    pub const fn of<Kind: Entry>() -> DataType {
+        DataType {
+            name: Kind::NAME,
+            tier: Kind::TIER,
+            elements: Kind::ELEMENTS,
+            migrations: Kind::MIGRATIONS,
+            check: |value| {
+                let entry = read::<Kind>(value)?;
+                entry.check().map_err(|reason| Error::Refused(format!("{}: {reason}", Kind::NAME)))?;
+                Ok(json!(entry))
+            },
+            save: |row, value| {
+                let entry = read::<Kind>(value)?;
+                entry.save(row)?;
+                for line in entry.search_lines() {
+                    row.connection.execute("INSERT INTO search_line (entry_id, language, content) VALUES (?1, ?2, ?3)", (row.entry, line.language, line.text))?;
+                }
+                Ok(())
+            },
+            load: |row| Ok(json!(Kind::load(row)?)),
+            may_leave: |value| read::<Kind>(value).is_ok_and(|entry| entry.may_leave()),
+            always: |asset| Kind::always(asset).iter().map(|entry| json!(entry)).collect(),
+            write_xml: |value, core| {
+                Kind::place(core, read::<Kind>(value)?.to_xml());
+                Ok(())
+            },
+            read_xml: |core, not_read| {
+                let read_one = |node| match Kind::from_xml(node, not_read) {
+                    Ok(entry) => entry.check().map(|()| json!(entry)).or_else(|reason| refused(format!("{}: {reason}", Kind::NAME))),
+                    Err(reason) => refused(format!("{}: {reason}", Kind::NAME)),
+                };
+                Kind::find(core).into_iter().map(read_one).collect()
+            },
+        }
+    }
+}
+
+/// Reads the JSON form of a value.
+fn read<Kind: Entry>(value: &Value) -> Result<Kind> {
+    Kind::deserialize(value).map_err(|error| Error::Refused(format!("{}: {error}", Kind::NAME)))
+}

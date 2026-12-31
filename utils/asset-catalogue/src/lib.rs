@@ -1,0 +1,36 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The asset catalogue: what is known of each recording, apart from its audio
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#140).
+//!
+//! - The key of an asset is its UUID (Universally Unique Identifier), as the recorder wrote it into the file. A path is
+//!   only the place where a file was last seen.
+//! - Each value has its source, and text has its language. What nobody declared is absent.
+//! - An edit is one transaction in the database: from then on it is found by the search. No edit writes to an audio file.
+//! - A queue writes the metadata into export files that have an export profile, and only there (write_back.rs). An
+//!   archived asset is never written to.
+//! - The metadata follows EBUCore (EBU (European Broadcasting Union) Tech 3293): one file in types/ for each data type.
+//!   README.md shows how to add one.
+//!
+//! Nothing here runs on an audio thread: every call may wait for the disk.
+
+mod ebucore;
+mod entry;
+mod error;
+mod migrations;
+mod search;
+pub mod shared;
+mod store;
+pub mod types;
+mod wave;
+mod write_back;
+pub mod xml;
+
+#[cfg(test)]
+pub(crate) mod tests;
+
+pub use ebucore::Imported;
+pub use entry::{DataType, Entry, EntryRow, Tier};
+pub use error::{Error, Result};
+pub use search::{Found, Search};
+pub use store::{Authority, Edit, Source, Store};
+pub use write_back::Outcome;

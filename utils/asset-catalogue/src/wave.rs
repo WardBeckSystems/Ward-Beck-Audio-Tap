@@ -1,0 +1,191 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The WAVE files: what a file says of its identity, and a new file with the same chunks and other metadata.
+//!
+//! The metadata goes into the chunk `axml`, which EBU (European Broadcasting Union) Tech 3285 supplement 5 has for XML
+//! (Extensible Markup Language) such as EBUCore. No other chunk changes: not the audio, not bext, not iXML.
+//!
+//! Nothing here writes to a file that exists. `write_with` makes a new one, and write_back.rs puts it in the place of an
+//! export.
+
+use crate::ebucore::{parse, WRITER};
+use crate::error::{refused, Error, Result};
+use crate::xml::{children_named, is_ebucore, text_of};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use uuid::Uuid;
+
+/// The longest chunk of metadata that is read. Why: a damaged size must not fill the memory.
+const LONGEST_METADATA: u64 = 16 << 20;
+/// The most chunks of a file. Why: a file of zeros would give a chunk for every eight of them.
+const MOST_CHUNKS: usize = 1000;
+/// The size of one read of audio.
+const READ_SIZE: usize = 1 << 20;
+
+/// One chunk: its four letters, where its content starts, and how long that is.
+#[derive(Debug, Clone, PartialEq)]
+struct Chunk {
+    name: [u8; 4],
+    start: u64,
+    length: u64,
+}
+
+/// What a WAVE file says of itself.
+#[derive(Debug, Default)]
+pub(crate) struct WaveFile {
+    pub uuid: Option<String>,
+    /// The checksum of the audio, as the recorder stored it when it closed the file.
+    pub audio_sha256: Option<String>,
+    /// The asset that this file was made from.
+    pub source: Option<String>,
+    /// What made this file from its source: `export` or `repair`.
+    made: Option<String>,
+    /// The text of the chunk `axml`.
+    axml: Option<String>,
+    chunks: Vec<Chunk>,
+    /// Why the chunks cannot be copied one by one: a size is wrong. None: they can.
+    fault: Option<String>,
+}
+
+/// Gives a failure of the disk with the path.
+pub(crate) fn disk_error(path: &Path, error: &std::io::Error) -> Error {
+    Error::Storage(format!("{}: {error}", path.display()))
+}
+
+/// Reads a chunk of metadata as text.
+fn metadata_text(file: &mut impl Read, length: u64) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    file.take(length.min(LONGEST_METADATA)).read_to_end(&mut bytes)?;
+    // Some programs fill the chunk with zeros.
+    Ok(String::from_utf8_lossy(&bytes).trim_end_matches(['\0', ' ']).to_string())
+}
+
+impl WaveFile {
+    /// Reads the headers and the metadata of the file at `path`, not its audio.
+    pub fn read(path: &Path) -> Result<WaveFile> {
+        let fail = |error: std::io::Error| disk_error(path, &error);
+        let file = File::open(path).map_err(fail)?;
+        let file_length = file.metadata().map_err(fail)?.len();
+        let mut file = BufReader::new(file);
+        let mut form = [0u8; 12];
+        if file.read_exact(&mut form).is_err() || &form[..4] != b"RIFF" || &form[8..] != b"WAVE" {
+            return refused(format!("{}: not a WAVE file", path.display()));
+        }
+        let mut wave = WaveFile::default();
+        let mut position = 12;
+        let mut ixml = None;
+        while position < file_length {
+            let mut header = [0u8; 8];
+            if file.read_exact(&mut header).is_err() {
+                wave.fault = Some("there are loose bytes at its end".into());
+                break;
+            }
+            let chunk = Chunk { name: [header[0], header[1], header[2], header[3]], start: position + 8, length: u64::from(u32::from_le_bytes([header[4], header[5], header[6], header[7]])) };
+            if !chunk.name.iter().all(|letter| (b' '..=b'~').contains(letter)) || wave.chunks.len() == MOST_CHUNKS {
+                wave.fault = Some("there is something other than a chunk in it".into());
+                break;
+            }
+            match &chunk.name {
+                b"iXML" if ixml.is_none() => ixml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
+                b"axml" => wave.axml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
+                _ => {}
+            }
+            position = chunk.start + chunk.length + chunk.length % 2;
+            let end = chunk.start + chunk.length;
+            wave.chunks.push(chunk);
+            if end > file_length {
+                wave.fault = Some("the size of a chunk goes past its end (a file above 4 gigabytes, or a damaged one)".into());
+                break;
+            }
+            file.seek(SeekFrom::Start(position)).map_err(fail)?;
+        }
+        wave.read_identity(&ixml.unwrap_or_default());
+        Ok(wave)
+    }
+
+    /// Takes the identity from the iXML. What is not there, or not in the right form, is absent.
+    fn read_identity(&mut self, ixml: &str) {
+        let Ok(document) = parse(ixml) else { return };
+        let root = document.root_element();
+        let inside = |object: &'static str, name: &'static str| children_named(root, object).flat_map(|object| children_named(object, name)).find_map(text_of);
+        let uuid = |text: String| Uuid::parse_str(&text).ok().filter(|uuid| !uuid.is_nil()).map(|uuid| uuid.to_string());
+        self.uuid = children_named(root, "FILE_UID").find_map(text_of).and_then(uuid);
+        self.source = inside("HISTORY", "PARENT_UID").and_then(uuid);
+        self.audio_sha256 = inside("WARD_BECK", "AUDIO_SHA256").map(|text| text.to_ascii_lowercase()).filter(|text| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let recipe = inside("WARD_BECK", "RECIPE").and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        self.made = recipe.and_then(|recipe| recipe["make"].as_str().map(str::to_string));
+    }
+
+    /// Tells whether the file says that it is an export: it names its source, and its recipe is an export. A capture and a
+    /// repaired copy are not.
+    pub fn is_export(&self) -> bool {
+        self.source.is_some() && self.made.as_deref() == Some("export")
+    }
+
+    /// Tells whether the file has exactly this document.
+    pub fn has_document(&self, document: &str) -> bool {
+        self.axml.as_deref().map(str::trim_end) == Some(document.trim_end())
+    }
+
+    /// Checks that the chunk `axml` is absent or was written by this program. Why: another program can keep its audio
+    /// definition model there, and that must not be lost.
+    pub fn check_document_is_ours(&self) -> Result<()> {
+        let Some(text) = &self.axml else { return Ok(()) };
+        let ours = parse(text).is_ok_and(|document| is_ebucore(document.root_element(), "ebuCoreMain") && document.root_element().attribute("writingLibraryName") == Some(WRITER));
+        if ours { Ok(()) } else { refused("the file has metadata of another program in its chunk axml, which is kept") }
+    }
+
+    /// Writes a new file at `target`: every chunk of the file at `path` as it is, and `document` as the last chunk. Then
+    /// it reads the new file back and checks that its audio has the stored checksum.
+    pub fn write_with(&self, path: &Path, target: &Path, document: &str) -> Result<()> {
+        if let Some(fault) = &self.fault {
+            return refused(format!("the file cannot be copied: {fault}"));
+        }
+        let Some(checksum) = &self.audio_sha256 else { return refused("the file has no checksum of its audio: it is not finished") };
+        let kept: Vec<&Chunk> = self.chunks.iter().filter(|chunk| &chunk.name != b"axml").collect();
+        let size = 4 + kept.iter().map(|chunk| 8 + chunk.length + chunk.length % 2).sum::<u64>() + 8 + document.len() as u64 + document.len() as u64 % 2;
+        let Ok(size) = u32::try_from(size) else { return refused("the file would be above 4 gigabytes, which a WAVE file cannot be") };
+        self.copy(path, target, &kept, size, document).map_err(|error| disk_error(target, &error))?;
+        let now = WaveFile::read(target)?.audio_checksum(target)?;
+        if now == *checksum { Ok(()) } else { refused("the audio does not have its checksum: it has changed since the export was made") }
+    }
+
+    fn copy(&self, path: &Path, target: &Path, kept: &[&Chunk], size: u32, document: &str) -> std::io::Result<()> {
+        let mut source = File::open(path)?;
+        let mut out = BufWriter::with_capacity(READ_SIZE, File::create_new(target)?);
+        out.write_all(b"RIFF")?;
+        out.write_all(&size.to_le_bytes())?;
+        out.write_all(b"WAVE")?;
+        for chunk in kept {
+            out.write_all(&chunk.name)?;
+            out.write_all(&(chunk.length as u32).to_le_bytes())?;
+            source.seek(SeekFrom::Start(chunk.start))?;
+            if std::io::copy(&mut (&source).take(chunk.length), &mut out)? != chunk.length {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            out.write_all(&[0][..(chunk.length % 2) as usize])?;
+        }
+        out.write_all(b"axml")?;
+        out.write_all(&(document.len() as u32).to_le_bytes())?;
+        out.write_all(document.as_bytes())?;
+        out.write_all(&[0][..document.len() % 2])?;
+        // On the disk before it takes the place of the old one: a power failure must not leave half a file.
+        out.into_inner().map_err(std::io::IntoInnerError::into_error)?.sync_all()
+    }
+
+    /// Reads all the audio of the file at `path` and gives its SHA-256 (Secure Hash Algorithm, 256 bits).
+    pub fn audio_checksum(&self, path: &Path) -> Result<String> {
+        let Some(chunk) = self.chunks.iter().find(|chunk| &chunk.name == b"data") else { return refused(format!("{}: no audio in the file", path.display())) };
+        let fail = |error: std::io::Error| disk_error(path, &error);
+        let mut file = File::open(path).map_err(fail)?;
+        file.seek(SeekFrom::Start(chunk.start)).map_err(fail)?;
+        let (mut audio, mut checksum, mut bytes) = (file.take(chunk.length), Sha256::new(), vec![0u8; READ_SIZE]);
+        loop {
+            match audio.read(&mut bytes).map_err(fail)? {
+                0 => return Ok(checksum.finalize().iter().map(|byte| format!("{byte:02x}")).collect()),
+                count => checksum.update(&bytes[..count]),
+            }
+        }
+    }
+}

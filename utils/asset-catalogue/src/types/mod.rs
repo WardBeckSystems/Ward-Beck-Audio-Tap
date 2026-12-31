@@ -1,0 +1,41 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The EBUCore data types (EBU (European Broadcasting Union) Tech 3293), one file each. README.md, "CONTRIBUTING: add a data
+//! type", shows the steps.
+
+/// Names the file of each data type and puts its structure in the list.
+macro_rules! data_types {
+    ($($file:ident :: $entry:ident,)*) => {
+        $(pub mod $file;)*
+        /// Every data type of the catalogue.
+        pub static DATA_TYPES: &[crate::entry::DataType] = &[$(crate::entry::DataType::of::<$file::$entry>(),)*];
+    };
+}
+
+// One line for each data type, under its own comment. The comments stay: with one between any two lines, two branches
+// that each add a line merge without a conflict.
+data_types! {
+    // #171 title, alternativeTitle
+    // #172 identifier
+    // #173 creator, contributor, publisher
+    // #174 subject, topic, theme
+    // #175 description
+    // #176 date
+    // #177 type
+    // #178 format: files and audio
+    // #179 format: audioFormatExtended (inside the parent element of #178)
+    // #180 format: loudness (inside the parent element of #178)
+    // #181 dc:source
+    // #182 language
+    // #183 relation, isVersionOf, hasPart and the other relations
+    // #184 coverage
+    // #185 rights
+    // #186 version
+    // #187 publicationHistory
+    // #188 planning
+    // #189 rating, audienceRating
+    // #190 event, action
+    // #191 part
+    // #192 textLine
+    // #193 artefact, costume, food, animal and the stage properties
+    // #194 the Ward-Beck extensions
+}

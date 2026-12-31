@@ -1,0 +1,121 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The EBUCore document of an asset (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1): `ebuCoreMain` with one
+//! `coreMetadata`. Each data type writes and reads its own elements; this file puts them together.
+//!
+//! The same asset at the same revision always gives the same text. Why: the write-back then sees that a file has it.
+
+use crate::error::{refused, Error, Result};
+use crate::store::{add, changed, check_edit, role_of, uuid_of, values, Edit, Store};
+use crate::types::DATA_TYPES;
+use crate::xml::{is_ebucore, Element};
+use roxmltree::Document;
+use rusqlite::Transaction;
+use serde::Serialize;
+use serde_json::Value;
+
+/// The program that writes the documents: the attribute writingLibraryName. The write-back knows its own chunk by it.
+pub(crate) const WRITER: &str = "Ward-Beck Audio Tap";
+const SCHEMA: &str = "https://www.ebu.ch/metadata/schemas/EBUCore/ebucore.xsd";
+const SCHEMA_VERSION: &str = "1.10.1";
+/// The most elements and attributes of a document that is read. Why: a damaged or hostile one must not fill the memory.
+const MOST_NODES: u32 = 1_000_000;
+
+/// What came of an import.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Imported {
+    pub added: usize,
+    /// Values that the asset had already.
+    pub known: usize,
+    /// What the document has and the catalogue did not take, with the reason.
+    pub not_read: Vec<String>,
+}
+
+/// Writes the document of the asset with these data types. None: all of them. Values that may not leave are left out.
+pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>) -> Result<String> {
+    role_of(transaction, uuid)?;
+    let changed_at: String = transaction.query_row("SELECT changed_at FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
+    let (date, time) = changed_at.split_once('T').unwrap_or_default();
+    let mut core = Element::new("ebucore:coreMetadata");
+    for data_type in DATA_TYPES {
+        for value in (data_type.always)(uuid) {
+            (data_type.write_xml)(&value, &mut core)?;
+        }
+        if data_types.is_some_and(|chosen| !chosen.iter().any(|name| name == data_type.name)) {
+            continue;
+        }
+        for kept in values(transaction, uuid, data_type)? {
+            if (data_type.may_leave)(&kept.value) {
+                (data_type.write_xml)(&kept.value, &mut core)?;
+            }
+        }
+    }
+    let main = Element::new("ebucore:ebuCoreMain")
+        .attribute("xmlns:ebucore", Some("urn:ebu:metadata-schema:ebucore"))
+        .attribute("xmlns:dc", Some("http://purl.org/dc/elements/1.1/"))
+        .attribute("schema", Some(SCHEMA))
+        .attribute("version", Some(SCHEMA_VERSION))
+        .attribute("dateLastModified", Some(date))
+        .attribute("timeLastModified", Some(time))
+        .attribute("documentId", Some(format!("urn:uuid:{uuid}")))
+        .attribute("writingLibraryName", Some(WRITER))
+        .child(core);
+    let mut text = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    main.write(&mut text);
+    text.push('\n');
+    Ok(text)
+}
+
+/// Reads XML (Extensible Markup Language). A document with a DTD (Document Type Definition) is refused, so no entity can grow.
+pub(crate) fn parse(text: &str) -> std::result::Result<Document<'_>, roxmltree::Error> {
+    Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: MOST_NODES, ..Default::default() })
+}
+
+impl Store {
+    /// Gives the EBUCore document of the asset.
+    pub fn ebucore(&self, uuid: &str) -> Result<String> {
+        let uuid = uuid_of(uuid)?;
+        self.read(|transaction| document(transaction, &uuid, None))
+    }
+
+    /// Adds the values in an EBUCore document to the asset. It removes nothing, and the same document twice adds nothing
+    /// the second time. A value of a tier that the edit may not change is left out and told.
+    pub fn import_ebucore(&self, uuid: &str, text: &str, edit: &Edit) -> Result<(Imported, Value)> {
+        let uuid = uuid_of(uuid)?;
+        let parsed = parse(text).map_err(|error| Error::Refused(format!("not an EBUCore document: {error}")))?;
+        let Some(core) = parsed.descendants().find(|node| is_ebucore(*node, "coreMetadata")) else { return refused("not an EBUCore document: it has no coreMetadata") };
+        let mut imported = Imported::default();
+        let mut unknown: Vec<&str> = core.children().filter(|node| node.is_element()).map(|node| node.tag_name().name()).filter(|name| !DATA_TYPES.iter().any(|data_type| data_type.elements.contains(name))).collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+        imported.not_read.extend(unknown.iter().map(|name| format!("{name}: not in this catalogue yet")));
+        self.write(|transaction| {
+            role_of(transaction, &uuid)?;
+            for data_type in DATA_TYPES {
+                let found = (data_type.read_xml)(core, &mut imported.not_read);
+                if found.is_empty() {
+                    continue;
+                }
+                match check_edit(transaction, &uuid, data_type, edit) {
+                    Err(Error::Refused(reason)) => {
+                        imported.not_read.push(reason);
+                        continue;
+                    }
+                    result => result?,
+                }
+                for value in found {
+                    match value.and_then(|value| add(transaction, &uuid, data_type, &value, edit)) {
+                        Ok(true) => imported.added += 1,
+                        Ok(false) => imported.known += 1,
+                        Err(Error::Refused(reason)) => imported.not_read.push(reason),
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            if imported.added > 0 {
+                changed(transaction, &uuid)?;
+            }
+            Ok(())
+        })?;
+        Ok((imported, self.asset(&uuid)?))
+    }
+}

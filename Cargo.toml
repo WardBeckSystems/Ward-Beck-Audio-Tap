@@ -117,6 +117,8 @@ wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 # the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
 wbs-is05-writer = { path = "utils/is05-writer" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
+# what is known of each recording: the EBUCore metadata in a SQLite database (WBSps.ca-Site-building-tools#140)
+wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
