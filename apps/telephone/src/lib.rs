@@ -192,16 +192,27 @@ fn request_of(index: usize, settings: &Settings) -> Value {
 }
 
 /// Writes the two files. A write error is logged and the lines run on.
-fn save(state: &State) {
-    let saved = json!({"lines": state.lines.iter().enumerate().map(|(index, line)| request_of(index, &line.settings)).collect::<Vec<_>>(), "chains": state.chains.save(),
-        "presets": state.lines.iter().map(|line| line.presets.iter().map(|preset| preset.as_ref().map(presets::Preset::save)).collect::<Vec<_>>()).collect::<Vec<_>>()});
-    let passwords = json!({"passwords": state.lines.iter().map(|line| line.password.as_str()).collect::<Vec<_>>()});
+///
+/// Why it takes the lock itself: the audio thread waits for the lock, so it is given back before a file is written.
+fn save() {
+    // One at a time, each with the state as it is then: the newest state is written last.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (saved, passwords) = saved_state(&lock());
     for (path, text, private) in [(settings_path(), saved.to_string(), false), (accounts_path(), passwords.to_string(), true)] {
         let written = if private { wbs_common::guard::write_private(&path, &text) } else { std::fs::write(&path, &text) };
         if let Err(error) = written {
             wbs_log::warn("telephone", &format!("{} not written: {error}", path.display()));
         }
     }
+}
+
+/// Gives what the two files keep: the settings, and the passwords.
+fn saved_state(state: &State) -> (Value, Value) {
+    let saved = json!({"lines": state.lines.iter().enumerate().map(|(index, line)| request_of(index, &line.settings)).collect::<Vec<_>>(), "chains": state.chains.save(),
+        "presets": state.lines.iter().map(|line| line.presets.iter().map(|preset| preset.as_ref().map(presets::Preset::save)).collect::<Vec<_>>()).collect::<Vec<_>>()});
+    let passwords = json!({"passwords": state.lines.iter().map(|line| line.password.as_str()).collect::<Vec<_>>()});
+    (saved, passwords)
 }
 
 /// What a request asks of the line's task, after the state is changed.
@@ -331,20 +342,19 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
 /// Handles POST /api/telephone. Gives the new GET.
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
     if let Some(command) = request.get("chain").and_then(Value::as_object) {
-        let mut state = lock();
-        let change = state.chains.post(command)?;
-        save(&state);
+        let change = lock().chains.post(command)?;
+        save();
         wbs_log::information("telephone", &change);
     } else {
         let (index, orders) = {
             let mut state = lock();
             let done = apply(&mut state, request)?;
-            if done.1.save {
-                save(&state);
-            }
             worker::publish(&state);
             done
         };
+        if orders.save {
+            save();
+        }
         if !orders.digits.is_empty() {
             worker::queues(index).keypad.press(&orders.digits);
         }
@@ -367,14 +377,21 @@ fn decibels(peak: f32) -> f64 {
 pub fn status() -> Value {
     let mxl = wbs_plugin::services::mxl();
     let flows: Vec<Value> = mxl.flow_ids().into_iter().filter_map(|id| mxl.flow_information(&id)).map(|flow| json!({"id": flow.flow_id, "label": flow.label})).collect();
-    let mut state = lock();
-    let lines: Vec<Value> = state
-        .lines
-        .iter_mut()
+    // The audio thread waits for this lock: it is held for the copy only. The chains have no copy: they make their part.
+    let (copy, chains) = {
+        let mut state = lock();
+        let copy = state.lines.clone();
+        for line in &mut state.lines {
+            (line.caller_peak, line.send_peak) = (0.0, 0.0);
+        }
+        (copy, state.chains.save())
+    };
+    let lines: Vec<Value> = copy
+        .iter()
         .enumerate()
         .map(|(index, line)| {
             let settings = &line.settings;
-            let value = json!({
+            json!({
                 "line": index + 1, "label": settings.label, "exchange": settings.exchange, "user": settings.user, "password_set": !line.password.is_empty(),
                 "answer_by_itself": settings.answer_by_itself, "longest_call_seconds": settings.longest_call_seconds,
                 "send": settings.send, "left_out": line.left_out, "receive_flow": worker::receive_flow(index),
@@ -383,12 +400,10 @@ pub fn status() -> Value {
                 "codec": line.codec, "caller": line.caller, "waiting": line.waiting,
                 "presets": presets::KEYS.iter().zip(&line.presets).filter(|(_, preset)| preset.is_some()).map(|(&key, _)| key).collect::<Vec<_>>(), "on_air": line.on_air, "held": line.held, "error": line.error, "last_end": line.last_end,
                 "caller_decibels": decibels(line.caller_peak), "send_decibels": decibels(line.send_peak),
-            });
-            (line.caller_peak, line.send_peak) = (0.0, 0.0);
-            value
+            })
         })
         .collect();
-    json!({"lines": lines, "chains": state.chains.save(), "flows": flows})
+    json!({"lines": lines, "chains": chains, "flows": flows})
 }
 
 /// The signal path of a receive flow: it comes from outside the Tap. Why: the AES67 transmitters print it in their
