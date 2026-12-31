@@ -1,0 +1,14 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-virtual-clips"
+description = "Virtual clips: a clip as a record of pointers into recordings (which asset, from which sample to which, gain, fades, crossfades, nested clips), its checks against the real sources, and a renderer that makes its samples block by block"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+# float_roundtrip: a gain that is read and written again keeps each digit, so the written form is stable
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+uuid = { version = "1", features = ["serde"] }

@@ -1,0 +1,45 @@
+{
+  "schema": "wbs-virtual-clip/1",
+  "uuid": "0195d3a0-0000-7000-8000-000000000001",
+  "name": "Opening",
+  "sample_rate": 48000,
+  "timecode_origin_samples": 172800000,
+  "pieces": [
+    {
+      "source": {
+        "kind": "asset",
+        "uuid": "0195d3a0-0000-7000-8000-0000000000aa",
+        "sample_rate": 48000,
+        "audio_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "first_sample": 96000,
+      "last_sample": 143999,
+      "tracks": [
+        1,
+        2
+      ],
+      "gain_decibels": -3.0206,
+      "fade_in": {
+        "samples": 480,
+        "shape": "linear"
+      }
+    },
+    {
+      "source": {
+        "kind": "clip",
+        "uuid": "0195d3a0-0000-7000-8000-000000000002",
+        "sample_rate": 48000
+      },
+      "first_sample": 0,
+      "last_sample": 47999,
+      "tracks": [
+        1,
+        null
+      ],
+      "crossfade_before": {
+        "samples": 960,
+        "shape": "equal_power"
+      }
+    }
+  ]
+}
