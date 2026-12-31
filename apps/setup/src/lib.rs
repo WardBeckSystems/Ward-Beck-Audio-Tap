@@ -19,3 +19,7 @@ mod profile;
 mod secrets;
 mod settings;
 
+/// Held by the test that moves the state folder of the process (WBS_LOG_FILE) to write, and by each test that uses the
+/// folder to read. Why: the tests run at the same time, and the folder is one value of the whole process.
+#[cfg(test)]
+static STATE_FOLDER: std::sync::RwLock<()> = std::sync::RwLock::new(());
