@@ -90,8 +90,7 @@ fn the_vision_mixer_follows_the_talker_and_a_manual_cut_wins() {
 
     // the link is off: the mixer is not seen, and AUTO stays off
     mixer(json!({"link": {"enabled": false}})).unwrap();
-    std::thread::sleep(Duration::from_millis(400));
-    assert_eq!(get("/api/camera-follow")["error"], "THE VISION MIXER LINK IS OFF");
+    wait_for("the link off", 10, |state| state["error"] == "THE VISION MIXER LINK IS OFF");
     assert!(follow(json!({"auto": true})).is_err());
 
     mixer(json!({"link": {"base": flowxer(), "enabled": true}})).unwrap();
