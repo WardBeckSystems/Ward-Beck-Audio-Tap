@@ -53,11 +53,16 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
 /// Writes a finished WAVE file with the chunks of SPROCKETS. `make`: what made it from the capture `TAKE`. `more`: chunks
 /// after the audio.
 pub(crate) fn write_wave(path: &Path, uuid: &str, make: Option<&str>, audio: &[u8], more: &[(&[u8; 4], &[u8])]) {
-    let history = make.map_or(String::new(), |_| format!("<HISTORY><PARENT_UID>{TAKE}</PARENT_UID><PARENT_FILENAME>a &amp; b.wav</PARENT_FILENAME></HISTORY>"));
-    let recipe = make.map_or(String::new(), |make| format!("<RECIPE>{}</RECIPE>", json!({"make": make, "gain_db": -6.0})));
+    write_wave_of(path, uuid, make.map(|make| (TAKE, json!({"make": make, "gain_db": -6.0}))), 48_000, audio, more);
+}
+
+/// Does the work of `write_wave` for a file at any sample rate. `made`: the source and the recipe.
+pub(crate) fn write_wave_of(path: &Path, uuid: &str, made: Option<(&str, Value)>, rate: u32, audio: &[u8], more: &[(&[u8; 4], &[u8])]) {
+    let history = made.as_ref().map_or(String::new(), |(source, _)| format!("<HISTORY><PARENT_UID>{source}</PARENT_UID><PARENT_FILENAME>a &amp; b.wav</PARENT_FILENAME></HISTORY>"));
+    let recipe = made.as_ref().map_or(String::new(), |(_, recipe)| format!("<RECIPE>{recipe}</RECIPE>"));
     let ixml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><BWFXML><FILE_UID>{uuid}</FILE_UID>{history}<WARD_BECK>{recipe}<AUDIO_SHA256>{}</AUDIO_SHA256></WARD_BECK></BWFXML>", sha256(audio));
     let bext = [7u8; 604];
-    let format = [1, 0, 1, 0, 0x80, 0xBB, 0, 0, 0x80, 0x32, 2, 0, 3, 0, 24, 0];
+    let format = [&[1, 0, 1, 0][..], &rate.to_le_bytes(), &(rate * 3).to_le_bytes(), &[3, 0, 24, 0]].concat();
     let mut body = b"WAVE".to_vec();
     let first: [(&[u8; 4], &[u8]); 4] = [(b"bext", &bext), (b"fmt ", &format), (b"iXML", ixml.as_bytes()), (b"data", audio)];
     for (name, content) in first.iter().chain(more) {

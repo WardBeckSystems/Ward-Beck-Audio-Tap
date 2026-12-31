@@ -189,6 +189,24 @@ the places of a person are in tables of their own.
   is not in this repository, because it names no licence.
 - **The day a recording was made** is read from the chunk `bext` when the file is registered (`src/types/dates.rs`).
 
+## Review notes
+
+A review note (#157) is a line of timed text with the type `review note`. Beside what EBUCore has, it has `written_at`, `state` and
+`answers`; these three stay in the catalogue and are in no document.
+
+- **The edits** are in `src/notes.rs`. Each note and each answer has an identifier that the program of its writer made, so
+  nothing comes twice. A change names the revision of the note that was read; an answer changes the note too.
+- **Along the lineage** (`src/follow.rs`): the relations say what a file was made from, and the recipe in the header of the file says
+  which part: `first_sample` to `end_sample` of an `export`; everything of a `flac`, a `repair` and an `adm`; or, for a program that
+  renders a virtual clip, its record under `clip`. The place is counted in seconds as whole fractions over all steps, and becomes a sample
+  only at the end.
+- **A place is never guessed.** With no readable file, no recipe that is known, or no sample rate, the note is given without a place and with
+  the reason. A note does not go up to the source, nor across to another file of it.
+- **A new recipe** needs its line in the table of `src/follow.rs`. Until then its notes are shown without a place.
+- **As markers** (`src/markers.rs`): only into an export whose profile has `review_note_markers`. Our cue points have numbers from
+  0x57420000, and only those are ever replaced. A file with the markers of another program is refused. Notes that are done and
+  the names of the writers are left out.
+
 ## Decision: artefacts (#193), for the owner to confirm
 
 **Only the microphones and the equipment that matter to the audio.** They are the data type `equipment`, a part of the
@@ -235,6 +253,9 @@ catalogue is filled from the sidecars.
 | `src/lifecycle.rs`, `src/holds.rs` | The states, the purge list, the legal holds and what they cover |
 | `src/storage_tiers.rs` | The storage tiers, the rule for each state, and how far each move is ([utils/storage-tiers](../storage-tiers/README.md)) |
 | `src/held_files.rs` | Are the files of the held assets still there |
+| `src/notes.rs` | The edits of the review notes |
+| `src/follow.rs` | The notes of an asset and of its sources, at their places in it |
+| `src/markers.rs` | The review notes as the chunks `cue ` and `adtl` |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/stacks.rs`, `stack_proposals.rs`, `stack_compare.rs` | The version stacks, what could be one, and how two members lie beside each other |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |

@@ -265,7 +265,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
 | `{"action": "propagate", "uuid", "data_type", "plan", "delivered"?, "source"?, "privileged"?}` | Does what the preview with this `plan` shows, and the same `delivered`. 409: something changed since. Gives `{uuid, data_type, changed, files}` |
 | `{"action": "inheritance", "uuid", "data_type", "kind"?, "local", "revision"?, "privileged"?}` | `local` true: no correction changes this field of the asset. False: the next one does. `kind` where the values have one |
-| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
+| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `review_note_markers` among them: the review notes that are not done also go into the file as markers (`cue ` and `adtl`). `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
 | `{"action": "sidecar_folder", "folder", "profile"}` | Writes a sidecar beside each archived recording in the folder, now and after each edit, with the data types of the export profile. `null`: no more; those that are there stay |
@@ -447,6 +447,34 @@ curl -s -X POST http://127.0.0.1:8467/api/catalogue/stacks -d '{"action": "compa
 curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play", "players": [1, 2]}'
 curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "choose", "player": 2}'
 ```
+
+### Review notes `/api/catalogue/notes`
+
+Notes at a sample of a recording, with answers (WBSps.ca-Site-building-tools #157). A note follows the lineage: it shows at the
+right sample of every file that was made from the recording ([utils/asset-catalogue](../utils/asset-catalogue/README.md#review-notes)).
+
+`GET /api/catalogue/notes?uuid=<uuid>` gives `{uuid, sample_rate, notes, cut_away, not_followed}`:
+
+| Field | What it is |
+|---|---|
+| `notes[].asset`, `steps`, `revision` | The asset that has the note, how many steps up the lineage it is (0: this one), and the revision of the note |
+| `notes[].note` | `{identifier, text, position: {sample, sample_rate, duration_samples?}, state, written_at, agent?, answers?: [{identifier, text, written_at, agent?}]}`; the position is that in its own asset. `state` is `open`, `answered` or `done` |
+| `notes[].places` | Where it is in this asset: `[{sample, sample_rate, duration_samples?, certainty, cut?}]`. `certainty` is `exact`, or `nearest` when it falls between two samples of another sample rate. `cut`: a part of its range is not in this file |
+| `notes[].reason` | Why `places` is empty: the place is not known, and it is not guessed |
+| `cut_away` | How many notes are about a part that is not in this file |
+
+| POST body | Does |
+|---|---|
+| `{"action": "add", "uuid", "note": {"identifier", "text", "position", "agent"?, "written_at"?}}` | Adds a note |
+| `{"action": "answer", "uuid", "note", "answer": {"identifier", "text", "agent"?, "written_at"?}}` | Answers the note with the identifier `note`. An open note is then `answered` |
+| `{"action": "change", "uuid", "note", "text"?, "state"?, "revision"}` | Changes the text or the state |
+| `{"action": "clip", "clip"}` | Gives the notes in a virtual clip, from its record; it keeps nothing |
+
+The first three answer `{asset, entry_id, revision, revision_before?, note, known}`. The caller makes each `identifier`. A note or an answer that is there already is not added again (`known: true`), so it can be sent
+again after a lost connection. 409: somebody changed or answered the note since `revision`. 404: no such asset or note. 400: also for a
+recording under a legal hold, and for a `position` with a timecode, which is technical. `agent`
+is `{who: "person", names: [{text}], agreed?: true}`: without `agreed` the name goes into no document and no file. The log has no
+text and no name.
 
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 

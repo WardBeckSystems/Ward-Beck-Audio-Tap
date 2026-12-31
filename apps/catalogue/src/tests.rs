@@ -365,9 +365,10 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(send("POST", "/api/catalogue", "[]").0, 400);
     assert_eq!(send("GET", "/api/catalogue/ebucore", "").0, 400);
     assert_eq!(get("uuid=x").0, 400);
+    crate::notes::check();
     assert!(wbs_plugin::quiet_post("/api/catalogue", "{}"), "the body does not go into the log");
     let log = std::fs::read_to_string(wbs_log::log_path()).unwrap_or_default();
-    assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa"), "{log}");
+    assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa") && !log.contains("Too loud"), "{log}");
     crate::listener::tests::a_take_is_listened_to_found_and_compared();
     crate::unregistered::tests::what_nobody_registered_is_listed_and_kept();
 }

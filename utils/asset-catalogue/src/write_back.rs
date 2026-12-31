@@ -6,7 +6,8 @@
 //! - A file is written to only when all of this is true: its asset is an export in the catalogue, the user gave the file
 //!   an export profile, and the file itself says that it is this export (its UUID (Universally Unique Identifier), its
 //!   source and its recipe). All of it is asked again just before the file is replaced.
-//! - The export profile lists the data types that may go into a file.
+//! - The export profile lists the data types that may go into a file. `review_note_markers` in it puts the review notes that are
+//!   not done into the file as markers too (markers.rs), those of its sources at their places in it.
 //! - An edit puts the file into the queue in its own transaction. Many edits give one write, of the newest state.
 //! - The writer makes a new file beside the old one, checks its audio against the checksum, and renames it into place. So
 //!   nobody ever sees half a file, and a hard link to the old file keeps the old bytes.
@@ -15,6 +16,7 @@
 use crate::ebucore::document;
 use crate::entry::Tier;
 use crate::error::{refused, Error, Result};
+use crate::follow;
 use crate::store::{data_type_of, role_of, Store, NOW};
 use crate::wave::{disk_error, WaveFile};
 use crate::sidecar;
@@ -29,6 +31,8 @@ pub(crate) const MOST_ATTEMPTS: u32 = 8;
 pub(crate) const FIRST_WAIT: i64 = 10;
 /// A file that is `running` for so many seconds was left by a program that stopped, and is taken again.
 const LEFT_BEHIND: i64 = 1800;
+/// What an export profile has for the review notes as markers. It is no data type: the notes are in `text_lines`.
+pub(crate) const NOTE_MARKERS: &str = "review_note_markers";
 /// The end of the name of a new file until it takes the place of the old one.
 const UNFINISHED: &str = "wbs-write-back";
 
@@ -48,6 +52,8 @@ pub(crate) struct Job {
     claim: String,
     attempts: u32,
     document: String,
+    /// The markers as whole chunks. None: the profile does not have them.
+    markers: Option<Vec<u8>>,
 }
 
 /// Puts the export files of an asset into the queue. A file with no profile is left alone. An archived asset gets its sidecar
@@ -123,7 +129,7 @@ impl Store {
     /// Rights are refused: they stay in the catalogue.
     pub fn set_profile(&self, name: &str, data_types: &[String]) -> Result<()> {
         crate::shared::check_text("the name of the profile", name).map_err(Error::Refused)?;
-        for data_type in data_types {
+        for data_type in data_types.iter().filter(|name| *name != NOTE_MARKERS) {
             if data_type_of(data_type)?.tier == Tier::Rights {
                 return refused(format!("{data_type}: it stays in the catalogue and goes into no file"));
             }
@@ -246,7 +252,8 @@ impl Store {
             let (asset, data_types): (String, String) = transaction.query_row("SELECT asset_uuid, data_types FROM asset_file JOIN export_profile ON name = profile WHERE path = ?1", [&path], |row| Ok((row.get(0)?, row.get(1)?)))?;
             let data_types: Vec<String> = serde_json::from_str(&data_types).map_err(|error| Error::Storage(format!("the export profile of {path}: {error}")))?;
             let document = document(transaction, &asset, Some(&data_types))?;
-            Ok(Some(Job { path, asset, claim, attempts, document }))
+            let markers = if data_types.iter().any(|name| name == NOTE_MARKERS) { Some(follow::markers(transaction, &asset)?) } else { None };
+            Ok(Some(Job { path, asset, claim, attempts, document, markers }))
         })
     }
 
@@ -257,14 +264,18 @@ impl Store {
         let path = Path::new(&job.path);
         let before = state_of(path)?;
         let file = check_file(path, &job.asset)?;
-        if file.has_document(&job.document) {
+        if job.markers.is_some() {
+            file.check_markers_are_ours()?;
+        }
+        let markers = job.markers.as_deref().unwrap_or_default();
+        if file.has(&job.document, markers) {
             return self.finish(job, || Ok(()));
         }
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let unfinished = Unfinished(path.with_file_name(format!(".{name}.{UNFINISHED}")));
         // Left by a program that stopped in the middle. Its name says that it is one of ours.
         let _ = std::fs::remove_file(&unfinished.0);
-        file.write_with(path, &unfinished.0, &job.document)?;
+        file.write_with(path, &unfinished.0, &job.document, markers)?;
         let permissions = path.metadata().map_err(|error| disk_error(path, &error))?.permissions();
         // Only when they differ: a disk that keeps no permissions can refuse any change of them.
         if unfinished.0.metadata().map_err(|error| disk_error(&unfinished.0, &error))?.permissions() != permissions {

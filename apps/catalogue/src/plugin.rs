@@ -50,6 +50,7 @@ impl Plugin for CataloguePlugin {
             "/api/catalogue/music" => Some(reply(crate::listener::read(query))),
             "/api/catalogue/tiers" => Some(reply(crate::tiers::read(query))),
             "/api/catalogue/alike" => Some(reply(crate::listener::alike(query))),
+            "/api/catalogue/notes" => Some(reply(crate::notes::read(query))),
             "/api/catalogue/ebucore" => Some(Ok(match crate::ebucore(query) {
                 Ok(document) => Reply::Raw(200, vec![("Content-Type".into(), "application/xml; charset=utf-8".into())], document.into_bytes()),
                 Err(error) => failure(&error),
@@ -63,6 +64,7 @@ impl Plugin for CataloguePlugin {
         let act = match path {
             "/api/catalogue" => crate::post,
             "/api/catalogue/stacks" => crate::stacks::post,
+            "/api/catalogue/notes" => crate::notes::post,
             "/api/catalogue/categories" => crate::takes::change_categories,
             "/api/catalogue/tiers" => crate::tiers::post,
             "/api/catalogue/unregistered" => crate::unregistered::register,
@@ -79,7 +81,7 @@ impl Plugin for CataloguePlugin {
     /// Keeps the bodies out of the log: they can have names and rights. The catalogue logs the action and the UUID
     /// (Universally Unique Identifier) itself.
     fn quiet_post(&self, path: &str, _body: &str) -> bool {
-        ["/api/catalogue", "/api/catalogue/stacks", "/api/catalogue/categories"].contains(&path)
+        ["/api/catalogue", "/api/catalogue/stacks", "/api/catalogue/notes", "/api/catalogue/categories"].contains(&path)
     }
 }
 

@@ -437,3 +437,26 @@ fn a_hold_on_a_member_closes_its_stack_and_not_the_other_members() {
     store.lift_hold(&hold, &declared("settled"), |_| Ok(())).unwrap();
     store.end_stack(uuid, &operator()).unwrap();
 }
+
+/// A review note (#157) belongs to one recording. It shows in what was made from it, and no correction copies it or takes it away.
+#[test]
+fn a_correction_leaves_the_review_notes_alone() {
+    let (_folder, store) = chain("propagation-notes");
+    let note = |identifier: &str| json!({"identifier": identifier, "text": identifier, "position": {"sample": 0, "sample_rate": 48_000}});
+    store.add_note(TAKE, &note("on the take"), &operator()).unwrap();
+    store.add_note(EDIT, &note("on the edit"), &operator()).unwrap();
+    // The stack of the edit is no source of it, although it has a note of its own.
+    let stack = serde_json::from_value(json!({"members": [{"uuid": TAKE, "role": "take"}, {"uuid": EDIT, "role": "mix"}]})).unwrap();
+    let stack = store.save_stack(&stack, &operator()).unwrap();
+    store.add_note(stack["uuid"].as_str().unwrap(), &note("on the stack"), &operator()).unwrap();
+    let own = |asset: &str| -> Vec<Value> { store.asset(asset).unwrap()["entries"]["text_lines"].as_array().cloned().unwrap_or_default() };
+    let before = [TAKE, EDIT, MIX].map(own);
+    assert_eq!(before.each_ref().map(Vec::len), [1, 1, 0]);
+    store.add(TAKE, "titles", &main_title("en", "Winter"), &operator()).unwrap();
+    propagate(&store, TAKE, "titles");
+    assert_eq!([TAKE, EDIT, MIX].map(own), before);
+    assert!(store.preview(correction(TAKE, "text_lines"), 0, 10).is_err());
+    let shown = store.notes(EDIT).unwrap();
+    let assets: Vec<&Value> = shown["notes"].as_array().unwrap().iter().map(|note| &note["asset"]).collect();
+    assert!(assets.contains(&&json!(TAKE)) && assets.contains(&&json!(EDIT)) && assets.len() == 2, "{shown}");
+}

@@ -257,7 +257,7 @@ impl Clip {
     }
 
     /// Checks the clip by itself. Gives the sample of the clip at which each piece starts, and the length of the clip.
-    pub(crate) fn starts(&self) -> Result<(Vec<u64>, u64), Refusal> {
+    pub fn starts(&self) -> Result<(Vec<u64>, u64), Refusal> {
         self.check_whole().map_err(|reason| reason.in_clip(self.uuid))?;
         let (mut starts, mut end) = (Vec::with_capacity(self.pieces.len()), 0u64);
         for (index, piece) in self.pieces.iter().enumerate() {
