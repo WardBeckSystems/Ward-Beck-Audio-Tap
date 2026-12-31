@@ -61,6 +61,7 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 | `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
 | `/api/import?quarantine=1` | GET | `{quarantine: [{uuid, path, source_name, reasons}], closed}`: every file in the quarantine of the open stores. `closed`: the stores that are not open, whose quarantine is not known |
 | `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |
+| `/api/import/file?uuid=<uuid>&from=<byte>` | GET | The file of an imported asset as it is, from this byte, at most 4 mebibytes in one answer. At the end the answer is empty. 404 for a file in the quarantine |
 | `/api/import` | POST | `{"action": "import", "store", "files": [path]}` or `{"action": "import", "store", "folder": path}` (with the folders in it). The answer is `{job}` |
 | `/api/import` | POST | `{"action": "stop", "job"?}`: one job, or all jobs and uploads. A copy that is stopped is removed |
 | `/api/import` | POST | `{"action": "upload", "store", "name", "bytes", "sha256"?}`: `{upload, parts}` |
@@ -264,6 +265,22 @@ database is locked, damaged or of a newer version. The log has the action and th
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",
   "value": {"kind": "main", "texts": [{"language": "en", "text": "Winter concert"}, {"language": "fr-CA", "text": "Concert d’hiver"}]}}'
 ```
+
+### Files that the catalogue does not know: `/api/catalogue/unregistered`
+
+The audio files in the media folders of the Tap that nobody registered (WBSps.ca-Site-building-tools #141). It looks in the
+folders of SPROCKETS (but not at a take that is being recorded), the stores of IMPORT and their quarantine, the media folder of
+MOS (Media Object Server), and the folders of carts, loops, paging, audience, laughs and the player. It never deletes, moves or
+changes an audio file.
+
+| Path | Method | What |
+|---|---|---|
+| `/api/catalogue/unregistered?limit=&offset=` | GET | `{files: [{path, folder, bytes, uuid, in_catalogue}], count, complete, being_recorded, folders: [{folder, holds, is_there}], not_read}`. `uuid` is `null` when the file has none. `in_catalogue`: the asset is known, but not this place. `complete` false: there are more files than the Tap looks at |
+| `/api/catalogue/unregistered` | POST | `{"path"}` or `{"uuid"}` registers one file, and gives the asset. A second time gives the same asset |
+
+A file with no UUID (Universally Unique Identifier) gets one in a record `<name>.json` beside it, as an import does. A record that
+is there is never replaced. A damaged file, a file in the quarantine, a link and a path outside these folders are refused with
+the reason.
 
 ### Find takes: `/api/catalogue/takes`, `/categories`, `/music`, `/alike`
 

@@ -5074,9 +5074,12 @@ version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "uuid",
  "wbs-asset-address",
  "wbs-asset-catalogue",
  "wbs-common",
+ "wbs-ingest",
  "wbs-log",
  "wbs-music-analysis",
  "wbs-plugin",

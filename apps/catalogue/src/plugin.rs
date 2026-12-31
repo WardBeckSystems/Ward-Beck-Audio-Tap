@@ -43,6 +43,7 @@ impl Plugin for CataloguePlugin {
             "/api/catalogue" => Some(reply(crate::read(query))),
             "/api/catalogue/takes" => Some(reply(crate::takes::read(query))),
             "/api/catalogue/categories" => Some(reply(crate::takes::categories(query))),
+            "/api/catalogue/unregistered" => Some(reply(crate::unregistered::read(query))),
             "/api/catalogue/music" => Some(reply(crate::listener::read(query))),
             "/api/catalogue/alike" => Some(reply(crate::listener::alike(query))),
             "/api/catalogue/ebucore" => Some(Ok(match crate::ebucore(query) {
@@ -58,6 +59,7 @@ impl Plugin for CataloguePlugin {
         let act = match path {
             "/api/catalogue" => crate::post,
             "/api/catalogue/categories" => crate::takes::change_categories,
+            "/api/catalogue/unregistered" => crate::unregistered::register,
             "/api/catalogue/music" => |fields| crate::listener::act(Task::Music, fields),
             "/api/catalogue/alike" => |fields| crate::listener::act(Task::Likeness, fields),
             _ => return None,

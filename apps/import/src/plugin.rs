@@ -31,6 +31,19 @@ fn part_of(rest: &str) -> Option<(Uuid, u64)> {
     Some((Uuid::parse_str(identifier).ok()?, offset.parse().ok()?))
 }
 
+/// Answers GET /api/import/file. Why bytes with no kind: the page says itself what it does with them, and no browser opens them
+/// as a page.
+fn file_part(query: &str) -> Reply {
+    let Some(identifier) = query_value(query, "uuid").and_then(|text| Uuid::parse_str(text.trim()).ok()) else { return json_error(400, "uuid is the identifier of an asset") };
+    let Some(from) = query_value(query, "from").map_or(Some(0), |text| text.trim().parse().ok()) else { return json_error(400, "from is the number of a byte") };
+    let headers = [("Content-Type", "application/octet-stream"), ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")];
+    match desk().part_of_file(&identifier, from) {
+        Ok(Some(part)) => Reply::Raw(200, headers.map(|(name, value)| (name.to_string(), value.to_string())).to_vec(), part),
+        Ok(None) => json_error(404, "no such asset in an open store"),
+        Err(why) => json_error(500, &why),
+    }
+}
+
 impl Plugin for ImportPlugin {
     wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
@@ -42,6 +55,9 @@ impl Plugin for ImportPlugin {
     }
 
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
+        if path == "/api/import/file" {
+            return Some(Ok(file_part(query)));
+        }
         if path != "/api/import" {
             return None;
         }
@@ -82,6 +98,11 @@ mod tests {
         assert!(endpoints.iter().any(|endpoint| endpoint.path == PARTS && endpoint.post && !endpoint.get), "{endpoints:?}");
         assert!(endpoints.iter().any(|endpoint| endpoint.path == "/api/import" && endpoint.post && endpoint.get));
         assert_eq!(part_of("019b7000-0000-7000-8000-000000000001/42").map(|part| part.1), Some(42));
+        assert!(endpoints.iter().any(|endpoint| endpoint.path == "/api/import/file" && endpoint.get), "{endpoints:?}");
+        for (query, expected) in [("uuid=x", 400), ("uuid=019b7000-0000-7000-8000-000000000001&from=-1", 400), ("uuid=019b7000-0000-7000-8000-000000000001", 404)] {
+            let Some(Ok(Reply::Json(status, _))) = ImportPlugin.get("/api/import/file", query) else { panic!("{query}") };
+            assert_eq!(status, expected, "{query}");
+        }
         assert!(part_of("../42").is_none() && part_of("019b7000-0000-7000-8000-000000000001/-1").is_none());
         assert!(ImportPlugin.post_bytes("/api/ingest/browser-tab", b"").is_none(), "the part of another plugin");
         let Some(Ok(Reply::Json(status, _))) = ImportPlugin.post_bytes("/api/ingest/import/x", b"") else { panic!() };

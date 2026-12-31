@@ -173,3 +173,44 @@ fn a_rejected_file_comes_in_with_an_override() {
     assert!(place.folder.join("store/slow.wav").is_file());
     assert_eq!(place.desk.quarantine(), json!({"quarantine": [], "closed": []}));
 }
+
+#[test]
+fn an_asset_comes_back_as_it_went_in_and_a_file_in_the_quarantine_does_not() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    std::fs::write(place.folder.join("card/bad.wav"), "bad").unwrap();
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let status = place.desk.status();
+    let identifier = |outcome: &str| {
+        let results = status["jobs"][0]["results"].as_array().unwrap();
+        Uuid::parse_str(results.iter().find(|result| result["outcome"] == outcome).unwrap()["uuid"].as_str().unwrap()).unwrap()
+    };
+    let good = identifier("imported");
+    assert_eq!(place.desk.part_of_file(&good, 0), Ok(Some(wave(1))));
+    assert_eq!(place.desk.part_of_file(&good, 10), Ok(Some(wave(1)[10..].to_vec())));
+    assert_eq!(place.desk.part_of_file(&good, 1 << 40), Ok(Some(vec![])));
+    assert_eq!(place.desk.part_of_file(&identifier("quarantined"), 0), Ok(None));
+    std::fs::remove_file(place.folder.join("store/a.wav")).unwrap();
+    assert!(place.desk.part_of_file(&good, 0).unwrap_err().contains("a.wav"));
+}
+
+/// The store keeps the sound: another Tap that starts with nothing but the store gives it back.
+#[test]
+fn a_sound_that_was_kept_outlives_every_memory_of_the_tap() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let identifier = Uuid::parse_str(place.desk.status()["jobs"][0]["results"][0]["uuid"].as_str().unwrap()).unwrap();
+    let folder = &place.folder;
+    // The first desk holds the store until it goes, so its files are copied to a second store.
+    let second = folder.join("second");
+    std::fs::create_dir(&second).unwrap();
+    for name in ["a.wav", "a.wav.json"] {
+        std::fs::copy(folder.join("store").join(name), second.join(name)).unwrap();
+    }
+    let later = Desk::new(Allowed::new(vec![], vec![second]), Hooks::default(), 0);
+    later.open_stores();
+    assert_eq!(later.part_of_file(&identifier, 0), Ok(Some(wave(1))));
+}

@@ -52,6 +52,9 @@ damage stays in the quarantine.
 `apps/import/src/desk.rs`, `Desk::from_environment`, puts them in. The record has `asset.uuid` and `asset.audio_sha256` in the
 same places as the sidecar of a SPROCKETS take.
 
+`Store::read_part` (`src/give_back.rs`) gives a part of an imported file back as it is, so that a page can lose its own copy (#141).
+It gives nothing from the quarantine.
+
 ## Known limits
 
 - A format other than WAVE is not read: it goes to the quarantine. Nothing is converted.
