@@ -105,6 +105,13 @@ pub fn rtp_payload(packet: &[u8]) -> Option<(&[u8], u16)> {
     Some((payload, u16::from_be_bytes([packet[2], packet[3]])))
 }
 
+/// Gives the time stamp of an RTP packet that `rtp_payload` took: the sender's count of samples at its first sample.
+///
+/// Why: its slope against the arrival time is the rate of the sender (sender_rate.rs).
+pub(crate) fn rtp_timestamp(packet: &[u8]) -> u32 {
+    u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]])
+}
+
 /// Decodes big-endian interleaved L24 / L16 PCM (Pulse-Code Modulation) to planar f32. Why: the ring stores planar f32.
 pub fn decode_pcm(payload: &[u8], bytes_per_sample: usize, channels: usize, scale: f64) -> Vec<Vec<f32>> {
     let frames = payload.len() / (bytes_per_sample * channels);
@@ -331,6 +338,7 @@ impl TestPoint {
             };
             let packet = &buffer[..length];
             let Some((payload, sequence)) = rtp_payload(packet) else { continue };
+            let arrival_nanoseconds = wbs_common::current_tai_nanoseconds();
             let frames = payload.len() / (bytes_per_sample * channel_count);
             if frames == 0 {
                 continue;
@@ -350,6 +358,7 @@ impl TestPoint {
                 state.ring = Some(TapRing::new(channel_count, frames, sample_rate, RING_SECONDS));
             }
             sized = true;
+            state.sender_rate.take(rtp_timestamp(packet), arrival_nanoseconds, sample_rate);
             state.write_planar(self.slot, &planar);
             state.status = "running".into();
             state.hint = None;
