@@ -2,15 +2,15 @@
 
 - **Version:** `26.12.31`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T18:52:56Z`
+- **Generated (UTC):** `2026-12-31T19:28:47Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
-- **Total Components:** `771`
+- **Total Components:** `772`
 
 ## Ecosystem Breakdown
 
 | Ecosystem | Components |
 | --- | ---: |
-| `cargo` | 699 |
+| `cargo` | 700 |
 | `git-submodule` | 72 |
 
 ## License Summary
@@ -18,7 +18,7 @@
 | License | Components |
 | --- | ---: |
 | `MIT OR Apache-2.0` | 239 |
-| `UNSPECIFIED` | 182 |
+| `UNSPECIFIED` | 183 |
 | `Apache-2.0` | 95 |
 | `MIT` | 77 |
 | `Apache-2.0 OR MIT` | 52 |
@@ -44,7 +44,7 @@
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 |
 | *(+12 other licenses)* | |
 
-## Rust Cargo Crates (699)
+## Rust Cargo Crates (700)
 
 | Component | Version | License |
 | --- | --- | --- |
@@ -248,7 +248,7 @@
 | `ident_case` | `1.0.1` | `MIT/Apache-2.0` |
 | `idna` | `1.1.0` | `MIT OR Apache-2.0` |
 | `idna_adapter` | `1.2.2` | `Apache-2.0 OR MIT` |
-| *(499 more in `sbom.cdx.json`)* | | |
+| *(500 more in `sbom.cdx.json`)* | | |
 
 ## Git Submodules (72)
 
@@ -268,13 +268,13 @@
 | `SUB MODULE - Codec-Link.WBSps.ca` | `d9f26e23eb88` | `UNSPECIFIED` |
 | `SUB MODULE - Computer.WBSps.ca` | `0d43adde50ef` | `UNSPECIFIED` |
 | `SUB MODULE - COMS.WBSps.ca` | `26b1a2a246da` | `UNSPECIFIED` |
-| `SUB MODULE - core` | `95988f4d91a3` | `UNSPECIFIED` |
+| `SUB MODULE - core` | `7ffcfccff275` | `UNSPECIFIED` |
 | `SUB MODULE - Crossover.WBSps.ca` | `689d89cd2e19` | `UNSPECIFIED` |
 | `SUB MODULE - Distribution.WBSps.ca` | `d2e526d86903` | `UNSPECIFIED` |
 | `SUB MODULE - Ember-Plus.WBSps.ca` | `bfec066d21af` | `UNSPECIFIED` |
 | `SUB MODULE - ENGINE.PLACE.WBSps.ca` | `e4c634c1bc6b` | `UNSPECIFIED` |
 | `SUB MODULE - Expander.WBSps.ca` | `699df7760fb6` | `UNSPECIFIED` |
-| `SUB MODULE - Faders.WBSps.ca` | `7328b4b3bd99` | `UNSPECIFIED` |
+| `SUB MODULE - Faders.WBSps.ca` | `50323dfd83f0` | `UNSPECIFIED` |
 | `SUB MODULE - Feedback-Suppressor.WBSps.ca` | `516676bfa511` | `UNSPECIFIED` |
 | `SUB MODULE - FIR-Filter.WBSps.ca` | `97eed942a351` | `UNSPECIFIED` |
 | `SUB MODULE - Flanger.WBSps.ca` | `680f93808f10` | `UNSPECIFIED` |
@@ -298,7 +298,7 @@
 | `SUB MODULE - NMOS-BCP-008.WBSps.ca` | `b17eb784f9d4` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-IS-04.WBSps.ca` | `778a1b2bb07d` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-IS-05.WBSps.ca` | `fc85126b5d15` | `UNSPECIFIED` |
-| `SUB MODULE - NMOS-IS-07.WBSps.ca` | `d25b33794d47` | `UNSPECIFIED` |
+| `SUB MODULE - NMOS-IS-07.WBSps.ca` | `b8e816545831` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-IS-12.WBSps.ca` | `d5f3b4568b77` | `UNSPECIFIED` |
 | `SUB MODULE - OBS` | `34f54f50030f` | `UNSPECIFIED` |
 | `SUB MODULE - OSC.WBSps.ca` | `973dca99b873` | `UNSPECIFIED` |
@@ -315,9 +315,9 @@
 | `SUB MODULE - Signal-Presence.WBSps.ca` | `8463c24039ad` | `UNSPECIFIED` |
 | `SUB MODULE - SMPTE-ST2138.WBSps.ca` | `1b8610043ac5` | `UNSPECIFIED` |
 | `SUB MODULE - SNMP.WBSps.ca` | `d12be51b5a64` | `UNSPECIFIED` |
-| `SUB MODULE - Sprockets.WBSps.ca` | `bc1af5986b98` | `UNSPECIFIED` |
+| `SUB MODULE - Sprockets.WBSps.ca` | `d18f43f9b0ab` | `UNSPECIFIED` |
 | `SUB MODULE - Statebase.WBSps.ca` | `6ad9602ee3dc` | `UNSPECIFIED` |
-| `SUB MODULE - Stream-Deck.WBSps.ca` | `ffa2e2c9717d` | `UNSPECIFIED` |
+| `SUB MODULE - Stream-Deck.WBSps.ca` | `645a987fc86c` | `UNSPECIFIED` |
 | `SUB MODULE - Studio-Clock.WBSps.ca` | `cfbf757d5d00` | `UNSPECIFIED` |
 | `SUB MODULE - Timer.WBSps.ca` | `7995424135cf` | `UNSPECIFIED` |
 | `SUB MODULE - Touch-Panel-Builder.WBSps.ca` | `08d8a9cd55a9` | `UNSPECIFIED` |

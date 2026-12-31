@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:0ada8c50-0734-5f6d-9726-5a20ccdeff44",
+  "serialNumber": "urn:uuid:48a800a9-a400-5502-95c4-ff08b316eb20",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T18:52:56Z",
+    "timestamp": "2026-12-31T19:28:47Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@12ce17912d23ed6b1c78ff51138f9b303d3ca375",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@124238eff8f722eef1262c25b38f516037f71efb",
       "properties": [
         {
           "name": "git:commit",
-          "value": "12ce17912d23ed6b1c78ff51138f9b303d3ca375"
+          "value": "124238eff8f722eef1262c25b38f516037f71efb"
         }
       ]
     }
@@ -18978,7 +18978,7 @@
           "value": "workspace"
         }
       ],
-      "description": "What is secret, and how it is taken out of a text or a tree of values: one rule for the support zip (diagnostics) and the console file (setup)"
+      "description": "Takes passwords and keys out of text and JSON before they are written somewhere else"
     },
     {
       "bom-ref": "pkg:cargo/wbs-rms-limiter@26.12.13",
@@ -19184,6 +19184,25 @@
         }
       ],
       "description": "/api/settings: every app's saved state in one go"
+    },
+    {
+      "bom-ref": "pkg:cargo/wbs-shows@26.12.31",
+      "type": "library",
+      "name": "wbs-shows",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-shows@26.12.31",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "wbs:ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "cargo:origin",
+          "value": "workspace"
+        }
+      ],
+      "description": "The shows: each declared show, its venue and its on-air state (OFF AIR, REHEARSE, ON AIR), one copy for every window, LOGIC and every control protocol (XTM #399), and the state of each venue for its ON AIR light (XTM #450)"
     },
     {
       "bom-ref": "pkg:cargo/wbs-signal-presence@26.12.31",
@@ -22693,10 +22712,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@95988f4d91a36657630a24278df21cca20d6858e",
+      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@7ffcfccff2754abb642210f3bd51188f0a74b883",
       "type": "library",
       "name": "SUB MODULE - core",
-      "version": "95988f4d91a3",
+      "version": "7ffcfccff275",
       "scope": "required",
       "properties": [
         {
@@ -22709,10 +22728,10 @@
         },
         {
           "name": "git:commit",
-          "value": "95988f4d91a36657630a24278df21cca20d6858e"
+          "value": "7ffcfccff2754abb642210f3bd51188f0a74b883"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@95988f4d91a36657630a24278df21cca20d6858e",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@7ffcfccff2754abb642210f3bd51188f0a74b883",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22861,10 +22880,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@7328b4b3bd9992970aca082223e400ff4445575e",
+      "bom-ref": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@50323dfd83f032e9df67a4bc938e6f2059286a26",
       "type": "library",
       "name": "SUB MODULE - Faders.WBSps.ca",
-      "version": "7328b4b3bd99",
+      "version": "50323dfd83f0",
       "scope": "required",
       "properties": [
         {
@@ -22877,10 +22896,10 @@
         },
         {
           "name": "git:commit",
-          "value": "7328b4b3bd9992970aca082223e400ff4445575e"
+          "value": "50323dfd83f032e9df67a4bc938e6f2059286a26"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@7328b4b3bd9992970aca082223e400ff4445575e",
+      "purl": "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@50323dfd83f032e9df67a4bc938e6f2059286a26",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23533,10 +23552,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@d25b33794d475f927a94065b5ae67494bc74f893",
+      "bom-ref": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@b8e816545831ca9b06cc0f84b9225b5f14f216ad",
       "type": "library",
       "name": "SUB MODULE - NMOS-IS-07.WBSps.ca",
-      "version": "d25b33794d47",
+      "version": "b8e816545831",
       "scope": "required",
       "properties": [
         {
@@ -23549,10 +23568,10 @@
         },
         {
           "name": "git:commit",
-          "value": "d25b33794d475f927a94065b5ae67494bc74f893"
+          "value": "b8e816545831ca9b06cc0f84b9225b5f14f216ad"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@d25b33794d475f927a94065b5ae67494bc74f893",
+      "purl": "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@b8e816545831ca9b06cc0f84b9225b5f14f216ad",
       "externalReferences": [
         {
           "type": "vcs",
@@ -24009,10 +24028,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@bc1af5986b9829b6ca27d344639584d7d830ef87",
+      "bom-ref": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@d18f43f9b0ab532b8e4b57eb7e46afef2da36a2b",
       "type": "library",
       "name": "SUB MODULE - Sprockets.WBSps.ca",
-      "version": "bc1af5986b98",
+      "version": "d18f43f9b0ab",
       "scope": "required",
       "properties": [
         {
@@ -24025,10 +24044,10 @@
         },
         {
           "name": "git:commit",
-          "value": "bc1af5986b9829b6ca27d344639584d7d830ef87"
+          "value": "d18f43f9b0ab532b8e4b57eb7e46afef2da36a2b"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@bc1af5986b9829b6ca27d344639584d7d830ef87",
+      "purl": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@d18f43f9b0ab532b8e4b57eb7e46afef2da36a2b",
       "externalReferences": [
         {
           "type": "vcs",
@@ -24065,10 +24084,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@ffa2e2c9717d61a6b3ae1742b32aa4c557a8ccbd",
+      "bom-ref": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@645a987fc86c89dece3e750c5ef947b51aae6c08",
       "type": "library",
       "name": "SUB MODULE - Stream-Deck.WBSps.ca",
-      "version": "ffa2e2c9717d",
+      "version": "645a987fc86c",
       "scope": "required",
       "properties": [
         {
@@ -24081,10 +24100,10 @@
         },
         {
           "name": "git:commit",
-          "value": "ffa2e2c9717d61a6b3ae1742b32aa4c557a8ccbd"
+          "value": "645a987fc86c89dece3e750c5ef947b51aae6c08"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@ffa2e2c9717d61a6b3ae1742b32aa4c557a8ccbd",
+      "purl": "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@645a987fc86c89dece3e750c5ef947b51aae6c08",
       "externalReferences": [
         {
           "type": "vcs",
@@ -27726,6 +27745,7 @@
         "pkg:cargo/wbs-router@26.12.31",
         "pkg:cargo/wbs-rpc@26.12.31",
         "pkg:cargo/wbs-setup@26.12.31",
+        "pkg:cargo/wbs-shows@26.12.31",
         "pkg:cargo/wbs-signal-presence@26.12.31",
         "pkg:cargo/wbs-siteupdate@26.12.31",
         "pkg:cargo/wbs-snapshot@26.12.31",
@@ -27968,6 +27988,7 @@
       "ref": "pkg:cargo/wbs-asset-checks@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/wbs-generators@1.0.0",
         "pkg:cargo/wbs-ingest@26.12.31"
       ]
     },
@@ -28353,6 +28374,7 @@
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
         "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-delivery-package@26.12.31",
@@ -28534,6 +28556,7 @@
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-asset-checks@26.12.31",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-hold-gate@26.12.31",
         "pkg:cargo/wbs-ingest@26.12.31",
@@ -29197,6 +29220,7 @@
         "pkg:cargo/serde@1.0.229",
         "pkg:cargo/serde_json@1.0.157",
         "pkg:cargo/uuid@1.29.3",
+        "pkg:cargo/wbs-asset-ledger@26.12.31",
         "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
@@ -29314,6 +29338,15 @@
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22",
         "pkg:cargo/wbs-redact@26.12.31"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wbs-shows@26.12.31",
+      "dependsOn": [
+        "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/wbs-log@26.12.22",
+        "pkg:cargo/wbs-plugin-build@26.12.22",
+        "pkg:cargo/wbs-plugin@26.12.22"
       ]
     },
     {
@@ -30942,6 +30975,7 @@
         "pkg:cargo/wbs-scte35@26.12.31",
         "pkg:cargo/wbs-sdp@26.12.22",
         "pkg:cargo/wbs-setup@26.12.31",
+        "pkg:cargo/wbs-shows@26.12.31",
         "pkg:cargo/wbs-signal-presence@26.12.31",
         "pkg:cargo/wbs-siteupdate@26.12.31",
         "pkg:cargo/wbs-snapshot@26.12.31",
@@ -31065,7 +31099,7 @@
         "pkg:github/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca@ddbe21cb3e7bb40595a947abb07be476d89fc3c6",
         "pkg:github/WardBeckSystems/M404F-FIR-Filter.WBSps.ca@97eed942a351b6a3b3d0ff6885bb8fd4fbc89bcf",
         "pkg:github/WardBeckSystems/M406L-Leveler.WBSps.ca@7e43f4742566542a17642c488a26c24455275584",
-        "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@bc1af5986b9829b6ca27d344639584d7d830ef87",
+        "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@d18f43f9b0ab532b8e4b57eb7e46afef2da36a2b",
         "pkg:github/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca@66a8ff1ce9b1b56630aa83279fb9024d52b6cfbb",
         "pkg:github/WardBeckSystems/M418-Crossover.WBSps.ca@689d89cd2e190c7edaf97498631f38d330b89ba9",
         "pkg:github/WardBeckSystems/M419-Cinema-Processor.WBSps.ca@212124967ac4e0a46385fe8967e02077a43f76c4",
@@ -31088,12 +31122,12 @@
         "pkg:github/WardBeckSystems/M466R-RMS-Limiter.WBSps.ca@969ad51d63a1bb4744940cd64955c03a0ee5480c",
         "pkg:github/WardBeckSystems/M467E-Expander.WBSps.ca@699df7760fb685dfb202808f4b939c6c75dc458f",
         "pkg:github/WardBeckSystems/M468S-Channel-Shuffler.WBSps.ca@5d88c05994fe7688e8666931d2bd4471d5ade20d",
-        "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@7328b4b3bd9992970aca082223e400ff4445575e",
+        "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@50323dfd83f032e9df67a4bc938e6f2059286a26",
         "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@251e5846018d8669bb6d11ff202ec940b3361df5",
         "pkg:github/WardBeckSystems/M490W-Browser.WBSps.ca@d1653689becea523de18f36b8f43c647958d8504",
         "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@8f60badcc472f482968e0ef4a7ef4b476be06416",
         "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@e0b309f369f4cbde3ba081e4e1b62b2c9a169245",
-        "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@ffa2e2c9717d61a6b3ae1742b32aa4c557a8ccbd",
+        "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@645a987fc86c89dece3e750c5ef947b51aae6c08",
         "pkg:github/WardBeckSystems/M5204-Touch-Panel-Builder.WBSps.ca@08d8a9cd55a9f4b0f9db675d4d6d3e1bfc8e9619",
         "pkg:github/WardBeckSystems/M605N-Distribution.WBSps.ca@d2e526d869038e6fcf67aa6f3e80d4ce21f74fec",
         "pkg:github/WardBeckSystems/M718P-Paging-Router.WBSps.ca@767be0d4e99d44e4b1e0b750694f30f90988cf3e",
@@ -31112,12 +31146,12 @@
         "pkg:github/WardBeckSystems/N705-NMOS-IS-05.WBSps.ca@fc85126b5d15380a4e5a4f43586f2ea76c4cd8d9",
         "pkg:github/WardBeckSystems/N708-NMOS-BCP-008.WBSps.ca@b17eb784f9d47c7bc39a7a38457169b4c09b61d8",
         "pkg:github/WardBeckSystems/N9012-NMOS-IS-04.WBSps.ca@778a1b2bb07d129fa81fb50505d81cb80338c249",
-        "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@d25b33794d475f927a94065b5ae67494bc74f893",
+        "pkg:github/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca@b8e816545831ca9b06cc0f84b9225b5f14f216ad",
         "pkg:github/WardBeckSystems/N9014-NMOS-IS-12.WBSps.ca@d5f3b4568b77cdf7c1227b81ea93f846c6923216",
         "pkg:github/WardBeckSystems/P160-AutoFader.WBSps.ca@1f70eba1670d5d29e57fc275fa50ef05186dbbbb",
         "pkg:github/WardBeckSystems/PL800-Loop-Player.WBSps.ca@206012ade7ac6aaaa5ff0c4ee2e64afd198f4b31",
         "pkg:github/WardBeckSystems/PLACE.STAGE.WBSps.ca@d39e55b281af7c1fe40dc31cdf608d0175f2e340",
-        "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@95988f4d91a36657630a24278df21cca20d6858e",
+        "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@7ffcfccff2754abb642210f3bd51188f0a74b883",
         "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@34f54f50030fcf87512c8ad284adb728ca8b33a9",
         "pkg:github/WardBeckSystems/Ward-Beck-Watermark@ab9287390b6037a1122f63571b2cc0648390a321",
         "pkg:github/WardBeckSystems/X700-MXL-Explorer.WBSps.ca@67a265b2f2b24b45a49f0de10349f83371c94be7",
