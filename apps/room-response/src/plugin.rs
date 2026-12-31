@@ -3,7 +3,7 @@
 //!
 //! Why a separate file: the connection to the host is one job. The host calls `plug`.
 
-use wbs_plugin::reply::loads_obj;
+use wbs_plugin::reply::loads_object;
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 struct RoomResponsePlugin;
@@ -21,7 +21,7 @@ impl Plugin for RoomResponsePlugin {
             label: "ROOM RESPONSE".into(),
             kind: "analyzer".into(),
             on: state.stage == crate::Stage::Running,
-            writes: chosen.then(|| crate::SWEEP_FLOW.to_string()).into_iter().collect(),
+            writes: vec![crate::SWEEP_FLOW.to_string()],
             reads: chosen.then(|| state.input.clone()).into_iter().collect(),
             endpoints: vec!["/api/room-response".into()],
             extra: serde_json::json!({}),
@@ -34,13 +34,19 @@ impl Plugin for RoomResponsePlugin {
         (path == "/api/room-response").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        (path == "/api/room-response").then(|| loads_obj(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
+        (path == "/api/room-response").then(|| loads_object(body).and_then(|request| crate::post(&request)).map(|reply| json_reply(&reply)))
     }
 }
 
-/// The path step of the sweep flow: it is made in the Tap.
+/// The path of the sweep's flow, for its SDP (Session Description Protocol) text and the signal map: it is made in the Tap,
+/// with this length and level, and it carries nothing by design until it is started.
 fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
-    (flow == crate::SWEEP_FLOW).then(|| wbs_plugin::path::Hop::new().origin("room measurement sweep").step("ROOM RESPONSE: logarithmic sine sweep, only when started").control("/api/room-response"))
+    (flow == crate::SWEEP_FLOW).then(|| {
+        let state = crate::lock();
+        let step = format!("ROOM RESPONSE: logarithmic sine sweep of {} seconds, peak {} dBFS, silence until it is started", state.seconds, state.level_decibels);
+        let hop = wbs_plugin::path::Hop::new().origin("room measurement sweep").step(step).control("/api/room-response");
+        if state.stage == crate::Stage::Running { hop } else { hop.idle() }
+    })
 }
 
 /// The application, as it declares itself (wbs_plugin::shape): with the analyzers.
@@ -51,4 +57,22 @@ pub fn plug() {
     wbs_plugin::register(&RoomResponsePlugin);
     wbs_plugin::path::provide(hop);
     wbs_plugin::shape::declare(&APP);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hop;
+
+    /// Why: the SDP of the sweep's transmitter must say what is sent now (the contract of host/tests/sdp_paths.rs).
+    #[test]
+    fn the_path_follows_the_settings_and_the_start() {
+        assert!(hop("wbs-other").is_none());
+        let before = hop(crate::SWEEP_FLOW).unwrap();
+        assert!(before.idle && before.steps[0].contains("of 5 seconds, peak -30 dBFS"), "{before:?}");
+        crate::post(serde_json::json!({"input": "microphone", "seconds": 3, "level_decibels": -40, "start": true}).as_object().unwrap()).unwrap();
+        let after = hop(crate::SWEEP_FLOW).unwrap();
+        assert!(!after.idle && after.steps[0].contains("of 3 seconds, peak -40 dBFS"), "{after:?}");
+        crate::post(serde_json::json!({"stop": true}).as_object().unwrap()).unwrap();
+        assert!(hop(crate::SWEEP_FLOW).unwrap().idle);
+    }
 }

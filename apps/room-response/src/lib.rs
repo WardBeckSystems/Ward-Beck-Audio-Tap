@@ -1,32 +1,37 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! ROOM RESPONSE (XTM.WBSps.ca#346): plays a logarithmic sine sweep, records one chosen flow (a measurement
-//! microphone), and gives the decay of the room in slices that CM-6 WATERFALL draws.
+//! ROOM RESPONSE (issue 346 of the XTM (Ward-Beck XTM console)): plays a logarithmic sine sweep, records one chosen flow
+//! (a measurement microphone), and gives the decay of the room in slices that CM-6 WATERFALL draws.
 //!
 //! No default device: the sweep goes only to the flow `wbs-room-sweep`, which the operator sends to an output, and the
 //! microphone is the flow that the operator names. Nothing sounds until a request says `start`, and the sweep's peak
-//! is never above −12 decibels relative to full scale.
+//! is never above −12 decibels relative to full scale (`response::LEVELS`). Any error stops the sweep at once: an input
+//! that is not there, that stops, that jumps or that clips, and a Tap that was held up.
+//!
+//! The flow is there from the start of the Tap (silent, with no ring until something reads it), so the operator can send
+//! it to an output before the microphone is chosen, and the AES67 transmitters give it its SDP (Session Description
+//! Protocol) text. `output` and `input_path` of the answer say, in the words of the SDP, what was chosen.
 //!
 //! API (Application Programming Interface):
 //! - GET /api/room-response: the choice, the state, the flows and the last measurement.
 //! - POST /api/room-response: any of {"input": flow id} · {"level_decibels": −60 … −12} · {"seconds": 2 … 10} ·
 //!   {"start": true} · {"stop": true}.
+//!
+//! Files: lib.rs has the state and the API, worker.rs the sweep and the recording, response.rs the arithmetic,
+//! plugin.rs the connection to the host.
 
 mod plugin;
 pub mod response;
+mod worker;
 
 pub use plugin::plug;
+pub use worker::start;
 
-use response::{Measurement, RATE};
+use response::{Measurement, LEVELS, RATE};
 use serde_json::{json, Map, Value};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
 
 /// The flow that carries the sweep.
 pub const SWEEP_FLOW: &str = "wbs-room-sweep";
-/// The level of the sweep's peak, in decibels relative to full scale: the least, the usual and the most.
-pub const LEVELS: (f64, f64, f64) = (-60.0, -30.0, -12.0);
-/// What is recorded after the sweep ends, for the room to die away, in seconds.
-const TAIL_SECONDS: f64 = 2.0;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
 pub enum Stage {
@@ -50,7 +55,8 @@ pub struct State {
     pub run: u64,
     /// from 0 to 1 while running
     pub progress: f64,
-    pub measurement: Option<Measurement>,
+    /// the last measurement that succeeded, with the number of its run
+    pub measurement: Option<(u64, Measurement)>,
 }
 
 impl Default for State {
@@ -83,6 +89,9 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(), String> 
             other => return Err(format!("unknown setting {other}")),
         }
     }
+    if start && stop {
+        return Err("start or stop, not both".into());
+    }
     let busy = matches!(state.stage, Stage::Running | Stage::Computing);
     if busy && !stop && (input.is_some() || level.is_some() || seconds.is_some() || start) {
         return Err("a measurement runs: stop it first".into());
@@ -111,174 +120,39 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
     Ok(status())
 }
 
+/// Gives the sweep's flow as it leaves the Tap: its AES67 transmitter, off until the operator switches it on, with its SDP
+/// text. Null values: this Tap has no transmitters.
+///
+/// Why: an output is chosen by its SDP. The host's routes join the applications: no crate depends on another.
+fn output() -> Value {
+    let reply = wbs_plugin::route_get("/api/aes67", &format!("flow={SWEEP_FLOW}&fields=running,sdp"));
+    let transmitters: Value = match reply {
+        Some(Ok(wbs_plugin::Reply::Json(200, body))) => serde_json::from_slice(&body).unwrap_or_default(),
+        _ => Value::Null,
+    };
+    let transmitter = &transmitters["transmitters"][0];
+    json!({"flow": SWEEP_FLOW, "transmitting": transmitter["running"], "sdp": transmitter["sdp"]})
+}
+
 /// Gives GET /api/room-response.
 pub fn status() -> Value {
     let mxl = wbs_plugin::services::mxl();
-    let flows: Vec<Value> = mxl.flow_ids().into_iter().filter(|id| id != SWEEP_FLOW).filter_map(|id| mxl.flow_info(&id)).map(|flow| json!({"id": flow.flow_id, "label": flow.label})).collect();
+    let flows: Vec<Value> = mxl.flow_ids().into_iter().filter(|id| id != SWEEP_FLOW).filter_map(|id| mxl.flow_information(&id)).map(|flow| json!({"id": flow.flow_id, "label": flow.label})).collect();
+    // asked before the lock below is taken: the lookups of the path read the state too (plugin.rs)
+    let output = output();
+    let input = lock().input.clone();
+    let input_path = if input.is_empty() { Vec::new() } else { wbs_plugin::path::chain(&input) };
+    let input_path: Vec<&str> = input_path.iter().map(|step| wbs_plugin::path::text_of(step)).collect();
     let state = lock();
-    let result = state.measurement.as_ref().map(|measured| {
-        json!({"delay_seconds": measured.delay_seconds, "slice_seconds": response::SLICE_STEP as f64 / RATE as f64, "full": measured.full, "bass": measured.bass, "run": state.run})
+    let result = state.measurement.as_ref().map(|(run, measured)| {
+        json!({"delay_seconds": measured.delay_seconds, "slice_seconds": response::SLICE_STEP as f64 / RATE as f64, "full": measured.full, "bass": measured.bass, "run": run})
     });
     json!({
         "input": state.input, "level_decibels": state.level_decibels, "seconds": state.seconds, "sweep_flow": SWEEP_FLOW,
         "state": match state.stage { Stage::Idle => "idle", Stage::Running => "running", Stage::Computing => "computing", Stage::Done => "done", Stage::Failed => "failed" },
         "progress": state.progress, "error": state.error, "flows": flows, "result": result,
+        "output": output, "input_path": input_path,
     })
-}
-
-/// The recording of one run: the chosen flow from the moment of the start.
-struct Take {
-    run: u64,
-    reader: wbs_rackio::Reader,
-    /// where the recording reads on; None until the input is heard to run
-    cursor: Option<usize>,
-    /// the first head seen: the input runs when its head has moved from there
-    first_head: Option<usize>,
-    played: Vec<f32>,
-    sent: usize,
-    recorded: Vec<f32>,
-    wanted: usize,
-    began: Instant,
-}
-
-impl Take {
-    fn open(run: u64, input: &str, seconds: f64, level_decibels: f64, now: Instant) -> Result<Take, String> {
-        let reader = wbs_rackio::Reader::open(input).filter(|reader| reader.rate() as usize == RATE).ok_or("the input is not there, or is not at 48 kilohertz")?;
-        let played = response::sweep(seconds, level_decibels);
-        let wanted = played.len() + (TAIL_SECONDS * RATE as f64) as usize;
-        Ok(Take { run, reader, cursor: None, first_head: None, played, sent: 0, recorded: Vec::with_capacity(wanted), wanted, began: now })
-    }
-
-    /// Adds what the input has written since the last call.
-    fn record(&mut self) {
-        let length = self.reader.len().max(1);
-        let Some(head) = self.reader.head() else { return };
-        let Some(cursor) = self.cursor else {
-            // a flow that nothing read may be asleep: asking for its head wakes it
-            match self.first_head {
-                Some(first) if first != head => self.cursor = Some(head),
-                _ => self.first_head = Some(head),
-            }
-            return;
-        };
-        let available = (head + length - cursor) % length;
-        let count = available.min(wbs_rackio::MAX_BLOCK);
-        if count == 0 {
-            return;
-        }
-        let channels = self.reader.read(cursor, count);
-        self.cursor = Some((cursor + count) % length);
-        if let Some(first) = channels.first() {
-            self.recorded.extend_from_slice(first);
-        }
-    }
-
-    /// The next `frame_count` samples of the sweep, then silence. Silence also while the input is not yet heard to run.
-    fn next(&mut self, frame_count: usize) -> Vec<f64> {
-        if self.cursor.is_none() {
-            return vec![0.0; frame_count];
-        }
-        let block = (0..frame_count).map(|position| self.played.get(self.sent + position).map_or(0.0, |&sample| f64::from(sample))).collect();
-        self.sent += frame_count;
-        block
-    }
-}
-
-/// The worker: it writes the sweep flow (silence between runs, from the first choice of an input on) and records.
-fn run_worker() {
-    let mut flow = None;
-    let mut take: Option<Take> = None;
-    let (mut last, mut remainder) = (Instant::now(), 0u128);
-    while !wbs_common::is_shutting_down() {
-        let now = Instant::now();
-        let (wanted, running, run, input, seconds, level) = {
-            let state = lock();
-            (!state.input.is_empty(), state.stage == Stage::Running, state.run, state.input.clone(), state.seconds, state.level_decibels)
-        };
-        if wanted && flow.is_none() {
-            let engine = wbs_mxl::engine();
-            let made = std::sync::Arc::new(wbs_mxl::MxlFlow::new(&engine.shm_base_dir(), &engine.domain_id(), SWEEP_FLOW, "ROOM SWEEP", RATE as u32, 1, RATE * wbs_rackio::RING_S, 256, "rack"));
-            wbs_mxl::register_flow(made.clone());
-            flow = Some(made);
-            (last, remainder) = (now, 0);
-        }
-        let scaled = now.duration_since(last).as_nanos() * RATE as u128 + remainder;
-        last = now;
-        remainder = scaled % 1_000_000_000;
-        let frame_count = ((scaled / 1_000_000_000) as usize).min(wbs_rackio::MAX_BLOCK);
-        if take.as_ref().is_some_and(|take| !running || take.run != run) {
-            take = None;
-        }
-        if running && take.is_none() {
-            match Take::open(run, &input, seconds, level, now) {
-                Ok(opened) => take = Some(opened),
-                Err(error) => fail(run, error),
-            }
-        }
-        if let Some(flow) = &flow {
-            if frame_count > 0 {
-                let block = take.as_mut().map_or_else(|| vec![0.0; frame_count], |take| take.next(frame_count));
-                wbs_mxl::write_planar(flow, &[block]);
-            }
-        }
-        if let Some(current) = take.as_mut() {
-            current.record();
-            let longest = Duration::from_secs_f64(2.0 * (seconds + TAIL_SECONDS));
-            if current.recorded.len() >= current.wanted {
-                if let Some(finished) = take.take() {
-                    compute(finished);
-                }
-            } else if now.duration_since(current.began) > longest {
-                fail(run, "the input gives no sound, or stopped".into());
-                take = None;
-            } else {
-                let progress = current.recorded.len() as f64 / current.wanted as f64;
-                let mut state = lock();
-                if state.run == run {
-                    state.progress = progress;
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(if take.is_some() { 5 } else { 20 }));
-    }
-}
-
-/// Starts the worker thread. Why: the plugin's start calls it once.
-pub fn start() {
-    wbs_plugin::spawn_named("room-response", run_worker);
-}
-
-fn fail(run: u64, error: String) {
-    wbs_log::warn("room-response", &error);
-    let mut state = lock();
-    if state.run == run {
-        state.stage = Stage::Failed;
-        state.error = error;
-    }
-}
-
-/// Works out the measurement on a thread of its own, so that the sweep flow keeps its clock.
-fn compute(take: Take) {
-    let run = take.run;
-    {
-        let mut state = lock();
-        if state.run != run {
-            return;
-        }
-        state.stage = Stage::Computing;
-        state.progress = 1.0;
-    }
-    let (played, recorded) = (take.played, take.recorded);
-    wbs_plugin::spawn_named("room-response-sum", move || match response::measure(&played, &recorded) {
-        Ok(measurement) => {
-            let mut state = lock();
-            if state.run == run {
-                state.stage = Stage::Done;
-                state.measurement = Some(measurement);
-            }
-        }
-        Err(error) => fail(run, error),
-    });
 }
 
 #[cfg(test)]
@@ -292,7 +166,7 @@ mod tests {
     #[test]
     fn nothing_starts_without_an_input_and_the_level_is_limited() {
         let mut state = State::default();
-        for wrong in [json!({"start": true}), json!({"level_decibels": -6.0}), json!({"seconds": 60}), json!({"input": SWEEP_FLOW}), json!({"input": "microphone", "mystery": 1})] {
+        for wrong in [json!({"start": true}), json!({"level_decibels": -6.0}), json!({"seconds": 60}), json!({"input": SWEEP_FLOW}), json!({"input": "microphone", "mystery": 1}), json!({"input": "microphone", "start": true, "stop": true}), json!({"level_decibels": -11.999, "input": "microphone", "start": true})] {
             assert!(apply(&mut state, &request(wrong.clone())).is_err(), "{wrong}");
         }
         assert_eq!((state.input.as_str(), state.stage), ("", Stage::Idle));

@@ -33,7 +33,30 @@ target/release/ward-beck-audio-tap --check
 | `wbs-net` | The RFC 7273 reference clock line. |
 | `wbs-transport-stream` | The programme tables of two programmes (a table over two packets, a wrong checksum), audio units and their presentation times from pieces of any size, the chosen packet identifiers, the error counters, the packet boundary after noise, damaged bytes. With ffmpeg (`tests/ffmpeg.rs`): five audio codings (MPEG audio, AAC, AC-3, E-AC-3, 302M) come out byte for byte as ffmpeg takes them out. The multiplexer (`src/multiplex_tests.rs`): its stream read back with every unit and time, clock references and tables at their intervals, late units counted, wrong setups refused. With ffmpeg as receiver (`tests/output.rs`, loopback only): MPEG audio, AAC, AC-3 and 302M decoded from unicast UDP and from multicast RTP opened by its SDP. Not checked with a TR 101 290 analyser. |
 | `wbs-telephone` | The SIP (Session Initiation Protocol) telephone line: G.711 both laws over every sample, G.722 and G.711 keeping the level of a tone and G.722 carrying what is above the telephone band, the audio packets and the jitter buffer (order, wrap, loss, late, bounded), the call's description, the numbers that may be dialled; against a plain socket as the exchange, the codecs a dial offers and a call is answered with. With the test exchange (`utils/telephone/test-exchange/run.sh`): registration, calls both ways with each side's tone heard by the other and not by itself on the line, hang-up from either side, busy, decline, cancel, the longest call time, a wrong password, and registration again after the exchange restarts. |
+| `wbs-room-response` | The decay times of a synthetic room (four resonances, made in the time domain) come back within 5 % from the slices, and by backward integration within 3 % from the impulse response; the same recording gives the same bytes, another run the same decay times within 1 %. No level passes -12 dBFS. A whole run through real flows with a pretend room (`tests/room.rs`, no sound device): nothing sounds before the start, and a stop, a lost input, a clipping input or no input leaves silence. |
 | `--check` | The Tap page and its CORS guard, then the `check` of each plugin. |
+
+## Room response, in a room (not yet done)
+
+It needs a loudspeaker, a measurement microphone and a room. Start with the loudspeaker turned down.
+
+- [ ] In DISCOVERY or `/api/aes67`, find the transmitter ROOM SWEEP. Its SDP says "logarithmic sine sweep", the level and
+      the length. It is off until you switch it on. (A loudspeaker on a sound card: send `wbs-room-sweep` to that output
+      in the patch bay.)
+- [ ] Open `/api/room-response`. Make sure that `input` is empty after a restart of the Tap, and that nothing sounds.
+- [ ] On CM-6 push MIC and pick the microphone's flow. Make sure that `input_path` names the microphone's sound card input
+      or stream, and that nothing sounds.
+- [ ] Push SWEEP. Measure the peak on the way to the loudspeaker: it is -30 dBFS. Make sure that the sweep sounds from
+      that loudspeaker only.
+- [ ] Push SWEEP again in the middle of a sweep. Make sure that the sound stops at once.
+- [ ] Pull the microphone in the middle of a sweep. A flow that stops ends the sweep within a second; a flow that goes on
+      with silence ends as NOT HEARD.
+- [ ] Turn the microphone gain up until it clips. Make sure that the sweep stops and the screen says CLIPS.
+- [ ] Make a measurement. Compare the long ridges in BASS with the resonances that the size of the room gives (half the
+      speed of sound divided by each dimension) or with another measurement program.
+- [ ] Measure again without moving anything. Make sure that the two pictures look the same.
+- [ ] Close the page in the middle of a sweep. Make sure that the measurement still ends as `done`.
+- [ ] Do one measurement in a Tap of one process for each rack (as installed), with the network transmitter as the output.
 
 ## Test by hand
 

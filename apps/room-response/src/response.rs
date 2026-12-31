@@ -7,6 +7,14 @@ use rustfft::{num_complex::Complex, FftPlanner};
 
 /// The sample rate of the flows, in hertz.
 pub const RATE: usize = 48_000;
+/// The level of the sweep's peak, in decibels relative to full scale: the least, the usual and the most.
+pub const LEVELS: (f64, f64, f64) = (-60.0, -30.0, -12.0);
+/// A sample from here up is clipping.
+pub const CLIPPING: f32 = 0.99;
+/// What the operator reads when the microphone clips. Why: the recording stops with it, and `measure` refuses with it.
+pub const CLIPS: &str = "the input clips: turn the microphone gain or the level down";
+/// What the operator reads when the input is broken. Why: as `CLIPS`.
+pub const NOT_NUMBERS: &str = "the input gives samples that are not numbers";
 /// The lowest and highest frequency of the sweep, in hertz.
 const SWEEP_LOWEST: f64 = 20.0;
 const SWEEP_HIGHEST: f64 = 20_000.0;
@@ -28,11 +36,14 @@ const LOUDEST_DECIBELS: f64 = -6.0;
 /// A response whose peak stands less than this above its mean level was not the sweep, in decibels.
 const HEARD_DECIBELS: f64 = 30.0;
 
-/// The sweep: `seconds` long, its peak `level_decibels` below full scale, faded in over 50 and out over 10
-/// milliseconds.
+/// The sweep: `seconds` long, its peak at `level_decibels`, faded in over 50 and out over 10 milliseconds.
+///
+/// The level is held inside `LEVELS` here too, whatever the caller asks (what is not a number is the least level). Why:
+/// every sample that this module plays is made here, so no other path can pass the limit.
 pub fn sweep(seconds: f64, level_decibels: f64) -> Vec<f32> {
     let count = (seconds * RATE as f64) as usize;
     let span = (SWEEP_HIGHEST / SWEEP_LOWEST).ln();
+    let level_decibels = if level_decibels.is_nan() { LEVELS.0 } else { level_decibels.clamp(LEVELS.0, LEVELS.2) };
     let amplitude = 10f64.powf(level_decibels / 20.0);
     let (fade_in, fade_out) = (RATE / 20, RATE / 100);
     (0..count)
@@ -85,9 +96,12 @@ pub struct Measurement {
 
 /// Finds the direct sound and takes the slices. An error says why the recording is not a measurement.
 pub fn measure(played: &[f32], recorded: &[f32]) -> Result<Measurement, String> {
+    if recorded.iter().any(|sample| !sample.is_finite()) {
+        return Err(NOT_NUMBERS.into());
+    }
     let peak = recorded.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
-    if peak >= 0.99 {
-        return Err("the input clips: turn the microphone gain or the level down".into());
+    if peak >= CLIPPING {
+        return Err(CLIPS.into());
     }
     if peak < 3e-4 {
         return Err("nothing was heard: send wbs-room-sweep to an output and check the microphone".into());
@@ -228,6 +242,10 @@ mod tests {
         let noise: Vec<f32> = (0..3 * RATE).map(|position| ((position as u64).wrapping_mul(2_654_435_761) % 1000) as f32 / 10_000.0 - 0.05).collect();
         assert!(measure(&played, &noise).unwrap_err().contains("not heard"));
         assert!(measure(&played, &vec![1.0; 3 * RATE]).unwrap_err().contains("clips"));
+        // why: a sample that is not a number would make a picture of nothing, and no comparison would refuse it
+        let mut broken = played.clone();
+        broken[RATE] = f32::NAN;
+        assert!(measure(&played, &broken).unwrap_err().contains("not numbers"));
     }
 
     #[test]
@@ -237,5 +255,15 @@ mod tests {
         let peak = played.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         assert!((0.030..=0.0317).contains(&peak), "{peak}");
         assert_eq!(played[0], 0.0);
+    }
+
+    /// Why: a loudspeaker and ears are at the other end. A caller inside the Tap could ask for more.
+    #[test]
+    fn no_level_passes_the_limit() {
+        let most = 10f32.powf(LEVELS.2 as f32 / 20.0) * 1.0001;
+        for asked in [-12.0, -6.0, 0.0, 40.0, f64::INFINITY, f64::NAN] {
+            let peak = sweep(2.0, asked).iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+            assert!(peak > 0.0 && peak <= most, "{asked} decibels gave {peak}");
+        }
     }
 }

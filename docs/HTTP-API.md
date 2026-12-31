@@ -84,6 +84,33 @@ call is connected, else `null`. `POST {"line": 1, …}`: `exchange`, `user`, `pa
 `digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. Not encrypted:
 trusted networks only (`utils/telephone/README.md`).
 
+### Room response `/api/room-response`
+
+The measured decay of a room (`apps/room-response`), for the microphone, SWEEP and ROOM keys of CM-6 WATERFALL. It plays a
+logarithmic sine sweep on the flow `wbs-room-sweep`, records one chosen flow at 48 kHz (its first channel) and computes
+the impulse response. There is no default output and no default input, nothing sounds until `start`, and nothing starts
+again by itself after a restart.
+
+`GET` gives `input`, `level_decibels`, `seconds`, `sweep_flow`, `state` (`idle`, `running`, `computing`, `done`,
+`failed`), `progress` (0 … 1), `error`, `flows` (`id`, `label`) and `result`: `null`, or `delay_seconds`,
+`slice_seconds`, `run`, and `full` (30 Hz to 16 kHz) and `bass` (20 to 250 Hz), each 64 slices of 120 bands from the direct
+sound on (a byte: 0 is -96 dB, 255 is 0). `input_path` is the signal path of the chosen input, in the words of the SDP
+(Session Description Protocol) of the transmitters. `output` is `{flow, transmitting, sdp}`: the AES67 transmitter of
+the sweep's flow, off until it is switched on by `/api/aes67`, with its SDP; `null` values in a Tap without
+transmitters.
+
+| Body (any of these together) | Result |
+|---|---|
+| `{"input": "<flow id>"}` | Chooses the microphone. Starts nothing. |
+| `{"level_decibels": -30}` | The peak of the sweep, -60 … -12 dBFS (default -30). Any other level is refused. |
+| `{"seconds": 5}` | The length of the sweep, 2 … 10 (default 5). 2 s more are recorded. |
+| `{"start": true}` | Plays and records, one time. Refused with no `input`. |
+| `{"stop": true}` | Silence at once. |
+
+While it runs, only `stop` is taken. The sweep stops at once, with `state` `failed` and an `error`, when the input is not
+there, gives nothing for half a second, jumps or clips, or when the Tap was held up for more than 0.1 s. A recording
+in which the writer of the input counted a gap is refused at its end.
+
 ### COMPANIONS `/api/companions`
 
 `GET` gives `{"importer": true}`. `POST` takes `{"do": …}`. It needs Node on the computer.

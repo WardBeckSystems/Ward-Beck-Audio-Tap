@@ -234,8 +234,10 @@ pub fn ltc_slot(flow_id: &str) -> Option<usize> {
 /// the FADERS (2026-12-06), the four PL400s of the CARTS rack (wbs-carts-pl400-*), and the mixes of the ARENA,
 /// STADIUM and STUDIO (wbs-<place>-mix). And the M419 Cinema Processor's 7.2.4 (wbs-cinema-out, 13 channels at 125 µs):
 /// it goes around the receiver lines (XTM.WBSps.ca#148, 2026-12-14), so it leaves whole on its own transmitter.
+/// And the sweep of ROOM RESPONSE (wbs-room-sweep, XTM.WBSps.ca#346): a loudspeaker on the network finds it by its SDP. Its
+/// transmitter is off until the operator switches it on, as each of these.
 pub fn on_demand(flow_id: &str) -> bool {
-    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-flow-shepard-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-crowd-", "wbs-laff", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-"].iter().any(|prefix| flow_id.starts_with(prefix))
+    ["wbs-cinema-", "wbs-rack-", "wbs-pod-", "wbs-flow-8ch-", "wbs-flow-shepard-", "wbs-ltc-", "wbs-premix-", "wbs-faders-", "wbs-carts-", "wbs-crowd-", "wbs-laff", "wbs-arena-", "wbs-stadium-", "wbs-studio-", "wbs-gathering-", "wbs-audience-", "wbs-router-", "wbs-room-sweep"].iter().any(|prefix| flow_id.starts_with(prefix))
 }
 /// Gives the frames in each packet for `channels`: 1 millisecond up to 8 channels, else 125 µs.
 ///
@@ -831,6 +833,7 @@ mod information_tests {
         assert!(on_demand("wbs-rack-m466-2") && on_demand("wbs-pod-pod16-2") && on_demand("wbs-flow-8ch-id"));
         assert!(on_demand("wbs-premix-master-a") && on_demand("wbs-faders-sub"));
         assert!(on_demand("wbs-cinema-out"), "the M419's 7.2.4 has its own transmitter, around the RX lines");
+        assert!(on_demand("wbs-room-sweep"), "the measurement sweep is described by its SDP (XTM.WBSps.ca#346)");
         assert_eq!(frames_for(13, 48000), 6, "13 channels at 125 µs");
         assert_eq!((ltc_slot("wbs-ltc-24-utc"), ltc_slot("wbs-ltc-29df-computer"), ltc_slot("wbs-ltc-100-offset")), (Some(0), Some(7), Some(20)));
         assert!(!on_demand("wbs-flow-master-stereo") && !on_demand("wbs-flow-bit-spitter-8"));
