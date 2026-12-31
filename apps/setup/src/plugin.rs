@@ -42,7 +42,7 @@ impl Plugin for Setup {
             "/api/settings" => Some(loads_object(body).and_then(|body| restore(&body)).map(|answer| json_reply(&answer))),
             "/api/profile" => Some(loads_object(body).and_then(|fields| set_profile(&fields))),
             // the CONSOLES database: whole consoles saved under a name (consoles.rs)
-            "/api/consoles" => Some(loads_object(body).and_then(|fields| crate::consoles::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/consoles" => Some(loads_object(body).and_then(|fields| crate::consoles::post(&fields))),
             _ => None,
         }
     }

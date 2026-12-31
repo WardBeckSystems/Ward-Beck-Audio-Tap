@@ -102,6 +102,7 @@ mod tests {
     /// Checks that a state file reads back after a restore, and that a bad name gives `Err`.
     #[test]
     fn round_trip() {
+        let _moved = crate::STATE_FOLDER.write().unwrap_or_else(|poisoned| poisoned.into_inner());
         let folder = std::env::temp_dir().join(format!("wbs-settings-test-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::env::set_var("WBS_LOG_FILE", folder.join("tap.log"));
