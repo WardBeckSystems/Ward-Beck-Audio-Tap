@@ -135,6 +135,11 @@ fn a_stopped_input_leaves_the_others_unbroken_and_returns_without_old_audio() {
                 checked = checked.max(media_now(SAMPLE_RATE) + RATE / 10);
             }
         }
+        if output.is_none() {
+            // Nothing to check yet: the worker thread has not made its first pass.
+            assert!(now - start < LONGEST_STANDSTILL, "the router did not make the output");
+            continue;
+        }
         let at = |index: u64| (index - start) as f64 / RATE as f64;
         let head = output.as_ref().map_or(now, |flow| head_on_clock(flow));
         if head + LATE < now && head >= start {
