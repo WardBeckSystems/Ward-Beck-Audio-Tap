@@ -39,6 +39,7 @@ data_types! {
     // #188 planning
     // #189 rating, audienceRating
     // #190 event, action
+    events::Event,
     // #191 part
     // #192 textLine
     // #193 artefact, costume, food, animal and the stage properties
