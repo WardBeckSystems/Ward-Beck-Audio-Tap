@@ -13,6 +13,7 @@ name = "wbs_bpm"
 serde_json.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
+wbs-music-analysis.workspace = true
 wbs-plugin.workspace = true
 
 [build-dependencies]

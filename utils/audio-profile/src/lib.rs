@@ -31,7 +31,7 @@ mod report;
 mod silence;
 mod store;
 mod target;
-mod wave;
+pub mod wave;
 
 pub use layout::Layout;
 pub use measure::{profile_file, Options};

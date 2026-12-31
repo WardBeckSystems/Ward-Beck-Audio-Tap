@@ -22,7 +22,7 @@ const CODE_EXTENSIBLE: u16 = 0xFFFE;
 
 /// How one sample is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SampleFormat {
+pub enum SampleFormat {
     Unsigned8,
     Integer16,
     Integer24,
@@ -90,7 +90,7 @@ fn split_with<const SIZE: usize>(bytes: &[u8], channels: &mut [Vec<f64>], conver
 
 /// What the format chunk says.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Format {
+pub struct Format {
     pub channel_count: usize,
     pub rate: u32,
     pub sample_format: SampleFormat,
@@ -122,7 +122,7 @@ impl Format {
 }
 
 /// An open WAVE file, at the start of its audio.
-pub(crate) struct WaveReader {
+pub struct WaveReader {
     file: BufReader<File>,
     pub format: Format,
     /// RIFF, RF64 or BW64.

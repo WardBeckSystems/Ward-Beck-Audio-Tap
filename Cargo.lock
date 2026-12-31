@@ -4984,6 +4984,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-music-analysis",
  "wbs-plugin",
  "wbs-plugin-build",
 ]
@@ -5077,6 +5078,7 @@ dependencies = [
  "wbs-asset-catalogue",
  "wbs-common",
  "wbs-log",
+ "wbs-music-analysis",
  "wbs-plugin",
  "wbs-plugin-build",
 ]
@@ -5821,6 +5823,14 @@ version = "26.12.13"
 source = "git+https://github.com/WardBeckSystems/M465E-Multi-Tap-Echo.WBSps.ca#3a666754f4d4b7fb8319de1a7815a99411661d92"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "wbs-music-analysis"
+version = "26.12.30"
+dependencies = [
+ "rustfft",
+ "wbs-audio-profile",
 ]
 
 [[package]]
