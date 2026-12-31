@@ -19,7 +19,7 @@ pub const PARTS: [&str; 6] = ["faders", "mutes", "routes", "eq", "buses", "monit
 pub const MODULES: [&str; 10] = ["faders", "a566", "premix", "pods", "matrix", "racks", "stage", "cinema", "headphones", "dist"];
 
 /// The last path words that are never in a snapshot.
-const NEVER: [&str; 11] = ["solo", "pfl", "afl", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
+const NEVER: [&str; 12] = ["solo", "pfl", "afl", "listen_clear", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
@@ -100,6 +100,8 @@ mod tests {
 
     #[test]
     fn momentary_keys_names_and_other_modules_are_in_no_snapshot() {
+        // SOLO CLEAR is a command: a snapshot must not store it as a mute, and REWINDLE must not list it.
+        assert_eq!(part("faders", "faders/listen_clear", true), None);
         let part = |module, path, boolean| part_of(&parameter(module, path, boolean));
         assert_eq!(part("faders", "faders/1/solo", true), None);
         assert_eq!(part("faders", "faders/1/push", true), None);
