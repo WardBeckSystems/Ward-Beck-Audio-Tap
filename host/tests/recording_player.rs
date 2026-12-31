@@ -90,11 +90,16 @@ fn make(request: Value) -> Value {
 }
 
 /// Runs the players in real time. Each pass is watched.
-fn play_for(worker: &mut wbs_recording_player_app::FlowWorker, milliseconds: u64) {
+///
+/// `clock` is the sample until which they ran. It goes on in steps of 100 milliseconds at most: a busy computer that holds
+/// this test up is then no stall of the audio thread, which the players would count and leave a gap for. The rings are not
+/// locked to the real clock for the same reason.
+fn play_for(worker: &mut wbs_recording_player_app::FlowWorker, clock: &mut u64, milliseconds: u64) {
     let started = Instant::now();
-    while started.elapsed() < Duration::from_millis(milliseconds) {
+    while started.elapsed() < Duration::from_millis(milliseconds) || *clock + 4_800 < media_now(48_000) {
+        *clock = media_now(48_000).min(*clock + 4_800);
         let found = watch(|| {
-            worker.pass_at(media_now(48_000));
+            worker.pass_at(*clock);
         });
         assert_eq!(found, Found::NOTHING, "a pass with real flows");
         std::thread::sleep(Duration::from_millis(5));
@@ -133,6 +138,7 @@ fn a_recording_is_played_to_its_flow_by_its_identifier() {
     assert!(wbs_mxl::engine().shared_memory_base_folder().starts_with(home.to_str().unwrap()), "never the rings of a running Tap");
     for flow in worker.flows() {
         flow.birth();
+        flow.set_clock_locked(false);
     }
 
     // What is refused, and how.
@@ -152,6 +158,7 @@ fn a_recording_is_played_to_its_flow_by_its_identifier() {
         assert!(found == status && answer["error"].as_str().unwrap().contains(reason), "{body}: {found} {answer}");
     }
 
+    let mut clock = media_now(48_000);
     done(json!({"action": "load", "player": 1, "uuid": take, "first_sample": 1_000, "check_audio": true}));
     let clip = json!({"schema": "wbs-virtual-clip/1", "uuid": uuid::Uuid::from_u128(7).to_string(), "sample_rate": 48_000, "pieces": [
         {"source": {"kind": "asset", "uuid": take, "sample_rate": 48_000}, "first_sample": 1_000, "last_sample": 80_999, "tracks": [1]}]});
@@ -162,9 +169,9 @@ fn a_recording_is_played_to_its_flow_by_its_identifier() {
     assert_eq!((&answer["players"][0]["flow"], &answer["compare_flow"]), (&json!("wbs-recording-1"), &json!("wbs-recording-compare")));
     done(json!({"action": "play", "players": [1, 2]}));
 
-    play_for(&mut worker, 500);
+    play_for(&mut worker, &mut clock, 500);
     done(json!({"action": "choose", "player": 2}));
-    play_for(&mut worker, 500);
+    play_for(&mut worker, &mut clock, 500);
     let answer = read(wbs_plugin::route_get(ROUTE, "")).1;
     assert_eq!((&answer["players"][0]["state"], &answer["players"][0]["late_samples"], &answer["stalls"]), (&json!("playing"), &json!(0), &json!(0)), "{answer}");
     assert_eq!((&answer["compare"]["aligned"], &answer["compare"]["distance"], &answer["compare"]["chosen"]), (&json!(true), &json!(-1_000), &json!(2)));
@@ -185,9 +192,9 @@ fn a_recording_is_played_to_its_flow_by_its_identifier() {
     done(json!({"action": "loop", "players": [1, 2], "first_sample": 50_000, "last_sample": 59_999}));
     done(json!({"action": "seek", "places": [{"player": 1, "sample": 49_000}, {"player": 2, "sample": 49_000}]}));
     // The fade of the old place.
-    play_for(&mut worker, 20);
+    play_for(&mut worker, &mut clock, 20);
     let moved_at = worker.flows()[0].write_head();
-    play_for(&mut worker, 1_000);
+    play_for(&mut worker, &mut clock, 1_000);
     let flow = &worker.flows()[0];
     let since = (flow.write_head() + flow.buffer_length - moved_at) % flow.buffer_length;
     let heard = tail(flow, since);
@@ -197,7 +204,7 @@ fn a_recording_is_played_to_its_flow_by_its_identifier() {
         assert_eq!(*sample_heard, sample(position), "position {position}");
     }
     done(json!({"action": "stop", "players": [1, 2]}));
-    play_for(&mut worker, 50);
+    play_for(&mut worker, &mut clock, 50);
 
     // Two files of one take, by their timecode.
     done(json!({"action": "load", "player": 1, "uuid": take}));
@@ -206,7 +213,7 @@ fn a_recording_is_played_to_its_flow_by_its_identifier() {
     let answer = done(json!({"action": "align", "players": [1, 2]}));
     assert_eq!((&answer["players"][0]["position"], &answer["players"][1]["position"]), (&json!(40_000), &json!(10_000)));
     done(json!({"action": "play", "players": [1, 2]}));
-    play_for(&mut worker, 500);
+    play_for(&mut worker, &mut clock, 500);
     let heard = [0, 1].map(|place| tail(&worker.flows()[place], 12_000));
     assert_eq!(heard[0], heard[1]);
     assert!(sounding(&heard[0]).len() > 5_000);

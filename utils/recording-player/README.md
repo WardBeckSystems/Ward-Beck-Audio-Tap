@@ -31,7 +31,7 @@ their pointers ([#160](https://github.com/WardBeckSystems/WBSps.ca-Site-building
 - **A loop** turns without a gap, also when it is set while the player rolls.
 - **A file that is changed or cut** while it is loaded is not read any more: silence, an `error`, and it must be loaded again.
   One that is removed or renamed plays on from the open file, and `file_moved` says so.
-- When the audio thread itself was held up, all players go on where they were, and `stalls` counts it.
+- When the audio thread itself was held up for more than 100 milliseconds, all players go on where they were, and `stalls` counts it.
 
 ## MATCH
 

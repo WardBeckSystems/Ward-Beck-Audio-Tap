@@ -74,9 +74,13 @@ const RING_SECONDS: usize = 10;
 /// The sources that a pair can play. Why: a POST is checked against this list; the batch takes sources from it.
 pub(crate) const PATTERNS: [&str; 10] = ["sweep", "sweepdown", "tone", "pink", "white", "brown", "walk1s", "prbs", "minmax", "sweeplin"];
 /// The channel B modes of a pair. Why: a POST is checked against this list.
-const SECOND_CHANNEL_MODES: [&str; 4] = ["same", "cycle", "invert", "off"];
+pub(crate) const SECOND_CHANNEL_MODES: [&str; 4] = ["same", "cycle", "invert", "off"];
 /// The line faults of a pair. Why: a POST is checked against this list.
-const FAULTS: [&str; 8] = ["clean", "noise", "badeq", "jitter", "drop", "slip", "biphase", "noclock"];
+pub(crate) const FAULTS: [&str; 8] = ["clean", "noise", "badeq", "jitter", "drop", "slip", "biphase", "noclock"];
+
+/// The range of the level of a pair, in dBFS (decibels relative to full scale), and of its tone, in hertz. Why: a POST is held to them.
+pub(crate) const PAIR_LEVELS: (f64, f64) = (-100.0, 0.0);
+pub(crate) const PAIR_TONES: (f64, f64) = (10.0, 20_000.0);
 
 /// The settings that the API changes: on/off and the pairs. Why: the worker reads them at each pass.
 struct State {
@@ -317,22 +321,7 @@ impl SpitterOut {
         let active = {
             let mut state = self.state.lock().unwrap();
             let mut pairs = state.pairs.clone();
-            match body.get("pairs") {
-                None | Some(Value::Null) => {}
-                Some(Value::Array(pair_bodies)) => {
-                    if pair_bodies.len() > pairs.len() {
-                        return Err(format!("pairs: at most {}", pairs.len()));
-                    }
-                    for (pair_index, pair_body) in pair_bodies.iter().enumerate() {
-                        match pair_body {
-                            Value::Null => {}
-                            Value::Object(fields) => merge_pair(&mut pairs[pair_index], fields).map_err(|error| format!("pairs[{pair_index}].{error}"))?,
-                            _ => return Err(format!("pairs[{pair_index}]: not an object")),
-                        }
-                    }
-                }
-                Some(_) => return Err("pairs: not a list".into()),
-            }
+            merge_pairs(&mut pairs, body)?;
             match body.get("active") {
                 None | Some(Value::Null) => {}
                 Some(Value::Bool(active_flag)) => state.active = *active_flag,
@@ -414,6 +403,36 @@ fn pair_json(pair: &Pair8) -> Value {
     })
 }
 
+/// Gives the pairs of a new spitter of `channels` channels after the POST body `body`, in the form of its status.
+/// Why: the test of the parameters needs what a POST does, with no flow and no worker.
+#[cfg(test)]
+pub(crate) fn pairs_after(channels: usize, body: &Map<String, Value>) -> Value {
+    let mut pairs = vec![Pair8::default(); pairs_for(channels)];
+    merge_pairs(&mut pairs, body).unwrap();
+    json!({"pairs": pairs.iter().map(pair_json).collect::<Vec<_>>()})
+}
+
+/// Merges the list `pairs` of a POST body; null leaves a pair as it is. Gives an error for a value that is not valid.
+fn merge_pairs(pairs: &mut [Pair8], body: &Map<String, Value>) -> Result<(), String> {
+    match body.get("pairs") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(pair_bodies)) => {
+            if pair_bodies.len() > pairs.len() {
+                return Err(format!("pairs: at most {}", pairs.len()));
+            }
+            for (pair_index, pair_body) in pair_bodies.iter().enumerate() {
+                match pair_body {
+                    Value::Null => {}
+                    Value::Object(fields) => merge_pair(&mut pairs[pair_index], fields).map_err(|error| format!("pairs[{pair_index}].{error}"))?,
+                    _ => return Err(format!("pairs[{pair_index}]: not an object")),
+                }
+            }
+        }
+        Some(_) => return Err("pairs: not a list".into()),
+    }
+    Ok(())
+}
+
 /// Merges the fields of one pair from a POST. Gives an error for a value that is not valid. Levels are limited to
 /// −100 … 0 dBFS (decibels relative to full scale), tones to 10 … 20000 hertz.
 ///
@@ -438,10 +457,10 @@ fn merge_pair(pair: &mut Pair8, fields: &Map<String, Value>) -> Result<(), Strin
     match fields.get("level_db") {
         None => {}
         Some(Value::Null) => pair.level_decibels = None,
-        Some(value) => pair.level_decibels = Some(value.as_f64().ok_or("level_db: not a number or null")?.clamp(-100.0, 0.0)),
+        Some(value) => pair.level_decibels = Some(value.as_f64().ok_or("level_db: not a number or null")?.clamp(PAIR_LEVELS.0, PAIR_LEVELS.1)),
     }
     if let Some(value) = fields.get("tone_hz") {
-        pair.tone_hertz = value.as_f64().ok_or("tone_hz: not a number")?.clamp(10.0, 20_000.0);
+        pair.tone_hertz = value.as_f64().ok_or("tone_hz: not a number")?.clamp(PAIR_TONES.0, PAIR_TONES.1);
     }
     Ok(())
 }

@@ -1,9 +1,11 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! A recording of the real catalogue in the rundown of a stand-in newsroom system: the catalogue, MOS (Media Object Server
 //! protocol) and the records of virtual clips together (WardBeckSystems/WBSps.ca-Site-building-tools#167). The player is a
-//! stand-in for the route /api/recording-player. Nothing here is one of the real newsroom systems.
+//! stand-in for the route /api/recording-player. Nothing here is one of the real newsroom systems. It starts no Tap.
+//!
+//! Why here: a plugin does not depend on another one, and the host has them all.
 
-#[path = "../../../modules/SUB MODULE - MOS.WBSps.ca/rust/tests/stand_in/mod.rs"]
+#[path = "../../modules/SUB MODULE - MOS.WBSps.ca/rust/tests/stand_in/mod.rs"]
 #[allow(dead_code)]
 mod stand_in;
 

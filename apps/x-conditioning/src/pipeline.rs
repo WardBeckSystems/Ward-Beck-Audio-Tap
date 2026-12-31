@@ -226,6 +226,12 @@ impl Runner {
         }
     }
 
+    /// Holds a child that only waits, in place of a pipeline. Why: a test of a running unit needs no GStreamer.
+    #[cfg(all(test, unix))]
+    pub fn run_stand_in(&mut self) {
+        self.child = Some(Command::new("sleep").arg("60").spawn().expect("sleep"));
+    }
+
     pub fn running(&self) -> bool {
         self.child.is_some()
     }

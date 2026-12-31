@@ -15,7 +15,7 @@ use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::dropouts::Counts;
 use wbs_rackio::{peaks_of_double_samples, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
-use crate::discovery::{Discovery, Wanted};
+use crate::discovery::{Discovery, Mail, Wanted};
 use crate::mix::factor_of;
 use crate::{apply_gain, is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
@@ -160,8 +160,9 @@ impl Worker {
             table,
             revision: 0,
             outputs: Vec::new(),
-            readers: HashMap::new(),
-            missing: HashMap::new(),
+            // With room for one input of each destination, so that an input that comes makes no room on the audio thread.
+            readers: HashMap::with_capacity(DESTINATIONS),
+            missing: HashMap::with_capacity(DESTINATIONS),
             discovery: Arc::new(Discovery::new()),
             retired: Vec::with_capacity(DESTINATIONS),
             routes_changed: false,
@@ -196,19 +197,37 @@ impl Worker {
     fn meet_discovery(&mut self) {
         let Worker { discovery, outputs, readers, missing, retired, routes_changed, .. } = self;
         let Some(mut mail) = free(&discovery.mail) else { return };
-        for (flow_id, reader) in mail.opened.drain(..) {
+        let mut work = false;
+        let Mail { opened, retired_texts, .. } = &mut *mail;
+        // A text that is not kept goes back to the discovery: a free is work that this thread must not do.
+        for (flow_id, reader) in opened.drain(..) {
             match reader {
                 Some(reader) if outputs.iter().any(|output| output.inputs.contains(&flow_id)) => {
-                    missing.remove(&flow_id);
-                    // An input that its writer made again takes the place of the old reader.
-                    retired.extend(readers.insert(flow_id, Open::new(reader)).map(|open| open.reader));
+                    retired_texts.extend(missing.remove_entry(&flow_id).into_iter().flat_map(|(flow_id, why)| [flow_id, why]));
+                    if let Some(open) = readers.get_mut(&flow_id) {
+                        // An input that its writer made again takes the place of the old reader.
+                        retired.push(std::mem::replace(open, Open::new(reader)).reader);
+                        retired_texts.push(flow_id);
+                    } else {
+                        readers.insert(flow_id, Open::new(reader));
+                    }
                 }
-                Some(reader) => retired.push(reader),
-                None => retired.extend(readers.remove(&flow_id).map(|open| open.reader)),
+                Some(reader) => {
+                    retired.push(reader);
+                    retired_texts.push(flow_id);
+                }
+                None => {
+                    if let Some((kept, open)) = readers.remove_entry(&flow_id) {
+                        retired.push(open.reader);
+                        retired_texts.push(kept);
+                    }
+                    retired_texts.push(flow_id);
+                }
             }
         }
+        work |= !retired_texts.is_empty();
         missing.extend(mail.failed.drain(..));
-        let mut work = !retired.is_empty();
+        work |= !retired.is_empty();
         if *routes_changed {
             let mut before = std::mem::take(&mut mail.wanted);
             for flow_id in outputs.iter().flat_map(|output| &output.inputs) {

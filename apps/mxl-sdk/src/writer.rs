@@ -18,7 +18,7 @@ use crate::sdk::instance;
 /// rings of the WBS (Ward-Beck Systems) engine. libmxl reads it from the domain's options.json
 /// (urn:x-mxl:option:history_duration/v1.0), not from the instance.
 ///
-/// Why: the copies must have the same ring length as the WBS flows.
+/// Why: the copies keep as much audio as the WBS flows. libmxl makes its rings a little longer (whole pages of memory).
 const HISTORY_NANOSECONDS: u64 = 5_000_000_000;
 
 /// One engine flow that the MXL writer copies: the ids, the SDK writer and the copy position.
@@ -219,6 +219,16 @@ fn rescan(copies: &mut Vec<Copy>) {
     }
 }
 
+/// Gives the samples that an index lost to the media clock (`now`) in whole turns of the ring of its source.
+///
+/// Why: a ring position does not tell how many times the ring went round. After a source was off for more than its
+/// ring, the copy went on that many seconds in the past, where no reader of the present looks. A source that is a
+/// little ahead of the clock (up to an eighth of the ring) counts as on it.
+fn turns_lost(now: u64, next_index: u64, ring_length: usize) -> u64 {
+    let ring_length = ring_length as u64;
+    (now.saturating_sub(next_index) + ring_length / 8) / ring_length * ring_length
+}
+
 /// Writes again, through libmxl at the same index, what the WBS writer wrote since the last look.
 ///
 /// Why: this is the copy itself. A jump (more than half the ring or more than 1 seconds) starts again at the head.
@@ -229,6 +239,8 @@ fn copy_new(copy: &mut Copy) {
     if delta == 0 {
         return;
     }
+    let now = (u128::from(wbs_common::current_tai_nanoseconds()) * u128::from(copy.rate) / 1_000_000_000) as u64;
+    copy.next_index += turns_lost(now, copy.next_index + delta as u64, ring_length);
     if delta > ring_length / 2 || delta > copy.rate as usize {
         // A jump (the writer started again, or the copy is late): start again at the head.
         copy.next_index += delta as u64;
@@ -259,5 +271,20 @@ fn copy_new(copy: &mut Copy) {
             }
         }
         Err(error) => copy.error = format!("open: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turns_lost;
+
+    #[test]
+    fn an_index_comes_back_to_the_clock_by_whole_turns() {
+        let now = 1_000_000;
+        assert_eq!(turns_lost(now, now - 480, 48_000), 0, "a source that runs");
+        assert_eq!(turns_lost(now, now + 480, 48_000), 0, "a little ahead of the clock");
+        assert_eq!(turns_lost(now, now - 96_480, 48_000), 96_000, "off for two turns");
+        assert_eq!(turns_lost(now, now - 95_520, 48_000), 96_000, "off for two turns, a little ahead of the clock");
+        assert_eq!(turns_lost(now, now - 24_000, 48_000), 0, "half a turn is a source that is late");
     }
 }

@@ -1,6 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The settings of the MXL (Media eXchange Layer) signal generators as parameters of the registry of the plugin
-//! contract: the M446 OT157 oscillator, the two Shepard generators, the arpeggio and the Bit Spitters.
+//! contract: the M446 OT157 oscillator, the two Shepard generators, the arpeggio with its tracks, the Bit Spitters with
+//! their pairs, and the POD-33 low tone. (The Bit Spitter batch belongs to the AES67 application, which has its route.)
 //!
 //! Why: the control protocols, LOGIC and the MIDI (Musical Instrument Digital Interface) 2.0 profiles offer only what
 //! the registry declares (WardBeckSystems/XTM.WBSps.ca#260).
@@ -8,12 +9,13 @@
 //! The ranges are those that each POST route holds its value to. A switch is `on_air`: a routed generator that stops
 //! takes signal off air.
 
-use wbs_generators::arpeggio::PITCHES;
+use wbs_generators::arpeggio::{Wave, PITCHES, TRACKS};
 use wbs_generators::shepard::{LEVEL_RANGE, OCTAVE_SECONDS_RANGE};
-use wbs_generators::spitter8::SIZES;
+use wbs_generators::spitter8::{pairs_for, SIZES};
 use wbs_plugin::params::Parameter;
 
 use crate::ot157::{FREQUENCIES, LEVELS};
+use crate::spitters::{FAULTS, PAIR_LEVELS, PAIR_TONES, PATTERNS, SECOND_CHANNEL_MODES, VARIANTS};
 
 /// The module name of these parameters: the plugin's name. Why: a parameter belongs to a device.
 const MODULE: &str = "mxl";
@@ -39,13 +41,59 @@ pub(crate) fn params() -> Vec<Parameter> {
     parameters.push(Parameter::boolean(MODULE, "mxl/arpeggio/active", "ARPEGGIO · PLAY").read(ARPEGGIO, "/active").write(ARPEGGIO, r#"{"active": $v}"#).on_air());
     parameters.push(Parameter::number(MODULE, "mxl/arpeggio/tempo", "ARPEGGIO · TEMPO", 20.0, 300.0, "BPM", 1.0).read(ARPEGGIO, "/bpm").write(ARPEGGIO, r#"{"bpm": $v}"#));
     parameters.push(Parameter::number(MODULE, "mxl/arpeggio/base_note", "ARPEGGIO · BASE NOTE", 12.0, (127 - PITCHES) as f64, "", 1.0).read(ARPEGGIO, "/base_midi").write(ARPEGGIO, r#"{"base_midi": $v}"#));
-    let sizes = SIZES.iter().map(|channel_count| (channel_count.to_string(), format!("{channel_count} CHANNELS")));
-    let variants = crate::spitters::VARIANTS.iter().map(|&(key, channel_count, rate)| (key.to_string(), format!("{channel_count} CHANNELS {rate} Hz")));
-    for (key, name) in sizes.chain(variants) {
+    for (key, name, _) in spitters() {
         let route = format!("/api/bitspitter/{key}");
         parameters.push(Parameter::boolean(MODULE, format!("mxl/bitspitter/{key}/active"), format!("BIT SPITTER {name} · ON")).read(&route, "/active").write(&route, r#"{"active": $v}"#).on_air());
     }
+    parameters.push(Parameter::options(MODULE, "mxl/low_tone/frequency", "POD-33 · LOW TONE Hz", &["400", "100"]).read("/api/mxl/low_tone", "/hz").write("/api/mxl/low_tone", r#"{"hz": $v}"#));
+    // The numbered controls come last.
+    parameters.extend((0..TRACKS).flat_map(track_parameters));
+    parameters.extend(spitters().into_iter().flat_map(|(key, name, channel_count)| (0..pairs_for(channel_count)).flat_map(move |pair_index| pair_parameters(&key, &name, pair_index)).collect::<Vec<_>>()));
     parameters
+}
+
+/// Gives (key, name, channels) of each Bit Spitter: the sizes, then the odd rates.
+fn spitters() -> Vec<(String, String, usize)> {
+    let sizes = SIZES.iter().map(|&channel_count| (channel_count.to_string(), format!("{channel_count} CHANNELS"), channel_count));
+    sizes.chain(VARIANTS.iter().map(|&(key, channel_count, rate)| (key.to_string(), format!("{channel_count} CHANNELS {rate} Hz"), channel_count))).collect()
+}
+
+/// Gives the body that sets field `key` of entry `index` of the list `list`; null leaves the entries before it as they are.
+fn body_of_entry(list: &str, index: usize, key: &str) -> String {
+    format!(r#"{{"{list}": [{}{{"{key}": $v}}]}}"#, "null, ".repeat(index))
+}
+
+/// Gives the parameters of one arpeggio track. A muted track has no level to read; a level that is set is heard.
+/// The tune and the decay of a drum are not here: their range is that of the drum which the track plays now.
+fn track_parameters(track_index: usize) -> Vec<Parameter> {
+    const ARPEGGIO: &str = "/api/arpeggio";
+    let number = track_index + 1;
+    let waves = Wave::ALL.map(|wave| wave.name());
+    vec![
+        Parameter::number(MODULE, format!("mxl/arpeggio/track/{number}/level"), format!("ARPEGGIO TRACK {number} · LEVEL"), -60.0, 0.0, "dBFS", 0.5)
+            .read(ARPEGGIO, format!("/tracks/{track_index}/level_db"))
+            .write(ARPEGGIO, body_of_entry("tracks", track_index, "level_db")),
+        Parameter::options(MODULE, format!("mxl/arpeggio/track/{number}/wave"), format!("ARPEGGIO TRACK {number} · WAVE"), &waves)
+            .read(ARPEGGIO, format!("/tracks/{track_index}/wave"))
+            .write(ARPEGGIO, body_of_entry("tracks", track_index, "wave")),
+    ]
+}
+
+/// Gives the parameters of one pair of the Bit Spitter `key`. A pair whose level is OFF has no level to read; a level
+/// that is set is heard.
+fn pair_parameters(key: &str, name: &str, pair_index: usize) -> Vec<Parameter> {
+    let number = pair_index + 1;
+    let route = format!("/api/bitspitter/{key}");
+    let path = |word: &str| format!("mxl/bitspitter/{key}/pair/{number}/{word}");
+    let label = |word: &str| format!("BIT SPITTER {name} PAIR {number} · {word}");
+    let joined = |parameter: Parameter, field: &str| parameter.read(&route, format!("/pairs/{pair_index}/{field}")).write(&route, body_of_entry("pairs", pair_index, field));
+    vec![
+        joined(Parameter::number(MODULE, path("level"), label("LEVEL"), PAIR_LEVELS.0, PAIR_LEVELS.1, "dBFS", 0.5), "level_db"),
+        joined(Parameter::number(MODULE, path("tone"), label("TONE"), PAIR_TONES.0, PAIR_TONES.1, "Hz", 1.0), "tone_hz"),
+        joined(Parameter::options(MODULE, path("source"), label("SOURCE"), &PATTERNS), "pattern"),
+        joined(Parameter::options(MODULE, path("second_channel"), label("CHANNEL B"), &SECOND_CHANNEL_MODES), "ch_b"),
+        joined(Parameter::options(MODULE, path("fault"), label("LINE FAULT"), &FAULTS), "fault"),
+    ]
 }
 
 #[cfg(test)]
@@ -71,6 +119,7 @@ mod tests {
                     vec![json!(minimum), json!(maximum)]
                 }
             }
+            Kind::Enum(options) => options.iter().map(|option| json!(option)).collect(),
             _ => panic!("{}: a kind this test does not know", parameter.path),
         }
     }
@@ -86,6 +135,7 @@ mod tests {
     /// Why: the route must hold the value beyond to the same end, so the declared range is not narrower than its own.
     fn posts(parameter: &Parameter, end: &Value) -> Vec<Value> {
         let Some((minimum, maximum)) = parameter.kind.range() else {
+            // A switch and a list have no value beyond their ends.
             return vec![end.clone()];
         };
         let number = end.as_f64().expect("a number");
@@ -134,8 +184,9 @@ mod tests {
                         answer["active"] = request.get("active").cloned().unwrap_or(json!(false));
                         answer
                     }
-                    // Its state is one for the process, so only the test of ot157.rs posts to it.
-                    "/api/mxl/ot157" => continue,
+                    // Their state is one for the process: the test of ot157.rs and tests/registry.rs post to them.
+                    "/api/mxl/ot157" | "/api/mxl/low_tone" => continue,
+                    _ if request.contains_key("pairs") => crate::spitters::pairs_after(16, &request),
                     spitter => {
                         assert!(crate::spitters::devices().iter().any(|device| device.endpoints.iter().any(|endpoint| endpoint == spitter)), "no spitter at {spitter}");
                         assert_eq!((pointer.as_str(), request.get("active")), ("/active", Some(&value)), "{}", parameter.path);
@@ -146,7 +197,9 @@ mod tests {
                 assert_eq!(parameter.coerce(read), parameter.coerce(&end), "{} posted {value}", parameter.path);
             }
         }
-        // The oscillator 3, the Shepard generators 6, the arpeggio 3, and one switch for each Bit Spitter.
-        assert_eq!(seen.len(), 3 + 6 + 3 + SIZES.len() + crate::spitters::VARIANTS.len());
+        // The oscillator 3, the Shepard generators 6, the arpeggio 3, the low tone 1, two for each track, one switch for
+        // each Bit Spitter and five for each of its pairs.
+        let pair_count: usize = spitters().iter().map(|(_, _, channel_count)| pairs_for(*channel_count)).sum();
+        assert_eq!(seen.len(), 3 + 6 + 3 + 1 + 2 * TRACKS + spitters().len() + 5 * pair_count);
     }
 }

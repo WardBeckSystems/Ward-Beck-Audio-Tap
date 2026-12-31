@@ -192,6 +192,8 @@ wbs-recording-player.workspace = true
 uuid = "1"
 wbs-pass-proof = { path = "../SUB MODULE - core/utils/pass-proof" }
 sha2 = "0.10"
+# newsroom_rundown.rs: the records of virtual clips in a rundown (WBSps.ca-Site-building-tools#167)
+wbs-virtual-clips.workspace = true
 tiny_http.workspace = true
 
 [features]

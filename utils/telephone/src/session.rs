@@ -13,10 +13,16 @@ pub struct Remote {
 
 /// Our description: an offer carries every codec, an answer the one chosen.
 pub fn describe(local: SocketAddr, codecs: &[Codec]) -> String {
+    describe_again(local, codecs, 1, "sendrecv")
+}
+
+/// Our description number `version` of this call, for a far side that asks for a change. `direction` is what we do with
+/// the stream (`answer_direction`). Why: a far side takes a description with the number it has as no change (RFC 3264).
+pub fn describe_again(local: SocketAddr, codecs: &[Codec], version: u32, direction: &str) -> String {
     let family = if local.is_ipv4() { "IP4" } else { "IP6" };
     let types: Vec<String> = codecs.iter().map(|codec| codec.payload_type().to_string()).collect();
     let mut text = format!(
-        "v=0\r\no=wbs {port} 1 IN {family} {ip}\r\ns=Ward-Beck telephone line\r\nc=IN {family} {ip}\r\nt=0 0\r\nm=audio {port} RTP/AVP {types}\r\n",
+        "v=0\r\no=wbs {port} {version} IN {family} {ip}\r\ns=Ward-Beck telephone line\r\nc=IN {family} {ip}\r\nt=0 0\r\nm=audio {port} RTP/AVP {types}\r\n",
         ip = local.ip(),
         port = local.port(),
         types = types.join(" ")
@@ -29,8 +35,20 @@ pub fn describe(local: SocketAddr, codecs: &[Codec]) -> String {
             _ => text.push_str(&format!("a=rtpmap:{} {}/8000\r\n", codec.payload_type(), codec.name())),
         }
     }
-    text.push_str("a=ptime:20\r\na=sendrecv\r\n");
+    text.push_str(&format!("a=ptime:20\r\na={direction}\r\n"));
     text
+}
+
+/// The direction that answers the one in `offer`: a far side that puts the call on hold only sends (its music), or
+/// neither sends nor hears.
+pub fn answer_direction(offer: &[u8]) -> &'static str {
+    let offered = String::from_utf8_lossy(offer);
+    match offered.lines().map(str::trim_end).find(|line| ["a=sendonly", "a=recvonly", "a=inactive", "a=sendrecv"].contains(line)) {
+        Some("a=sendonly") => "recvonly",
+        Some("a=recvonly") => "sendonly",
+        Some("a=inactive") => "inactive",
+        _ => "sendrecv",
+    }
 }
 
 /// Reads the far side's answer to our offer: the first audio stream, the first codec of its list that we have.
@@ -46,6 +64,13 @@ pub fn read_offer(text: &[u8]) -> Option<Remote> {
         let opus = listed.iter().copied().find(|codec| matches!(codec, Codec::Opus(_)));
         opus.or_else(|| listed.iter().copied().find(|codec| *codec == Codec::G722)).or_else(|| listed.first().copied())
     })
+}
+
+/// Reads the change that the far side of a call asks for: as `read_offer`, but the codec that the call has stays when it
+/// is still listed.
+pub fn read_change(text: &[u8], now: Codec) -> Option<Remote> {
+    let kept = read_stream(text, |listed| listed.iter().copied().find(|codec| *codec == now));
+    kept.or_else(|| read_offer(text))
 }
 
 fn read_stream(text: &[u8], choose: impl Fn(&[Codec]) -> Option<Codec>) -> Option<Remote> {

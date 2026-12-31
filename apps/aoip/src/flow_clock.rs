@@ -16,7 +16,7 @@
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
@@ -150,11 +150,8 @@ impl Flows {
         let mut present = HashMap::new();
         for entry in std::fs::read_dir(domain).into_iter().flatten().flatten() {
             let Ok(identifier) = entry.file_name().into_string() else { continue };
-            let mut bytes = [0u8; wbs_mxl::HEADER_SIZE];
             // a plain read: it marks no reader, so an idle module stays idle
-            if std::fs::File::open(entry.path().join("ring.header")).and_then(|mut file| file.read_exact(&mut bytes)).is_err() {
-                continue;
-            }
+            let Some(bytes) = std::fs::File::open(entry.path().join("ring.header")).ok().and_then(|mut file| whole_header(&mut file)) else { continue };
             let Some(look) = look(&wbs_mxl::unpack_header(&bytes)) else { continue };
             let mut followed = self.followed.remove(&identifier).unwrap_or_else(|| Followed { label: label_of(&entry.path()), ..Followed::default() });
             followed.take(look);
@@ -187,6 +184,26 @@ impl Flows {
     }
 }
 
+/// The most reads of one header until two are the same.
+const HEADER_READS: usize = 4;
+
+/// Reads a header until two reads after each other are the same. None when it cannot be read or never stands still.
+///
+/// Why: a writer stores the head, the sequence and the time one after the other. A read between them gives a new head
+/// with an old time, which looks like a jump of the writer and starts its drift again.
+fn whole_header(header: &mut (impl Read + Seek)) -> Option<[u8; wbs_mxl::HEADER_SIZE]> {
+    let mut before = None;
+    for _ in 0..HEADER_READS {
+        let mut bytes = [0u8; wbs_mxl::HEADER_SIZE];
+        header.rewind().and_then(|()| header.read_exact(&mut bytes)).ok()?;
+        if before == Some(bytes) {
+            return before;
+        }
+        before = Some(bytes);
+    }
+    None
+}
+
 /// Gives the label of the flow in `folder`, from its flow_def.json.
 fn label_of(folder: &Path) -> String {
     std::fs::read(folder.join("flow_def.json"))
@@ -206,11 +223,17 @@ pub(crate) fn sample() -> Vec<Value> {
     let now = Instant::now();
     if flows.sampled.is_none_or(|at| now.saturating_duration_since(at) >= SAMPLE_EVERY) {
         flows.sampled = Some(now);
+        #[cfg(test)]
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let home = wbs_mxl::engine();
         flows.read(&Path::new(&home.shared_memory_base_folder()).join(home.domain_id()));
     }
     flows.rows(wbs_common::current_tai_nanoseconds())
 }
+
+/// Tells how many times the headers were looked at. Why: the tests see that the thread looks, and not too often.
+#[cfg(test)]
+static LOOKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Looks at the headers once each second until `stop`.
 ///
@@ -287,6 +310,114 @@ mod tests {
             }
             assert_eq!(followed.drift_parts_per_million(), None, "a step of {step} samples at {at} of {seconds} seconds");
         }
+    }
+
+    #[test]
+    fn an_overrun_and_a_new_rate_start_the_drift_again() {
+        let mut followed = Followed::default();
+        for second in 0..200 {
+            take(&mut followed, second, 0, 0);
+        }
+        let still = look(&wbs_mxl::unpack_header(&header(200, 0, 0))).unwrap();
+        followed.take(Look { overruns: 1, ..still });
+        assert_eq!(followed.offsets.len(), 1, "an overrun");
+        followed.take(Look { overruns: 1, written_nanoseconds: still.written_nanoseconds + 1_000_000_000, ..still });
+        assert_eq!(followed.offsets.len(), 2, "the count that stays is no new overrun");
+        followed.take(Look { overruns: 1, written_nanoseconds: still.written_nanoseconds + 2_000_000_000, sample_rate: 96_000, ..still });
+        assert_eq!(followed.offsets.len(), 1, "a new sample rate");
+    }
+
+    #[test]
+    fn ten_minutes_of_samples_are_kept() {
+        let mut followed = Followed::default();
+        for second in 0..700 {
+            take(&mut followed, second, 0, 0);
+        }
+        assert_eq!((followed.offsets.len(), followed.window_seconds()), (600, 599.0));
+        assert_eq!(followed.offsets.back().unwrap().0, 1_000_699.0, "the oldest go");
+    }
+
+    #[test]
+    fn a_flow_that_stopped_keeps_its_window_and_shows_no_drift() {
+        let mut flows = Flows::default();
+        let followed = flows.followed.entry("fast".into()).or_default();
+        for second in 0..200 {
+            take(followed, second, (second as i64 * 24) / 5, 0);
+        }
+        take(followed, 199, (199 * 24) / 5, 1); // a slip, so that the row stays after the stop
+        for second in 200..400 {
+            take(followed, second, (second as i64 * 24) / 5, 1);
+        }
+        for _ in 0..50 {
+            take(followed, 399, (399 * 24) / 5, 1); // the same write seen again is no new sample
+        }
+        assert_eq!(followed.offsets.len(), 200);
+        let row = |now: u64| flows.rows((1_000_000 + now) * 1_000_000_000)[0].clone();
+        assert_eq!((&row(400)["written"], row(400)["drift_parts_per_million"].as_f64()), (&json!(true), Some(100.0)));
+        assert_eq!((&row(420)["written"], &row(420)["drift_parts_per_million"]), (&json!(false), &Value::Null));
+    }
+
+    /// A header file whose next reads give `versions` in turn, then the last one for ever.
+    struct Changing(Vec<[u8; wbs_mxl::HEADER_SIZE]>, usize);
+
+    impl Read for Changing {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            let version = self.0[self.1.min(self.0.len() - 1)];
+            self.1 += 1;
+            bytes.copy_from_slice(&version);
+            Ok(bytes.len())
+        }
+    }
+
+    impl Seek for Changing {
+        fn seek(&mut self, _place: std::io::SeekFrom) -> std::io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_header_read_while_it_is_written_is_read_again() {
+        let (old, new) = (header(1, 0, 0), header(2, 0, 0));
+        let mut torn = old;
+        torn[8..12].copy_from_slice(&new[8..12]); // the new head with the old time
+        assert_eq!(whole_header(&mut Changing(vec![torn, new], 0)), Some(new));
+        let never_still = (0..10).map(|second| header(second, 0, 0)).collect();
+        assert_eq!(whole_header(&mut Changing(never_still, 0)), None);
+        assert_eq!(whole_header(&mut std::io::Cursor::new(vec![0u8; 8])), None, "too short");
+    }
+
+    /// Checks the thread and the route: the flows of the home domain are in GET /api/aoip/clock with no request before,
+    /// and requests make no more looks than one each second.
+    #[test]
+    fn the_thread_looks_each_second_and_the_route_lists_the_flows() {
+        use std::sync::atomic::Ordering;
+        let home = wbs_mxl::engine();
+        let folder = Path::new(&home.shared_memory_base_folder()).join(home.domain_id()).join("flow-clock-route");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("ring.header"), header(0, 0, 2)).unwrap();
+        std::fs::write(folder.join("flow_def.json"), r#"{"label": "ROUTE"}"#).unwrap();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let thread = std::thread::spawn({
+            let stop = stop.clone();
+            move || follow(&stop)
+        });
+        let started = Instant::now();
+        while LOOKS.load(Ordering::SeqCst) < 2 && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        stop.store(true, Ordering::SeqCst);
+        thread.join().unwrap();
+        assert!(LOOKS.load(Ordering::SeqCst) >= 2, "the thread looks with no request");
+        let (from, looks) = (Instant::now(), LOOKS.load(Ordering::SeqCst));
+        let mut report = Value::Null;
+        for _ in 0..50 {
+            report = crate::node_clock::report();
+        }
+        let most = from.elapsed().as_secs() as usize + 1;
+        assert!(LOOKS.load(Ordering::SeqCst) - looks <= most, "50 requests make at most {most} looks");
+        let row = report["flows"].as_array().unwrap().iter().find(|row| row["id"] == "flow-clock-route").expect("listed").clone();
+        assert_eq!((&row["label"], &row["slips"], &row["underruns"]), (&json!("ROUTE"), &json!(2), &json!(2)));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

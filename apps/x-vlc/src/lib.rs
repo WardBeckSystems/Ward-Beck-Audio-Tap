@@ -6,6 +6,8 @@
 //! answers only Ward-Beck pages (utils/common guard), and only the commands below reach VLC.
 
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod plugin;
@@ -70,17 +72,34 @@ fn ask(address: &str, password: &str, page: &str) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|_| "NOT A VLC ANSWER".to_string())
 }
 
+/// The presses that went to one VLC. A command is counted and sent while it is held.
+type Presses = Arc<Mutex<u64>>;
+
+/// Gives the presses of the VLC at `address`. An address that no request uses is forgotten.
+fn presses_of(address: &str) -> Presses {
+    static PRESSES: Mutex<BTreeMap<String, Presses>> = Mutex::new(BTreeMap::new());
+    let mut kept = PRESSES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    kept.retain(|other, presses| other == address || Arc::strong_count(presses) > 1);
+    kept.entry(address.into()).or_default().clone()
+}
+
 /// Waits after `pl_play` until VLC runs the file, and resumes a file that VLC holds paused. Gives the last state.
 ///
 /// Why: a VLC started with --start-paused opens the file that `pl_play` names, paused, and it opens the file after it has
 /// answered. A resume that comes before the file is open does nothing (XTM (Ward-Beck XTM console) #284). So the state
-/// is read until the sound moves. A file that takes longer than `OPEN_WAIT` to open stays as VLC left it.
-fn run_the_file(address: &str, password: &str, mut status: Value) -> Value {
+/// is read until the sound moves. A newer command (`press` is not the last one) ends the wait: a PAUSE that comes before
+/// the sound is not undone. A file that takes longer than `OPEN_WAIT` to open stays as VLC left it.
+fn run_the_file(address: &str, password: &str, mut status: Value, presses: &Presses, press: u64) -> Value {
     let deadline = Instant::now() + OPEN_WAIT;
     while Instant::now() < deadline {
         std::thread::sleep(OPEN_STEP);
         // one missed answer is not the end: VLC can be slow while it opens a file, and the play is already accepted
         let Ok(mut now) = ask(address, password, "status.json") else { continue };
+        // held while VLC is told to resume, so that no command comes between
+        let last = presses.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *last != press {
+            return now;
+        }
         if now["state"] == "paused" {
             if let Ok(resumed) = ask(address, password, "status.json?command=pl_forceresume") {
                 now = resumed;
@@ -124,10 +143,20 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
         "" => String::new(),
         command => query_of(command, text("value"), text("id"))?,
     };
-    let mut answer = ask(&address, text("password"), &format!("status.json{query}"));
+    let presses = presses_of(&address);
+    let (mut answer, press) = if query.is_empty() {
+        (ask(&address, text("password"), "status.json"), 0)
+    } else {
+        let mut last = presses.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The volume does not end the wait of a play.
+        if text("command") != "volume" {
+            *last += 1;
+        }
+        (ask(&address, text("password"), &format!("status.json{query}")), *last)
+    };
     // TAKE and a press on a playlist file send pl_play, and both mean play
     if text("command") == "pl_play" {
-        answer = answer.map(|status| run_the_file(&address, text("password"), status));
+        answer = answer.map(|status| run_the_file(&address, text("password"), status, &presses, press));
     }
     let status = match answer {
         Ok(status) => status,
@@ -209,6 +238,49 @@ mod tests {
         ]);
         assert_eq!(asked, ["?command=pl_play&id=7", "", "", "?command=pl_forceresume", ""]);
         assert_eq!(reply["state"].as_str(), Some("playing"));
+    }
+
+    /// A stand-in for a VLC that opens a file paused and keeps its state: PLAY and PAUSE do what VLC does.
+    fn stand_in_with_a_state() -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            let mut state = "stopped";
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut bytes = [0u8; 2048];
+                let count = stream.read(&mut bytes).unwrap();
+                let line = String::from_utf8_lossy(&bytes[..count]).lines().next().unwrap_or("").to_string();
+                let command = line.split("command=").nth(1).and_then(|rest| rest.split([' ', '&']).next()).unwrap_or("").to_string();
+                state = match command.as_str() {
+                    "pl_play" | "pl_forceresume" => "playing",
+                    "pl_pause" => "paused",
+                    _ => state,
+                };
+                log.lock().unwrap().push(command);
+                // the sound never moves: the file is still being opened
+                let body = format!(r#"{{"state":"{state}","position":0,"time":0}}"#);
+                write!(stream, "HTTP/1.1 200 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        (port, asked)
+    }
+
+    #[test]
+    fn a_pause_before_the_sound_is_not_undone() {
+        let (port, asked) = stand_in_with_a_state();
+        let send = move |command: &str| post(json!({"port": port, "password": "vlc", "command": command}).as_object().unwrap()).unwrap();
+        let play = std::thread::spawn(move || send("pl_play"));
+        while asked.lock().unwrap().len() < 3 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        send("pl_pause");
+        let reply = play.join().unwrap();
+        assert_eq!(reply["state"], "paused");
+        assert_eq!(send("")["state"], "paused");
+        assert!(!asked.lock().unwrap().iter().any(|command| command == "pl_forceresume"), "{:?}", asked.lock().unwrap());
     }
 
     #[test]

@@ -15,7 +15,7 @@
 //! - GET /api/mxl/waveform, /api/mxl/flow/<id>/waveform | /pcm | /levels | /slice.
 //! - GET, POST /api/bitspitters, /api/bitspitter/<n>, /api/arpeggio, /api/shepard.
 //! - GET /api/shepard/settings: the Shepard settings alone, which gives no ring (shepard.rs).
-//! - POST /api/mxl/low_tone {"hz": 400 | 100} (the frequency in hertz).
+//! - GET, POST /api/mxl/low_tone {"hz": 400 | 100} (the frequency in hertz; a POST takes it as text too).
 //! - GET and POST /api/mxl/ot157 {"on", "freq", "level_db"}: the M446 OT157 oscillator's flow (ot157.rs).
 use serde_json::{json, Map, Value};
 use wbs_common::PcmChunk;
@@ -377,6 +377,7 @@ impl Plugin for Mxl {
             "/api/mxl" => Ok(json_reply(&lean_flows(engine().get_telemetry(), query))),
             "/api/mxl/rings" => rings(query),
             "/api/mxl/ot157" => Ok(json_reply(&crate::ot157::state())),
+            "/api/mxl/low_tone" => Ok(json_reply(&json!({"hz": crate::low_tone_hertz()}))),
             "/api/graph" => graph(query),
             "/api/bitspitters" => Ok(json_reply(&crate::spitters::status_all())),
             "/api/arpeggio" => Ok(json_reply(&crate::arpeggio::status())),
@@ -464,7 +465,8 @@ impl Plugin for Mxl {
             })),
             // The POD-33 low tone flow (X67-3): {"hz": 400 | 100}.
             "/api/mxl/low_tone" => Some(loads_object(body).map(|fields| {
-                let hertz = fields.get("hz").and_then(|answer| answer.as_u64()).unwrap_or(0) as u32;
+                // As text too: a pick from a list, as the parameter of the registry sends it.
+                let hertz = fields.get("hz").and_then(|given| given.as_u64().or_else(|| given.as_str()?.parse().ok())).and_then(|given| u32::try_from(given).ok()).unwrap_or(0);
                 match crate::set_low_tone_hertz(hertz) {
                     Ok(accepted) => json_reply(&serde_json::json!({"hz": accepted})),
                     Err(error) => json_error(400, &error),
