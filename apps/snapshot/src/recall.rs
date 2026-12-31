@@ -70,9 +70,14 @@ pub struct Plan {
     pub missing: usize,
 }
 
-/// Gives the place of a change in the order: close first, then routes, equalisers, levels, and open last.
+/// Gives the place of a change in the order: close first, then routes, equalisers, levels, and open last. The pick
+/// between the two inputs of a strip comes with the keys that open: after the sources and the trims of both inputs, so
+/// that the picked input has its source (the rack refuses a pick of an input with none; XTM (Ward-Beck XTM console) #429).
 fn order_of(entry: &Entry, part: &str, target: &Value) -> u8 {
     let word = entry.param.path.rsplit('/').next().unwrap_or("");
+    if word == "input_pick" {
+        return 4;
+    }
     let closes = match word {
         "mute" => Some(target == &json!(true)),
         "on" if part != "routes" => Some(target == &json!(false)),
@@ -356,6 +361,18 @@ mod tests {
         let plan = plan(&snapshot, &all_parts(), &Safe::default(), 0.0, &now, &[]);
         assert_eq!(paths(&plan.immediate), ["faders/2/on", "faders/1/m1", "faders/1/level", "faders/1/on"]);
         assert!(plan.faded.is_empty() && plan.missing == 0);
+    }
+
+    /// A recall of both inputs of a strip: the sources first, then the trims, and the pick last.
+    #[test]
+    fn a_recall_of_both_inputs_writes_the_pick_last() {
+        let text = |path: &str, value: &str| Entry { param: Parameter::text("faders", path, path).read("/api/faders", "/x").write("/api/faders", r#"{"x": $v}"#), value: json!(value), rev: 1 };
+        let pick = Entry { param: Parameter::options("faders", "faders/3/input_pick", "PICK", &["1", "2"]).read("/api/faders", "/x").write("/api/faders", r#"{"x": $v}"#), value: json!("1"), rev: 1 };
+        let now = vec![pick, entry("faders/3/second/sens", json!(0.0)), entry("faders/3/sens", json!(0.0)), text("faders/3/second/input", ""), text("faders/3/input", "wbs-old"), entry("faders/3/on", json!(false))];
+        let values = [("faders/3/input_pick", json!("2")), ("faders/3/second/sens", json!(-4.0)), ("faders/3/sens", json!(2.0)), ("faders/3/second/input", json!("wbs-mic-b")), ("faders/3/input", json!("wbs-mic-a")), ("faders/3/on", json!(true))];
+        let snapshot = Snapshot { values: values.iter().map(|(path, value)| (path.to_string(), value.clone())).collect(), ..Snapshot::default() };
+        let plan = plan(&snapshot, &all_parts(), &Safe::default(), 0.0, &now, &[]);
+        assert_eq!(paths(&plan.immediate), ["faders/3/input", "faders/3/second/input", "faders/3/second/sens", "faders/3/sens", "faders/3/input_pick", "faders/3/on"]);
     }
 
     #[test]

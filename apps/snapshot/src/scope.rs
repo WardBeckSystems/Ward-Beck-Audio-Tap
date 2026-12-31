@@ -25,7 +25,8 @@ const NEVER: [&str; 14] = ["solo", "pfl", "afl", "listen_clear", "solo_in_place"
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
-    matches!(word, "input" | "pick" | "source" | "ext" | "src" | "a" | "b" | "in1" | "in2" | "pre")
+    // `input_pick`, `trims_linked` and `fall_back`: which of the two inputs of a strip is heard (XTM #429).
+    matches!(word, "input" | "pick" | "source" | "ext" | "src" | "a" | "b" | "in1" | "in2" | "pre" | "input_pick" | "trims_linked" | "fall_back")
         || word.strip_prefix('m').is_some_and(|number| !number.is_empty() && number.chars().all(|character| character.is_ascii_digit()))
 }
 
@@ -108,6 +109,15 @@ mod tests {
         let rule = Parameter::options("faders", "faders/aux/3/pre_rule", "M479 AUX 3 · PRE RULE", &["channel_on", "cut_when_closed", "cut_when_open"]).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#);
         assert_eq!(part_of(&rule), Some("buses"));
         assert!(!fades(&rule), "a rule changes at once");
+        // The two inputs of a strip (XTM #429): the sources, the pick and its switches are routes, the trim is a fader
+        // setting, and what is read only (the input in use, the tallies) is in no snapshot.
+        let text = |path: &str| Parameter::text("faders", path, path).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#);
+        assert_eq!(part_of(&text("faders/3/second/input")), Some("routes"));
+        assert_eq!(part_of(&Parameter::options("faders", "faders/3/input_pick", "PICK", &["1", "2"]).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#)), Some("routes"));
+        assert_eq!((part("faders", "faders/3/trims_linked", true), part("faders", "faders/3/fall_back", true)), (Some("routes"), Some("routes")));
+        assert_eq!(part("faders", "faders/3/second/sens", false), Some("faders"));
+        assert_eq!(part_of(&Parameter::options("faders", "faders/3/input_in_use", "IN USE", &["1", "2"]).read("/api/x", "/x")), None);
+        assert_eq!(part_of(&Parameter::boolean("faders", "faders/3/second/on_air", "ON AIR").read("/api/x", "/x")), None);
         assert_eq!(part("matrix", "matrix/1/2/on", true), Some("routes"));
         assert_eq!(part("matrix", "matrix/1/2/level", false), Some("faders"));
         assert_eq!(part("headphones", "headphones/level", false), Some("monitor"));
