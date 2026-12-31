@@ -4,6 +4,7 @@
 //! Why a separate file: the sniffer is one PTP source job (the default). lib.rs starts `run_ptp_apk`; the tests
 //! call `apk_rows`, `ptp_offset`, `ptp_events` and `apk_fix` with fixed data.
 
+use crate::ptp_announced::{row_key, AnnouncedTimescales};
 use crate::ptp_capture::run_captures;
 use crate::ptp_rows::parse_ptp_discovery;
 use crate::registry::registry;
@@ -30,8 +31,9 @@ const APK_CLOCK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Changes the clocks of the snapshot_json of apk-ptp into the discovery rows that `parse_ptp_discovery` reads.
 ///
 /// Why: the built-in sniffer and the MQTT (Message Queuing Telemetry Transport) topic then share one mapping to the clocks contract. `vendor` gives the
-/// vendor of a clock id (MAC lookup).
-pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>) -> Value {
+/// vendor of a clock id (MAC lookup). `announced_timescale` gives the ptpTimescale flag of the last Announce of a
+/// clock row, or None when the clock sent no Announce (ptp_announced.rs).
+pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>, announced_timescale: &dyn Fn(&Value) -> Option<bool>) -> Value {
     let rows: Vec<Value> = snapshot["clocks"]
         .as_array()
         .map(|clocks| {
@@ -59,7 +61,7 @@ pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>) -> Va
                         "sync_health": clock["diagnostics"]["verdict"],
                         "messages": clock["messages"],
                         "interface": clock["interface"],
-                        "ptp_offset": ptp_offset(&clock["diagnostics"]),
+                        "ptp_offset": ptp_offset(&clock["diagnostics"], announced_timescale(clock)),
                         "_row_state": "online",
                     })
                 })
@@ -73,7 +75,11 @@ pub fn apk_rows(snapshot: &Value, vendor: &dyn Fn(&str) -> Option<String>) -> Va
 ///
 /// Why: the Timing tab shows how far the host clock is from PTP. The apparent offset is (host - master) plus some µs
 /// of network and capture delay. Thus PTP - NTP is its negative. Null until the sniffer timed a Sync/Follow_Up pair.
-pub fn ptp_offset(diagnostics: &Value) -> Value {
+///
+/// `ptp_timescale` is true only when the last Announce of the clock set the ptpTimescale flag (`announced_timescale`).
+/// The `ptp_timescale` of the diagnostics is not used: the sniffer crate reads it from the Sync, where the flag has
+/// no meaning (XTM.WBSps.ca#280).
+pub fn ptp_offset(diagnostics: &Value, announced_timescale: Option<bool>) -> Value {
     let Some(apparent) = diagnostics["apparent_offset_ns"].as_f64() else {
         return Value::Null;
     };
@@ -82,7 +88,7 @@ pub fn ptp_offset(diagnostics: &Value) -> Value {
         "spread_ns": diagnostics["offset_spread_ns"],
         "drift_ns_per_s": diagnostics["drift_ns_per_s"],
         "samples": diagnostics["offset_samples"],
-        "ptp_timescale": diagnostics["ptp_timescale"],
+        "ptp_timescale": announced_timescale == Some(true),
         "utc_offset_applied": diagnostics["utc_offset_applied"],
     })
 }
@@ -347,6 +353,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
         let mut limiter = SourceLimiter::new(PTP_SOURCE_BURST, PTP_SOURCE_PER_SECOND);
         let mut table = ClockTable::default();
         let mut ports = PortWatch::default();
+        let mut announced = AnnouncedTimescales::default();
         let mut diagnostics = Diagnostics::default();
         let mut counts = Counters::default();
         let mut last = Instant::now();
@@ -365,6 +372,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                                 return;
                             }
                             table.record(&message, &metadata);
+                            announced.hear(&message);
                             ports.hear(key, &metadata.interface, metadata.at);
                             if admit_claim(&diagnostics, &metadata.interface, &message) {
                                 diagnostics.observe(&message, &metadata);
@@ -393,6 +401,8 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 table.clocks.retain(|_, clock| clock.last_seen.elapsed() < APK_CLOCK_TIMEOUT);
                 // The measurements of a clock that left the table go with it.
                 diagnostics.retain_ports(|key| table.clocks.contains_key(key));
+                announced.retain(|key| table.clocks.contains_key(key));
+                let timescales = announced.by_row();
                 let snapshot: Value = serde_json::from_str(&snapshot_json(
                     &table,
                     &diagnostics,
@@ -403,7 +413,7 @@ pub(crate) fn run_ptp_apk(stop: Arc<AtomicBool>) {
                 .unwrap_or(Value::Null);
                 // Why the socket too: with no UDP socket, nothing can arrive, and the firewall is not the reason.
                 let blocked = !transports.udp.is_empty() && snapshot["counts"]["udp_blocked"].as_bool().unwrap_or(false);
-                let rows = parse_ptp_discovery(&apk_rows(&snapshot, &vendor)).unwrap_or_default();
+                let rows = parse_ptp_discovery(&apk_rows(&snapshot, &vendor, &|clock| row_key(clock).and_then(|key| timescales.get(&key).copied()))).unwrap_or_default();
                 {
                     let mut registry_guard = registry();
                     let at = now_seconds();

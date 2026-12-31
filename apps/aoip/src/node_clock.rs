@@ -48,21 +48,36 @@ pub(crate) struct Heard {
     pub offset_nanoseconds: Option<i64>,
     /// The number of offset samples that the sniffer took, when it tells.
     pub samples: Option<u64>,
+    /// Why a measured offset does not count, when that is so (see `heard_grandmaster`).
+    pub not_comparable: Option<&'static str>,
 }
+
+/// The message for a grandmaster whose last Announce did not set the ptpTimescale flag.
+const ARBITRARY_TIMESCALE: &str = "the grandmaster announces an arbitrary timescale, not PTP time: its offset cannot be judged";
+/// The message for a grandmaster whose Announce, with the offset of TAI from UTC, the sniffer did not use yet.
+const NO_UTC_OFFSET: &str = "the offset of TAI from UTC is not announced yet";
 
 /// Gives the grandmaster that this node follows, from the "ptp" part of the snapshot.
 ///
 /// Why: the offset counts only when the grandmaster marks its time as the PTP timescale and announced the TAI
 /// (International Atomic Time) to UTC (Coordinated Universal Time) offset. Else it holds an unknown number of seconds.
+/// `ptp_timescale` is the flag of the grandmaster's last Announce (ptp_announced.rs), where IEEE (Institute of
+/// Electrical and Electronics Engineers) 1588 carries it; `utc_offset_applied` tells that the sniffer had the
+/// `currentUtcOffset` of an Announce when it took the sample.
 pub(crate) fn heard_grandmaster(ptp: &Value, transmit_interface: Option<&str>) -> Option<Heard> {
     let grandmasters = &ptp["grandmasters"];
     let (identity, domain) = crate::pick_ptp_leader(grandmasters, transmit_interface)?;
     let entry = grandmasters.as_array()?.iter().find(|grandmaster| grandmaster["identity"] == identity.as_str() && grandmaster["domain"].as_i64() == Some(domain))?;
     let offset = &entry["ptp_offset"];
-    let comparable = offset["ptp_timescale"] == true && offset["utc_offset_applied"] == true;
-    let offset_nanoseconds = offset["ptp_minus_ntp_ns"].as_f64().filter(|_| comparable).map(|ptp_minus_host| (-ptp_minus_host) as i64);
+    let measured = offset["ptp_minus_ntp_ns"].as_f64();
+    let not_comparable = match (measured, offset["ptp_timescale"] == true, offset["utc_offset_applied"] == true) {
+        (None, ..) | (Some(_), true, true) => None,
+        (Some(_), false, _) => Some(ARBITRARY_TIMESCALE),
+        (Some(_), true, false) => Some(NO_UTC_OFFSET),
+    };
+    let offset_nanoseconds = measured.filter(|_| not_comparable.is_none()).map(|ptp_minus_host| (-ptp_minus_host) as i64);
     // IS-04 wants the identity in small letters.
-    Some(Heard { identity: identity.to_lowercase(), domain, offset_nanoseconds, samples: offset["samples"].as_u64() })
+    Some(Heard { identity: identity.to_lowercase(), domain, offset_nanoseconds, samples: offset["samples"].as_u64(), not_comparable })
 }
 
 /// What the node remembers of its clock between two looks. Why: a loss of lock needs the lock that came before it.
@@ -135,7 +150,7 @@ impl Tracker {
             _ if locked => None,
             (None, _, _) => None,
             (Some(identity), None, _) => Some(format!("grandmaster {identity} is not heard")),
-            (Some(_), Some(_), None) => Some("the offset from the grandmaster is not measured".to_string()),
+            (Some(_), Some(heard), None) => Some(heard.not_comparable.unwrap_or("the offset from the grandmaster is not measured").to_string()),
             (Some(_), Some(_), Some(offset)) => Some(format!("offset {} microseconds is over the limit of {}", offset / 1000, LOCK_LIMIT_NANOSECONDS / 1000)),
         };
         let published = (state.to_string(), identity.clone());
@@ -258,7 +273,7 @@ mod tests {
     use super::*;
 
     fn heard(offset: Option<i64>, samples: u64) -> Option<Heard> {
-        Some(Heard { identity: "aa-bb".into(), domain: 0, offset_nanoseconds: offset, samples: Some(samples) })
+        Some(Heard { identity: "aa-bb".into(), domain: 0, offset_nanoseconds: offset, samples: Some(samples), not_comparable: None })
     }
 
     #[test]
@@ -308,7 +323,10 @@ mod tests {
         };
         let heard = heard_grandmaster(&ptp(true), None).unwrap();
         assert_eq!((heard.identity.as_str(), heard.offset_nanoseconds, heard.samples), ("aa-bb", Some(1500), Some(3)));
-        assert_eq!(heard_grandmaster(&ptp(false), None).unwrap().offset_nanoseconds, None);
+        let arbitrary = heard_grandmaster(&ptp(false), None).unwrap();
+        assert_eq!((arbitrary.offset_nanoseconds, arbitrary.not_comparable), (None, Some(ARBITRARY_TIMESCALE)));
+        let status = Tracker::default().observe(Some(arbitrary), Instant::now(), 0.0);
+        assert_eq!((status["state"].as_str(), status["message"].as_str()), (Some("unlocked"), Some(ARBITRARY_TIMESCALE)));
         assert_eq!(heard_grandmaster(&json!({"grandmasters": []}), None), None);
     }
 
