@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "wbs-inserts"
-version = "26.12.22"
+version = "26.12.30"
 dependencies = [
  "rustfft",
  "serde_json",

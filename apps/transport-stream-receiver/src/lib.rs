@@ -12,6 +12,8 @@
 //! - Counters: TR 101 290 priority 1 and 2 (the library's monitor.rs), each a parameter of the tree, so every control
 //!   protocol of the Tap has them.
 //! - Video: not decoded here. The stream, in order and repaired, can be sent on to an outside function.
+//! - Splice cues of SCTE (Society of Cable Telecommunications Engineers) 35: the last ones with their time in the stream
+//!   are in GET (`cues`), and each new one is a line in the log. They are read, not acted on.
 //! - Scrambled streams are counted and not read.
 //!
 //! API (Application Programming Interface): `GET /api/transport-stream`; `POST /api/transport-stream` with any of
@@ -19,8 +21,9 @@
 //! `buffer_milliseconds`, `offset_milliseconds`, `program`, `packet_identifiers`, `video_output`,
 //! `reset` (start the counters and meters again).
 //!
-//! Files: settings.rs, engine.rs (no sockets), decode.rs, loudness.rs, worker.rs (sockets and flows), plugin.rs.
+//! Files: settings.rs, engine.rs (no sockets), cues.rs (the splice cues for GET and the log), decode.rs, loudness.rs, worker.rs (sockets and flows), plugin.rs.
 
+pub mod cues;
 pub mod decode;
 pub mod engine;
 /// The meters are in the library, so that the transport stream output measures with the same code.

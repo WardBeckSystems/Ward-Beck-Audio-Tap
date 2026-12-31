@@ -7,7 +7,7 @@ use super::*;
 use crate::tables::checksum;
 
 /// Makes one packet. A short body is filled up with an adaptation field.
-fn packet(packet_identifier: u16, unit_start: bool, counter: u8, body: &[u8]) -> Vec<u8> {
+pub(crate) fn packet(packet_identifier: u16, unit_start: bool, counter: u8, body: &[u8]) -> Vec<u8> {
     assert!(body.len() <= PACKET_SIZE - 4);
     let [high, low] = packet_identifier.to_be_bytes();
     let stuffing = PACKET_SIZE - 4 - body.len();
@@ -25,7 +25,7 @@ fn packet(packet_identifier: u16, unit_start: bool, counter: u8, body: &[u8]) ->
 }
 
 /// Makes a table section with its CRC.
-fn section(table_identifier: u8, table_identifier_extension: u16, body: &[u8]) -> Vec<u8> {
+pub(crate) fn section(table_identifier: u8, table_identifier_extension: u16, body: &[u8]) -> Vec<u8> {
     let length = 5 + body.len() + 4;
     let [high, low] = table_identifier_extension.to_be_bytes();
     let mut section = vec![table_identifier, 0xb0 | (length >> 8) as u8, length as u8, high, low, 0xc1, 0, 0];
@@ -35,7 +35,7 @@ fn section(table_identifier: u8, table_identifier_extension: u16, body: &[u8]) -
 }
 
 /// Puts a section in packets, after a pointer field of 0.
-fn section_packets(packet_identifier: u16, section: &[u8]) -> Vec<u8> {
+pub(crate) fn section_packets(packet_identifier: u16, section: &[u8]) -> Vec<u8> {
     let mut payload = vec![0];
     payload.extend_from_slice(section);
     payload.chunks(PACKET_SIZE - 4).enumerate().flat_map(|(number, part)| packet(packet_identifier, number == 0, number as u8, part)).collect()

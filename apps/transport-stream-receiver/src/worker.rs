@@ -61,7 +61,7 @@ pub fn start() {
 /// GET /api/transport-stream.
 pub fn status() -> Value {
     with(|state| {
-        let mut status = if state.status.is_object() { state.status.clone() } else { json!({"online": false, "programs": [], "streams": []}) };
+        let mut status = if state.status.is_object() { state.status.clone() } else { json!({"online": false, "programs": [], "streams": [], "cues": crate::cues::CueHistory::default().json()}) };
         status["settings"] = state.settings.json();
         status["error"] = json!(state.error);
         status
@@ -184,9 +184,9 @@ fn status_of(engine: &mut Engine, now: f64, peaks: &mut BTreeMap<u16, (f64, f64)
         .programs()
         .iter()
         .map(|program| {
-            json!({"number": program.number, "streams": program.streams.iter().map(|stream| json!({
+            json!({"number": program.number, "cue_registration": program.cue_registration, "streams": program.streams.iter().map(|stream| json!({
                 "packet_identifier": stream.packet_identifier, "stream_type": stream.stream_type,
-                "coding": stream.audio.map(|coding| format!("{coding:?}")), "language": stream.language,
+                "coding": stream.audio.map(|coding| format!("{coding:?}")), "language": stream.language, "cues": stream.cues,
             })).collect::<Vec<_>>()})
         })
         .collect();
@@ -210,6 +210,7 @@ fn status_of(engine: &mut Engine, now: f64, peaks: &mut BTreeMap<u16, (f64, f64)
         "locked": engine.online(now) && !programs.is_empty(),
         "programs": programs,
         "streams": streams,
+        "cues": engine.cues.json(),
         "counters": {
             "packets": counters.packets, "synchronisation_losses": counters.synchronisation_losses,
             "synchronisation_byte_errors": monitor.synchronisation_byte_errors, "program_association_errors": monitor.program_association_errors,
@@ -290,6 +291,9 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
             if let Some((socket, address)) = &video {
                 let _ = socket.send_to(&ordered, address);
             }
+        }
+        for line in engine.cues.take_lines() {
+            wbs_log::information("transport-stream", &line);
         }
         // a stream's slips count on its flow, where the slips of each flow are read (XTM.WBSps.ca#280)
         for (packet_identifier, slips, flow) in running {

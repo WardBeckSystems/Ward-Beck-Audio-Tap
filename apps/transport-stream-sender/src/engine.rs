@@ -6,8 +6,10 @@
 //! n samples plus the delay, so the streams stay together (lip-sync) and the stream clock is the console clock. The
 //! priming of a coder is taken out of its times.
 
-use wbs_transport_stream::{loudness::Meters, AccessUnit, Multiplexer, ProgramSetup, Setup, StreamSetup, UncompressedAudio};
+use wbs_scte35::TIME_MASK;
+use wbs_transport_stream::{loudness::Meters, signed_ticks, AccessUnit, Cue, Multiplexer, Program, ProgramSetup, Setup, StreamSetup, UncompressedAudio};
 
+use crate::cues::{CuePass, Timing};
 use crate::encode::{frame_samples, priming, Encoder};
 use crate::settings::{Coding, Settings};
 
@@ -46,10 +48,11 @@ pub struct Stream {
     pub error: String,
 }
 
-/// The video of the outside encoder: the difference from its times to the times of this stream.
+/// The video of the outside encoder: what is added to its times to give the times of this stream. Why 33 bits: the
+/// clock of the encoder returns to zero about every 26.5 hours, and the difference then stays the same.
 #[derive(Default)]
 struct Video {
-    shift: Option<i64>,
+    shift: Option<u64>,
 }
 
 pub struct Engine {
@@ -58,6 +61,9 @@ pub struct Engine {
     delay: u64,
     video: Video,
     video_offset: i64,
+    /// the splice cues, passed on and inserted
+    pub cues: CuePass,
+    pass_cues: bool,
     /// units that the multiplexer did not take
     pub refused_units: u64,
 }
@@ -79,6 +85,10 @@ impl Engine {
         if settings.video_input.is_some() {
             multiplexer.add_video(settings.program_number, VIDEO_PACKET_IDENTIFIER, 0x1b)?;
         }
+        let mut cues = CuePass::new(settings.program_number);
+        if settings.insert_cues {
+            cues.announce(&mut multiplexer)?;
+        }
         let streams = settings
             .streams
             .iter()
@@ -98,7 +108,7 @@ impl Engine {
                 Stream { packet_identifier: setup.packet_identifier, coder, meters: Meters::new(stream.channels), samples: 0, units: 0, gain: 10f64.powf(stream.gain_decibels / 20.0) as f32, channels: stream.channels, coding: stream.coding, error }
             })
             .collect();
-        Ok(Self { multiplexer, streams, delay: settings.delay_milliseconds * 90, video: Video::default(), video_offset: settings.video_offset_milliseconds * 90, refused_units: 0 })
+        Ok(Self { multiplexer, streams, delay: settings.delay_milliseconds * 90, video: Video::default(), video_offset: settings.video_offset_milliseconds * 90, cues, pass_cues: settings.pass_cues, refused_units: 0 })
     }
 
     /// Takes the next samples of one stream, one vector for each of its channels, all of one length.
@@ -157,19 +167,40 @@ impl Engine {
     pub fn video(&mut self, unit: &AccessUnit) {
         let Some(presentation) = unit.presentation_timestamp else { return };
         let decoding = unit.decoding_timestamp.unwrap_or(presentation);
-        let wanted = (self.multiplexer.clock() + self.delay) as i64;
-        let shift = match self.video.shift {
-            Some(shift) if (decoding as i64 + shift - wanted).abs() <= 180_000 => shift,
-            _ => {
-                let shift = wanted - decoding as i64;
-                self.video.shift = Some(shift);
-                shift
-            }
-        };
-        let time = |own: u64| (own as i64 + shift + self.video_offset).max(0) as u64;
+        let wanted = self.multiplexer.clock() + self.delay;
+        let early = |own: u64, shift: u64| signed_ticks(wanted, own.wrapping_add(shift));
+        let shift = self.video.shift.filter(|shift| early(decoding, *shift).abs() <= 180_000).unwrap_or(wanted.wrapping_sub(decoding) & TIME_MASK);
+        self.video.shift = Some(shift);
+        let time = |own: u64| (wanted as i64 + early(own, shift) + self.video_offset).max(0) as u64;
         if self.multiplexer.push_video(VIDEO_PACKET_IDENTIFIER, time(presentation), time(decoding), &unit.data).is_err() {
             self.refused_units += 1;
         }
+        self.cues.release(self.timing(), true, &mut self.multiplexer);
+    }
+
+    /// What a picture of the outside encoder gets at this moment, the offset too.
+    fn timing(&self) -> Timing {
+        Timing {
+            shift: self.video.shift.map(|shift| shift.wrapping_add_signed(self.video_offset) & TIME_MASK),
+            wanted: (self.multiplexer.clock() + self.delay).saturating_add_signed(self.video_offset),
+        }
+    }
+
+    /// Takes the splice cues that came from the outside encoder since the last call. `programs`: what its tables announce.
+    pub fn pass_cues(&mut self, cues: Vec<Cue>, programs: &[Program]) {
+        if !self.pass_cues {
+            return;
+        }
+        self.cues.follow(programs, &mut self.multiplexer);
+        for cue in cues {
+            self.cues.take(cue, programs, self.timing(), &mut self.multiplexer);
+        }
+        self.cues.release(self.timing(), false, &mut self.multiplexer);
+    }
+
+    /// Sends one splice cue that somebody asked for.
+    pub fn insert_cue(&mut self, request: &crate::insertion::Insertion) -> Result<serde_json::Value, String> {
+        self.cues.insert(request, self.delay, &mut self.multiplexer)
     }
 }
 

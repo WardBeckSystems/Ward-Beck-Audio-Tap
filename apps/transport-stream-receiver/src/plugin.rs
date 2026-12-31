@@ -69,5 +69,9 @@ pub fn params() -> Vec<Parameter> {
             list.push(Parameter::number(MODULE, format!("transport-stream/{group}/{name}"), label, 0.0, 1e12, "", 1.0).read(API, format!("/{group}/{name}")));
         }
     }
+    for (name, words) in [("cues", "SPLICE CUES"), ("damaged", "DAMAGED SPLICE CUES"), ("heartbeats", "SPLICE HEARTBEATS")] {
+        list.push(Parameter::number(MODULE, format!("transport-stream/cues/{name}"), format!("TRANSPORT STREAM · {words}"), 0.0, 1e12, "", 1.0).read(API, format!("/cues/{name}")));
+    }
+    list.push(Parameter::text(MODULE, "transport-stream/cues/last", "TRANSPORT STREAM · LAST SPLICE CUE").read(API, "/cues/last"));
     list
 }

@@ -98,11 +98,15 @@ pub struct Settings {
     pub video_input: Option<SocketAddrV4>,
     /// added to the video times, to set the picture against the sound
     pub video_offset_milliseconds: i64,
+    /// the splice cues of the outside encoder are passed on with their picture
+    pub pass_cues: bool,
+    /// the programme announces splice cues from its start, and takes requests to insert one. It sends none by itself.
+    pub insert_cues: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { enabled: false, address: None, interface: Ipv4Addr::UNSPECIFIED, time_to_live: 16, real_time_protocol: true, forward_error_correction: false, columns: 5, rows: 5, bits_per_second: 0, delay_milliseconds: 500, program_number: 1, name: "WBS".into(), streams: Vec::new(), video_input: None, video_offset_milliseconds: 0 }
+        Self { enabled: false, address: None, interface: Ipv4Addr::UNSPECIFIED, time_to_live: 16, real_time_protocol: true, forward_error_correction: false, columns: 5, rows: 5, bits_per_second: 0, delay_milliseconds: 500, program_number: 1, name: "WBS".into(), streams: Vec::new(), video_input: None, video_offset_milliseconds: 0, pass_cues: true, insert_cues: false }
     }
 }
 
@@ -166,6 +170,12 @@ impl Settings {
         }
         if let Some(value) = get("forward_error_correction") {
             next.forward_error_correction = flag(value, "forward_error_correction")?;
+        }
+        if let Some(value) = get("pass_cues") {
+            next.pass_cues = flag(value, "pass_cues")?;
+        }
+        if let Some(value) = get("insert_cues") {
+            next.insert_cues = flag(value, "insert_cues")?;
         }
         if let Some(value) = get("columns") {
             next.columns = whole(value, "columns", 1, 20)? as u8;
@@ -241,6 +251,7 @@ impl Settings {
             "bits_per_second": self.bits_per_second, "delay_milliseconds": self.delay_milliseconds,
             "program_number": self.program_number, "name": self.name,
             "video_input": text(self.video_input), "video_offset_milliseconds": self.video_offset_milliseconds,
+            "pass_cues": self.pass_cues, "insert_cues": self.insert_cues,
             "streams": self.streams.iter().map(|stream| json!({
                 "flow": stream.flow, "first_channel": stream.first_channel, "channels": stream.channels,
                 "coding": stream.coding.name(), "kilobits": stream.kilobits, "language": stream.language,
@@ -264,7 +275,8 @@ mod tests {
         assert!(settings.apply(&body(json!({"enabled": true}))).is_err());
         assert!(settings.apply(&body(json!({"address": "239.1.1.1:5000", "streams": [{"flow": "a", "coding": "aac", "kilobits": 7}]}))).is_err());
         assert_eq!(settings, Settings::default());
-        settings.apply(&body(json!({"address": "239.1.1.1:5000", "enabled": true, "streams": [{"flow": "a", "coding": "302m", "channels": 4, "language": "FRA"}]}))).unwrap();
+        assert!(!settings.insert_cues, "a cue of our own needs a person to turn this on");
+        settings.apply(&body(json!({"address": "239.1.1.1:5000", "enabled": true, "pass_cues": false, "insert_cues": true, "streams": [{"flow": "a", "coding": "302m", "channels": 4, "language": "FRA"}]}))).unwrap();
         assert_eq!((settings.streams[0].language.as_str(), settings.rate()), ("fra", 4 * 48_000 * 28 * 3 / 2 + 500_000));
         let mut kept = Settings::default();
         kept.apply(&body(settings.json())).unwrap();

@@ -6,6 +6,8 @@
 //! places in time.
 
 use std::collections::VecDeque;
+use std::net::UdpSocket;
+use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,7 @@ use serde_json::{json, Value};
 use wbs_transport_stream::{Demultiplexer, Destination, Protector, Sender};
 
 use crate::engine::{ticks, Engine, RATE};
+use crate::insertion::Insertion;
 use crate::settings::Settings;
 
 /// The name of the settings file beside the Tap's log.
@@ -24,6 +27,19 @@ const SLACK: u64 = RATE / 10;
 /// The thread starts again from the clock when it is this far behind (the computer slept), samples.
 const FARTHEST_BEHIND: u64 = 2 * RATE;
 
+/// A request for a splice cue that the thread has not answered within this time is not sent any more. Why: the person was
+/// told that it failed, so it must not go out later.
+const LONGEST_REQUEST: Duration = Duration::from_secs(1);
+/// The most requests that wait. Why: the thread takes them every 2 milliseconds, so more are a fault.
+const MOST_REQUESTS: usize = 16;
+
+/// One request for a splice cue, and where its answer goes.
+struct Asked {
+    request: Insertion,
+    asked: Instant,
+    answer: mpsc::Sender<Result<Value, String>>,
+}
+
 #[derive(Default)]
 struct Shared {
     settings: Settings,
@@ -31,6 +47,9 @@ struct Shared {
     status: Value,
     error: String,
     started: bool,
+    /// the output sends now, so it takes requests for splice cues
+    sending: bool,
+    requests: Vec<Asked>,
 }
 
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
@@ -91,7 +110,7 @@ fn flows() -> Vec<Value> {
 pub fn status() -> Value {
     let flows = flows();
     with(|state| {
-        let mut status = if state.status.is_object() { state.status.clone() } else { json!({"on_air": false, "streams": []}) };
+        let mut status = if state.status.is_object() { state.status.clone() } else { json!({"on_air": false, "streams": [], "cues": crate::cues::CuePass::new(0).json()}) };
         status["settings"] = state.settings.json();
         status["bits_per_second"] = json!(state.settings.rate());
         // ST 2022-1 has its own ports; the SDP (Session Description Protocol) names the stream itself.
@@ -122,6 +141,95 @@ pub fn post(body: &Value) -> Result<Value, String> {
         wbs_log::information("transport-stream-output", &format!("settings not kept: {error}"));
     }
     Ok(status())
+}
+
+/// POST /api/transport-stream-output/cue: sends one splice cue. The answer tells when it went out and when it splices.
+pub fn insert_cue(body: &Value) -> Result<Value, String> {
+    let request = Insertion::read(body)?;
+    let (answer, answered) = mpsc::channel();
+    with(|state| {
+        if let Some(reason) = wbs_common::profile::refuse_transmit() {
+            return Err(reason);
+        }
+        if !state.settings.insert_cues {
+            return Err("splice cues are not inserted: set \"insert_cues\" first".into());
+        }
+        if !state.sending {
+            return Err("the output does not send".into());
+        }
+        if state.requests.len() >= MOST_REQUESTS {
+            return Err("too many requests wait".into());
+        }
+        state.requests.push(Asked { request, asked: Instant::now(), answer });
+        Ok(())
+    })?;
+    answered.recv_timeout(LONGEST_REQUEST * 2).map_err(|_| String::from("the output stopped: the cue was not sent"))?
+}
+
+/// Marks the output as sending while it lives. Why: a request must never wait for a later run, on any way out of `send`.
+struct Sending;
+
+impl Sending {
+    fn start() -> Self {
+        with(|state| state.sending = true);
+        Self
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        // the answers of the requests that are thrown away here tell that the output stopped
+        let _requests = with(|state| {
+            state.sending = false;
+            std::mem::take(&mut state.requests)
+        });
+    }
+}
+
+/// Sends the splice cues that were asked for, and writes the new lines of the log.
+fn answer_requests(engine: &mut Engine) {
+    for asked in with(|state| std::mem::take(&mut state.requests)) {
+        let answer = if asked.asked.elapsed() > LONGEST_REQUEST { Err("the output was too slow: the cue was not sent".into()) } else { engine.insert_cue(&asked.request) };
+        let _ = asked.answer.send(answer);
+    }
+    for line in engine.cues.take_lines() {
+        wbs_log::information("transport-stream-output", &line);
+    }
+}
+
+/// The transport stream of the outside encoder: its socket and what is read from it.
+struct Outside {
+    socket: UdpSocket,
+    demultiplexer: Demultiplexer,
+    datagram: Vec<u8>,
+    /// datagrams that came
+    count: u64,
+}
+
+impl Outside {
+    fn open(settings: &Settings) -> Result<Option<Self>, String> {
+        let Some(address) = settings.video_input else { return Ok(None) };
+        let socket = wbs_transport_stream_receiver::worker::listen(address, settings.interface).map_err(|error| format!("video input {address}: {error}"))?;
+        let mut demultiplexer = Demultiplexer::new();
+        demultiplexer.choose(Some(Default::default()));
+        demultiplexer.collect_video();
+        demultiplexer.collect_cues();
+        Ok(Some(Self { socket, demultiplexer, datagram: vec![0; 65536], count: 0 }))
+    }
+
+    /// Gives the engine the pictures and the splice cues that came.
+    fn read(&mut self, engine: &mut Engine) {
+        for _ in 0..512 {
+            let Ok(length) = self.socket.recv(&mut self.datagram) else { break };
+            self.count += 1;
+            // an RTP (Real-time Transport Protocol) header (version 2) of 12 bytes before whole packets is taken off
+            let skip = if length % 188 == 12 && self.datagram[0] >> 6 == 2 { 12 } else { 0 };
+            for unit in self.demultiplexer.push(&self.datagram[skip..length]) {
+                engine.video(&unit);
+            }
+        }
+        engine.pass_cues(self.demultiplexer.take_cues(), &self.demultiplexer.programs());
+    }
 }
 
 /// One flow being followed: where its writer was at the last look, and the samples not yet given to the engine.
@@ -211,20 +319,13 @@ fn send(settings: &Settings, changed: &impl Fn() -> bool) -> Result<(), String> 
     if settings.forward_error_correction {
         sender.protect(Protector::new(settings.columns, settings.rows)?)?;
     }
-    let video = match settings.video_input {
-        Some(address) => Some(wbs_transport_stream_receiver::worker::listen(address, settings.interface).map_err(|error| format!("video input {address}: {error}"))?),
-        None => None,
-    };
-    let mut demultiplexer = Demultiplexer::new();
-    demultiplexer.choose(Some(Default::default()));
-    demultiplexer.collect_video();
+    let mut outside = Outside::open(settings)?;
     let mut engine = Engine::new(settings)?;
+    let _sending = Sending::start();
     let mut follows: Vec<Follow> = settings.streams.iter().map(|stream| Follow { last: None, waiting: vec![VecDeque::new(); stream.channels], present: false }).collect();
     // the first sample position of this run
     let start = wbs_mxl::media_now(RATE as u32);
     let mut published = Instant::now();
-    let mut datagram = vec![0u8; 65536];
-    let mut video_datagrams = 0u64;
     let mut send_errors = 0u64;
     let mut peaks = vec![(wbs_transport_stream::loudness::FLOOR, wbs_transport_stream::loudness::FLOOR); settings.streams.len()];
     while !changed() {
@@ -247,17 +348,10 @@ fn send(settings: &Settings, changed: &impl Fn() -> bool) -> Result<(), String> 
             feed(&mut engine, number, follow, elapsed);
         }
         engine.collect();
-        if let Some(socket) = &video {
-            for _ in 0..512 {
-                let Ok(length) = socket.recv(&mut datagram) else { break };
-                video_datagrams += 1;
-                // an RTP (Real-time Transport Protocol) header (version 2) of 12 bytes before whole packets is taken off
-                let skip = if length % 188 == 12 && datagram[0] >> 6 == 2 { 12 } else { 0 };
-                for unit in demultiplexer.push(&datagram[skip..length]) {
-                    engine.video(&unit);
-                }
-            }
+        if let Some(outside) = &mut outside {
+            outside.read(&mut engine);
         }
+        answer_requests(&mut engine);
         // the datagrams whose time on the console clock has come
         while engine.multiplexer.clock() <= ticks(elapsed) {
             if sender.send_now(&mut engine.multiplexer).is_err() {
@@ -285,7 +379,8 @@ fn send(settings: &Settings, changed: &impl Fn() -> bool) -> Result<(), String> 
             let status = json!({
                 "on_air": send_errors == 0 || counters.packets > send_errors * 7,
                 "streams": streams,
-                "video": {"datagrams": video_datagrams},
+                "video": {"datagrams": outside.as_ref().map_or(0, |outside| outside.count)},
+                "cues": engine.cues.json(),
                 "counters": {
                     "packets": counters.packets, "null_packets": counters.null_packets, "late_units": counters.late_units,
                     "dropped_units": counters.dropped_units, "refused_units": engine.refused_units, "send_errors": send_errors,
