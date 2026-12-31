@@ -78,6 +78,10 @@ pub trait Entry: Serialize + DeserializeOwned {
     /// Tap may add, change or remove one.
     const BY_PERSON_ONLY: bool = false;
 
+    /// Some: an asset can have the values from what it was made from (#162), and these are their kinds, the values of the field
+    /// `kind`. An empty list: they have no kinds. None: they are about their own file or asset, and are never inherited.
+    const INHERITED: Option<&'static [&'static str]> = None;
+
     /// Checks the value before it is kept.
     fn check(&self) -> std::result::Result<(), String>;
     /// Writes the row of this type. Why there is no "update": a change removes the entry and saves it again.
@@ -136,6 +140,7 @@ pub struct DataType {
     pub elements: &'static [&'static str],
     pub migrations: &'static [&'static str],
     pub by_person_only: bool,
+    pub inherited: Option<&'static [&'static str]>,
     /// Checks a value and gives it in its full form.
     pub(crate) check: fn(&Value) -> Result<Value>,
     pub(crate) save: fn(&EntryRow, &Value) -> Result<()>,
@@ -169,6 +174,7 @@ impl DataType {
             elements: Kind::ELEMENTS,
             migrations: Kind::MIGRATIONS,
             by_person_only: Kind::BY_PERSON_ONLY,
+            inherited: Kind::INHERITED,
             check: |value| {
                 let entry = read::<Kind>(value)?;
                 entry.check().map_err(|reason| Error::Refused(format!("{}: {reason}", Kind::NAME)))?;

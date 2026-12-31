@@ -11,6 +11,19 @@
 use crate::entry::Tier;
 use serde_json::{Map, Value};
 
+/// What happens to a field when its value goes down to an asset that was made from this one (#162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Passing {
+    /// The descendant gets it.
+    Copied,
+    /// It is about this file. The descendant does not get it, and keeps its own.
+    OwnStays,
+    /// The descendant does not get it, and has to have it said anew.
+    NeverCopied,
+    /// It names something inside this file. A value that has it is not passed on at all.
+    BindsToItsFile,
+}
+
 /// One field, by its name in the JSON (JavaScript Object Notation) form of a value.
 #[derive(Debug, Clone, Copy)]
 pub struct Field {
@@ -18,10 +31,12 @@ pub struct Field {
     pub tier: Tier,
     /// The fields of the structure that it holds, or that each value of its list holds. Empty: a text, a number or a truth value.
     pub inside: &'static [Field],
+    /// Only read in the fields of the value itself, not in those inside them.
+    pub passing: Passing,
 }
 
 const fn field(name: &'static str, tier: Tier) -> Field {
-    Field { name, tier, inside: &[] }
+    Field { name, tier, inside: &[], passing: Passing::Copied }
 }
 
 pub const fn technical(name: &'static str) -> Field {
@@ -40,6 +55,10 @@ impl Field {
     /// Gives the field with what is inside it.
     pub const fn with(self, inside: &'static [Field]) -> Field {
         Field { inside, ..self }
+    }
+
+    pub const fn passing(self, passing: Passing) -> Field {
+        Field { passing, ..self }
     }
 }
 

@@ -13,7 +13,7 @@
 
 use super::people::Party;
 use crate::entry::{Entry, EntryRow, Tier};
-use crate::fields::{rights, Field, DATES, PARTY, TERM, TEXT};
+use crate::fields::{Passing, rights, Field, DATES, PARTY, TERM, TEXT};
 use crate::shared::{check_link, check_optional, Dates, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, elements_at, tell_others, text_of, Element};
 use roxmltree::Node;
@@ -183,11 +183,12 @@ impl Entry for Rights {
         rights("rights_id"), rights("type").with(TERM), rights("texts").with(TEXT), rights("link"),
         rights("holders").with(PARTY), rights("copyright_statement").with(TEXT), rights("exploitation_issues").with(TEXT),
         rights("disclaimer").with(TEXT), rights("territories").with(TERM), rights("dates").with(DATES), rights("clearance_flag"),
-        rights("processing_restriction").with(&[rights("is_restricted"), rights("restrictions")]), rights("format_ids"),
-        rights("note"), rights("may_leave"),
+        rights("processing_restriction").with(&[rights("is_restricted"), rights("restrictions")]), rights("format_ids").passing(Passing::BindsToItsFile),
+        rights("note").passing(Passing::OwnStays), rights("may_leave").passing(Passing::NeverCopied),
     ];
     const ELEMENTS: &'static [&'static str] = &["rights"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/rights/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&[]);
 
     fn check(&self) -> Result<(), String> {
         if self.rights_id.is_empty() {

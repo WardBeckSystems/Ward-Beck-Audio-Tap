@@ -207,6 +207,7 @@ impl Entry for Coverage {
     ];
     const ELEMENTS: &'static [&'static str] = &["coverage"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/coverage/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&[]);
 
     fn check(&self) -> Result<(), String> {
         if self.text.is_none() && self.places.is_empty() && self.periods.is_empty() {

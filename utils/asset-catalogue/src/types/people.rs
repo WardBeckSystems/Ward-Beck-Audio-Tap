@@ -277,6 +277,7 @@ impl Entry for Person {
     const FIELDS: &'static [Field] = &[descriptive("kind"), descriptive("party").with(PARTY)];
     const ELEMENTS: &'static [&'static str] = &["creator", "contributor", "publisher"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/people/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&["creator", "contributor", "publisher"]);
 
     fn check(&self) -> Result<(), String> {
         self.party.check(&format!("the {}", self.kind.name()))?;

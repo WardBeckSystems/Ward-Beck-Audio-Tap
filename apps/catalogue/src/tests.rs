@@ -108,6 +108,33 @@ fn a_privileged_action_needs_the_right_caller_and_a_reason() {
     assert_eq!((get("history=1&before=x").0, get("history=take").0), (400, 400));
 }
 
+/// A correction goes to what was made from the asset, after its preview (WardBeckSystems/WBSps.ca-Site-building-tools#162).
+fn a_correction_goes_down_after_its_preview() {
+    const SOURCE: &str = "019b7212-0000-7000-8000-0000000000a1";
+    const COPY: &str = "019b7212-0000-7000-8000-0000000000a2";
+    for body in [
+        json!({"action": "register", "uuid": SOURCE}), json!({"action": "register", "uuid": COPY}),
+        json!({"action": "add", "uuid": COPY, "data_type": "relations", "value": {"relation": "isDerivedFrom", "target": {"asset": SOURCE}}}),
+        json!({"action": "add", "uuid": SOURCE, "data_type": "titles", "value": {"kind": "main", "texts": [{"text": "Snow"}]}}),
+    ] {
+        assert_eq!(act(body).0, 200);
+    }
+    let question = format!("propagate={SOURCE}&data_type=titles");
+    let seen = get(&question).1;
+    assert_eq!((&seen["count"], &seen["changes"][0]["uuid"], &seen["needs"]), (&json!(1), &json!(COPY), &json!(["descriptive"])));
+    let correct = |plan: &Value| act(json!({"action": "propagate", "uuid": SOURCE, "data_type": "titles", "plan": plan}));
+    assert_eq!(act(json!({"action": "inheritance", "uuid": COPY, "data_type": "titles", "kind": "main", "local": true})).0, 200);
+    assert_eq!(correct(&seen["plan"]).0, 409);
+    assert_eq!(act(json!({"action": "inheritance", "uuid": COPY, "data_type": "titles", "kind": "main"})).0, 400, "local is missing");
+    assert_eq!(act(json!({"action": "inheritance", "uuid": COPY, "data_type": "titles", "kind": "main", "local": false})).0, 200);
+    assert_eq!(correct(&get(&question).1["plan"]), (200, json!({"uuid": SOURCE, "data_type": "titles", "changed": 1, "files": 0})));
+    assert_eq!(get(&format!("uuid={COPY}")).1["inheritance"], json!([{"data_type": "titles", "kind": "main", "state": "inherited", "from": SOURCE}]));
+    for wrong in [format!("propagate={SOURCE}"), format!("{question}&delivered=yes"), format!("propagate={SOURCE}&data_type=formats"), format!("{question}&limit=0")] {
+        assert_eq!(get(&wrong).0, 400, "{wrong}");
+    }
+    assert_eq!(get("propagate=019b7212-0000-7000-8000-0000000000a3&data_type=titles").0, 404);
+}
+
 /// The undo puts back parameters and values of the statebase. The catalogue declares none, so an undo cannot bring an old value
 /// back past the history. (A control protocol that calls the route itself is `inside`, as above.)
 fn the_undo_has_no_way_in() {
@@ -260,6 +287,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get("queue=1").1, json!({"queue": []}));
     check_broadcast_day();
     check_people();
+    a_correction_goes_down_after_its_preview();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),

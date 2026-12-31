@@ -7,6 +7,7 @@ pub(crate) mod every_field;
 mod every_type;
 pub(crate) mod exchange;
 mod files;
+mod propagation;
 mod tiers;
 
 use crate::{Edit, Search, Store};

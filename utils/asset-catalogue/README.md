@@ -70,6 +70,45 @@ catalogue, and puts no field of the tier `rights` into a file.
 - Rights leave the catalogue in one way: in the document of `GET /api/catalogue/ebucore`, when a privileged action set `may_leave` (#185).
 - A name in the history stays there, also when the value is removed.
 
+## A correction goes down the lineage (#162)
+
+A corrected name or notice goes from one asset to everything that was made from it, in two steps: a preview, and the same thing done.
+
+**Inherited or local.** A field is one data type of one asset. Where the values have a `kind`, each kind is a field: the main titles are
+one, the alternative titles another. `inheritance` of an asset gives the state of each:
+
+| State | Means | A correction |
+|---|---|---|
+| `inherited` | The values came from the asset `from`, or a person said that they are inherited | Changes them |
+| `local` | The asset has values of its own, or a person said that the field is local, also when it is empty | Leaves them |
+| Not in the list | No values, and nobody said anything | Fills the field |
+
+- Values that were there before stay `local`. A person opens a field with `{"action": "inheritance", "local": false}`.
+- Every edit of an inherited field makes the whole field local, also an import and the removal of its last value.
+- **What is of the file stays with the file**: a descendant never gets the `note` of the origin, and keeps its own.
+- Can be inherited (`Entry::INHERITED`): `titles`, `people`, `subjects`, `descriptions`, `types`, `coverage`, `ratings`, `rights`.
+  All the others are about their own file or asset: the format, the loudness, the markers, the text lines, the identifiers.
+- Rights need a privileged action with a role for them. `may_leave` is never copied: it has to be said for each asset. Rights with
+  `format_ids` name a format of their own file and are not passed on.
+- `agreed` of a person is copied with the name: it says that this person's name may leave.
+
+**The preview** (`GET /api/catalogue?propagate=<uuid>&data_type=titles`) lists each value that changes, with the old and the new one, the
+files that are then written, and each asset that stays, with why. `plan` is the checksum of all of it. **To do it**, send this `plan`. It
+is made again in the transaction that writes, and refused (409) when anything in it is different: an edit, a new descendant, a hold.
+All of it is done, or nothing.
+
+- It goes to every descendant, each once, so a loop ends. It also goes on behind an asset that has a value of its own.
+- A value from a nearer asset stays: when the edit gave the mix its title, the take does not change it. So does one from another
+  source. With two sources the one that came first stays; `made_from` shows them.
+- **A delivered asset stays as it is**, unless the request has `delivered`. Delivered means: it has a value in `publication_history`,
+  which is the only sign that the catalogue has.
+- **An archived file is never written.** The catalogue has the corrected values of an archived asset all the same. The write-back
+  queue writes the exports with an export profile, as after every edit.
+- A held asset stays as it is: `check_hold` in store.rs is the one function that says so.
+- At most 200 000 descendants. When there are more it does nothing. 20 000 took 1 second to preview and 5 seconds to do on a desktop
+  computer (release build). While it writes, the other requests to the catalogue wait, and
+  another program that edits it gets "busy" after 5 seconds.
+
 ## Relations and lineage
 
 A relation (`src/types/relations.rs`) has the name of its EBUCore element: `isDerivedFrom`, `isVersionOf`, `hasPart`. Its
@@ -131,6 +170,8 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/fields.rs` | The tier of every field, and which tiers an edit changes |
 | `src/roles.rs`, `roles.json` | Which kind of caller may do a privileged action |
 | `src/history.rs` | The record of these changes |
+| `src/inheritance.rs` | Which fields are inherited and which are local |
+| `src/propagation.rs` | The preview of a correction, and doing it |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
 | `src/timeline.rs` | What some types share: a position on the timeline |
@@ -140,7 +181,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/`, `exchange/`, `history/` | The shared tables, the provider, and the history |
+| `migrations/core/`, `exchange/`, `history/`, `inheritance/` | The shared tables, the provider, the history, and what is inherited |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type
@@ -160,7 +201,8 @@ files and add one line. No other file changes, so many people can each add a typ
 2. **The type**, `src/types/<name>.rs`: a structure with `#[serde(deny_unknown_fields)]`, optional fields as `Option` with
    `#[serde(default, skip_serializing_if = "Option::is_none")]`, and `impl Entry` for it. The structure is the JSON form of
    the API. List every field in `FIELDS` with its tier, and what is inside it: `descriptive("type").with(TERM)`. `TIER` is
-   the lowest of them. A technical or a rights field changes only by a privileged action.
+   the lowest of them. A technical or a rights field changes only by a privileged action. When what was made from the asset
+   has the same values, set `INHERITED` to their kinds, and `.passing(…)` for a field that is about the file.
 3. **The tests**, `src/types/<name>_tests.rs`: the "Done when" of the issue, a round trip through EBUCore XML with
    `check_schema`, and one wrong value for each check. Count only the entries of your own type: other types come later.
 4. **The line**, in `src/types/mod.rs` under the comment of your issue: `<name>::<Structure>,`. Leave the comments: they

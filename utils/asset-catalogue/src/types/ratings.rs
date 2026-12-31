@@ -133,6 +133,7 @@ impl Entry for Rating {
     ];
     const ELEMENTS: &'static [&'static str] = &["rating", "audienceRating"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/ratings/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&["score", "audience"]);
 
     fn check(&self) -> Result<(), String> {
         let is_empty = self.values.is_empty() && self.link.is_none();

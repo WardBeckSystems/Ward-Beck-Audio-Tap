@@ -12,7 +12,7 @@ use crate::roles::Privilege;
 use crate::shared::check_optional;
 use crate::types::DATA_TYPES;
 use crate::wave::WaveFile;
-use crate::{migrations, write_back};
+use crate::{inheritance, migrations, write_back};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -313,13 +313,15 @@ impl Store {
             let old = (data_type.load)(&EntryRow { connection: transaction, entry })?;
             let value = (data_type.check)(value)?;
             let tiers = check_tiers(data_type, Some(&old), Some(&value), edit)?;
+            let origin = inheritance::origin_of(transaction, entry)?;
             // The rows of the entry in every table go with it.
             transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
             if has(transaction, &uuid, data_type, &value)? {
                 return refused(format!("the asset has this value already ({})", data_type.name));
             }
             (data_type.check_beside)(&value, transaction, &uuid)?;
-            save(transaction, &uuid, data_type, &value, edit, Some((entry, position)))?;
+            save(transaction, &uuid, data_type, &value, &edit.source, (Some(entry), Some(position)))?;
+            inheritance::after_change(transaction, &uuid, data_type, (entry, origin), &old, &value)?;
             history::record(transaction, &Change { uuid: &uuid, entry, data_type, tiers: &tiers, old: Some(&old), new: Some(&value) }, edit)?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)
@@ -401,7 +403,8 @@ pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, v
     }
     let tiers = check_tiers(data_type, None, Some(&value), edit)?;
     (data_type.check_beside)(&value, transaction, uuid)?;
-    let entry = save(transaction, uuid, data_type, &value, edit, None)?;
+    let entry = save(transaction, uuid, data_type, &value, &edit.source, (None, None))?;
+    inheritance::make_local(transaction, uuid, data_type, &[&value])?;
     history::record(transaction, &Change { uuid, entry, data_type, tiers: &tiers, old: None, new: Some(&value) }, edit)?;
     Ok(true)
 }
@@ -411,6 +414,7 @@ pub(crate) fn remove_entry(transaction: &Transaction, uuid: &str, data_type: &Da
     let old = (data_type.load)(&EntryRow { connection: transaction, entry })?;
     let tiers = check_tiers(data_type, Some(&old), None, edit)?;
     transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
+    inheritance::make_local(transaction, uuid, data_type, &[&old])?;
     history::record(transaction, &Change { uuid, entry, data_type, tiers: &tiers, old: Some(&old), new: None }, edit)
 }
 
@@ -434,7 +438,7 @@ pub(crate) fn replace(transaction: &Transaction, uuid: &str, data_type: &DataTyp
         return Ok(!before.is_empty());
     }
     (data_type.check_beside)(&value, transaction, uuid)?;
-    let entry = save(transaction, uuid, data_type, &value, edit, None)?;
+    let entry = save(transaction, uuid, data_type, &value, &edit.source, (None, None))?;
     if old.is_some() || edit.source.kind != "file" {
         history::record(transaction, &Change { uuid, entry, data_type, tiers: &tiers, old, new: Some(&value) }, edit)?;
     }
@@ -454,7 +458,8 @@ fn keep_facts(transaction: &Transaction, uuid: &str, file: &WaveFile, is_finishe
         if before.iter().any(|kept| kept.value == value) {
             continue;
         }
-        if !before.is_empty() && !(is_finished_now && before.iter().all(|kept| kept.source.kind == edit.source.kind)) {
+        let may_replace = is_finished_now && before.iter().all(|kept| kept.source.kind == edit.source.kind);
+        if !before.is_empty() && !may_replace {
             not_kept.push(format!("{}: the file says something else than the catalogue, which stays as it is; only a privileged action changes it", data_type.name));
             continue;
         }
@@ -488,10 +493,10 @@ fn has(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Valu
     Ok((data_type.always)(uuid).contains(value) || values(transaction, uuid, data_type)?.iter().any(|kept| kept.value == *value))
 }
 
-/// Writes a checked value at the end, or in the place of an entry that was removed. Gives the number of its entry.
-fn save(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit, place: Option<(i64, i64)>) -> Result<i64> {
-    let source = edit.source.save(transaction)?;
-    let (entry, position) = (place.map(|place| place.0), place.map(|place| place.1));
+/// Writes a checked value, with the number and the position of an entry that was removed. None: a new number, and at the end.
+/// Gives the number of its entry.
+pub(crate) fn save(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, source: &Source, (entry, position): (Option<i64>, Option<i64>)) -> Result<i64> {
+    let source = source.save(transaction)?;
     let sql = format!(
         "INSERT INTO entry (entry_id, asset_uuid, data_type, position, source_id, changed_at)
          VALUES (?1, ?2, ?3, coalesce(?4, (SELECT coalesce(max(position), 0) + 1 FROM entry WHERE asset_uuid = ?2 AND data_type = ?3)), ?5, {NOW})"
@@ -533,7 +538,7 @@ pub(crate) fn values(connection: &Connection, uuid: &str, data_type: &DataType) 
 }
 
 /// Gives an asset as JSON (JavaScript Object Notation).
-fn asset(transaction: &Transaction, uuid: &str) -> Result<Value> {
+pub(crate) fn asset(transaction: &Transaction, uuid: &str) -> Result<Value> {
     role_of(transaction, uuid)?;
     let mut asset = transaction.query_row("SELECT role, revision, audio_sha256, source_uuid, registered_at, changed_at, archived_at FROM asset WHERE uuid = ?1", [uuid], |row| {
         let text = |column: usize| row.get::<_, Option<String>>(column);
@@ -557,5 +562,6 @@ fn asset(transaction: &Transaction, uuid: &str) -> Result<Value> {
         entries.insert(data_type.name.into(), Value::Array(list));
     }
     asset["entries"] = Value::Object(entries);
+    asset["inheritance"] = inheritance::states(transaction, uuid)?;
     Ok(asset)
 }

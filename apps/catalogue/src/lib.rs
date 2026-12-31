@@ -26,6 +26,9 @@
 //! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
 //!                                        authority, caller, role, client, declared_name, source_kind, reason}]}, the newest first: every
 //!                                        change of the technical and the rights tier; 1: of all assets; &before=<record> &limit=
+//! GET  /api/catalogue?propagate=<uuid>&data_type=…  {plan, complete, needs, not_passed_on, count, files, changes, unchanged_count, unchanged}:
+//!                                        what a correction of this asset would change in everything made from it, and what stays and
+//!                                        why; &delivered=1: also in what was delivered; &limit= &offset=
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework)
 //! POST /api/catalogue {"action": "register", path | uuid}
@@ -33,6 +36,10 @@
 //!                     {"action": "change",   uuid, entry_id, value, source?, revision?, privileged?}
 //!                     {"action": "remove",   uuid, entry_id, source?, revision?, privileged?}
 //!                     {"action": "import",   uuid, xml, source?, revision?, privileged?}
+//!                     {"action": "propagate", uuid, data_type, plan, delivered?, source?, privileged?}   does what the preview with this
+//!                                        plan shows; 409 when anything changed since
+//!                     {"action": "inheritance", uuid, data_type, kind?, local, revision?, privileged?}   local true: no correction changes
+//!                                        this field of the asset; false: the next one does
 //!                     {"action": "archive",  uuid}                       an export becomes archived, for good
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
@@ -59,7 +66,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
-use wbs_asset_catalogue::{Authority, DataType, Edit, Error, Result, Search, Source, Store};
+use wbs_asset_catalogue::{Authority, Correction, DataType, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
 
 /// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
@@ -120,6 +127,23 @@ fn affected(which: &str, query: &str) -> Result<Value> {
     if which == "1" { affected::of_every_fault(&store, offset, limit) } else { store.affected(&[which.to_string()], offset, limit) }
 }
 
+/// Gives what a correction of the asset would change in everything that was made from it.
+fn preview(uuid: &str, query: &str) -> Result<Value> {
+    let data_type = query_value(query, "data_type").ok_or_else(|| Error::Refused("data_type is what is to be corrected, such as titles".into()))?;
+    let with_delivered = match query_value(query, "delivered").as_deref() {
+        None | Some("0") => false,
+        Some("1") => true,
+        Some(_) => return Err(Error::Refused("delivered is 1 or 0".into())),
+    };
+    store()?.preview(Correction { uuid, data_type: &data_type, with_delivered }, number(query, "offset", 0)? as usize, number(query, "limit", 100)? as usize)
+}
+
+/// Gives the records of an asset, or of all of them (`1`).
+fn history(which: &str, query: &str) -> Result<Value> {
+    let before = query_value(query, "before").map(|text| text.trim().parse().map_err(|_| Error::Refused("before is the number of a record".into()))).transpose()?;
+    Ok(json!({"history": store()?.history(Some(which).filter(|which| *which != "1"), before, number(query, "limit", 50)?)?}))
+}
+
 /// Gives every field of every data type with its tier.
 fn fields() -> Value {
     let of_type = |data_type: &DataType| {
@@ -156,9 +180,9 @@ fn read(query: &str) -> Result<Value> {
     } else if query_value(query, "roles").is_some() {
         Ok(roles::status())
     } else if let Some(which) = query_value(query, "history") {
-        let before = query_value(query, "before").map(|text| text.trim().parse().map_err(|_| Error::Refused("before is the number of a record".into()))).transpose()?;
-        let which = which.trim();
-        Ok(json!({"history": store()?.history(Some(which).filter(|which| *which != "1"), before, number(query, "limit", 50)?)?}))
+        history(which.trim(), query)
+    } else if let Some(uuid) = query_value(query, "propagate") {
+        preview(uuid.trim(), query)
     } else if query_value(query, "queue").is_some() {
         Ok(json!({"queue": store()?.write_backs()?}))
     } else {
@@ -192,6 +216,10 @@ enum Request {
     Change { uuid: String, entry_id: i64, value: Value, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
     Remove { uuid: String, entry_id: i64, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
     Import { uuid: String, xml: String, source: Option<Source>, revision: Option<i64>, privileged: Option<Privileged> },
+    /// `plan` is that of the preview. `delivered` as in the preview: also what was delivered.
+    Propagate { uuid: String, data_type: String, plan: String, #[serde(default)] delivered: bool, source: Option<Source>, privileged: Option<Privileged> },
+    /// `local` has no default: a request that forgot it must not open a field.
+    Inheritance { uuid: String, data_type: String, kind: Option<String>, local: bool, revision: Option<i64>, privileged: Option<Privileged> },
     Archive { uuid: String },
     Profile { name: String, data_types: Option<Vec<String>> },
     FileProfile { path: String, profile: Option<String> },
@@ -233,6 +261,10 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         Request::Change { uuid, entry_id, value, source, revision, privileged } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision, privileged)?),
         Request::Remove { uuid, entry_id, source, revision, privileged } => store.remove(&uuid, entry_id, &edit("operator", source, revision, privileged)?),
         Request::Import { uuid, xml, source, revision, privileged } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision, privileged)?).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
+        Request::Propagate { uuid, data_type, plan, delivered, source, privileged } => {
+            store.propagate(Correction { uuid: &uuid, data_type: &data_type, with_delivered: delivered }, &plan, &edit("operator", source, None, privileged)?)
+        }
+        Request::Inheritance { uuid, data_type, kind, local, revision, privileged } => store.set_inheritance(&uuid, &data_type, kind.as_deref(), local, &edit("operator", None, revision, privileged)?),
         Request::Archive { uuid } => store.archive(&uuid),
         Request::Profile { name, data_types: Some(data_types) } => store.set_profile(&name, &data_types).map(nothing),
         Request::Profile { name, data_types: None } => store.remove_profile(&name).map(nothing),
