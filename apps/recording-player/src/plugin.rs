@@ -74,8 +74,33 @@ fn hop(flow: &str) -> Option<Hop> {
     (1..=PLAYERS).contains(&number).then(|| Hop::new().origin(format!("recording: player {number}")).step(format!("player {number} of finished recordings and virtual clips")))
 }
 
+/// The application, as it declares itself (wbs_plugin::shape): with the playout. It has no model number yet.
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App { name: "RECORDING PLAYER", model: "", domain: wbs_plugin::shape::Domain::Playout, flows: &[FLOW] };
+
 /// Plugs the players into the host.
 pub fn plug() {
     wbs_plugin::register(&RecordingPlayerPlugin);
     wbs_plugin::path::provide(hop);
+    wbs_plugin::shape::declare(&APP);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hop;
+    use crate::{COMPARE_FLOW, FLOW, PLAYERS};
+
+    /// Why: the SDP (Session Description Protocol) text of a transmitter of a player's flow must name the player (the
+    /// contract of host/tests/sdp_paths.rs). A flow of another application, and a player that does not exist, give none.
+    #[test]
+    fn each_flow_of_the_players_has_its_path() {
+        for number in 1..=PLAYERS {
+            let path = format!("{:?}", hop(&format!("{FLOW}{number}")).expect("a path for each player"));
+            assert!(path.contains(&format!("recording: player {number}")), "{path}");
+        }
+        let comparison = format!("{:?}", hop(COMPARE_FLOW).expect("a path for the comparison"));
+        assert!(comparison.contains("recording: comparison"), "{comparison}");
+        assert!(hop(&format!("{FLOW}{}", PLAYERS + 1)).is_none());
+        assert!(hop(&format!("{FLOW}0")).is_none());
+        assert!(hop("wbs-other").is_none());
+    }
 }
