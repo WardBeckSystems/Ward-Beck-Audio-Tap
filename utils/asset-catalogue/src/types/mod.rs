@@ -34,6 +34,7 @@ data_types! {
     // #184 coverage
     // #185 rights
     // #186 version
+    versions::Version,
     // #187 publicationHistory
     // #188 planning
     // #189 rating, audienceRating
