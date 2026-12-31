@@ -23,7 +23,7 @@ struct Take {
     bits: u16,
     channels: u16,
     seconds: f64,
-    /// The peak of a tone of 997 Hz in each channel, in decibels under full scale. In stereo it is the loudness too.
+    /// The peak of a tone of 997 hertz in each channel, in decibels under full scale. In stereo it is the loudness too.
     level: f64,
     is_finished: bool,
 }

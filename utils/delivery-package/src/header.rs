@@ -97,7 +97,7 @@ impl Told<'_> {
     fn broadcast_extension(&self) -> Vec<u8> {
         let mut bytes = vec![0u8; BEXT_SIZE];
         let mut put = |at: usize, length: usize, text: &str| {
-            // The fields are ASCII. The whole title is in iXML.
+            // The fields are ASCII (American Standard Code for Information Interchange). The whole title is in iXML.
             let letters = text.chars().map(|letter| if letter.is_ascii() { letter as u8 } else { b'_' });
             bytes[at..at + length].iter_mut().zip(letters).for_each(|(byte, letter)| *byte = letter);
         };
