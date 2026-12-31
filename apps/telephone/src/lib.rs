@@ -103,9 +103,18 @@ pub struct LineState {
     pub last_end: String,
     /// the send sources left out because they carry this line's caller
     pub left_out: Vec<String>,
+    /// why send sources are refused
+    pub send_problems: Vec<String>,
     /// held peaks since the last GET
     pub caller_peak: f32,
     pub send_peak: f32,
+}
+
+impl LineState {
+    /// Gives what is wrong with the line and with its send sources ("": nothing).
+    pub fn shown_error(&self) -> String {
+        std::iter::once(&self.error).chain(&self.send_problems).filter(|problem| !problem.is_empty()).cloned().collect::<Vec<_>>().join("; ")
+    }
 }
 
 /// The one state.
@@ -381,7 +390,7 @@ pub fn status() -> Value {
                 "registration": match line.registration { Registration::Off => "off", Registration::Registering => "registering", Registration::Registered => "registered", Registration::Failed => "failed" },
                 "call": match line.call { Call::Idle => "idle", Call::Ringing => "ringing", Call::Dialling => "dialling", Call::Connected => "connected" },
                 "codec": line.codec, "caller": line.caller, "waiting": line.waiting,
-                "presets": presets::KEYS.iter().zip(&line.presets).filter(|(_, preset)| preset.is_some()).map(|(&key, _)| key).collect::<Vec<_>>(), "on_air": line.on_air, "held": line.held, "error": line.error, "last_end": line.last_end,
+                "presets": presets::KEYS.iter().zip(&line.presets).filter(|(_, preset)| preset.is_some()).map(|(&key, _)| key).collect::<Vec<_>>(), "on_air": line.on_air, "held": line.held, "error": line.shown_error(), "last_end": line.last_end,
                 "caller_decibels": decibels(line.caller_peak), "send_decibels": decibels(line.send_peak),
             });
             (line.caller_peak, line.send_peak) = (0.0, 0.0);

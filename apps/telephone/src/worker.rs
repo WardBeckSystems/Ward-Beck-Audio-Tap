@@ -11,7 +11,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::{Reader, MAXIMUM_BLOCK, RING_SECONDS};
+use wbs_rackio::{Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 /// The pass of the loop while a line has an account.
 const TICK: Duration = Duration::from_millis(5);
@@ -70,13 +70,23 @@ struct Source {
     tried: Option<Instant>,
     /// it carries this line's own caller: left out (mix-minus)
     left_out: bool,
+    /// why it is refused ("": it is not)
+    problem: String,
+}
+
+/// Gives why a send source of `channel_count` channels is refused ("": it is not). Why: the audio thread reads every channel
+/// of it, and a flow of another program can have 1024.
+fn refusal(id: &str, channel_count: usize) -> String {
+    if (1..=MAXIMUM_CHANNELS).contains(&channel_count) { String::new() } else { format!("{id}: {channel_count} channels (1 … {MAXIMUM_CHANNELS})") }
 }
 
 impl Source {
     fn read(&mut self, frame_count: usize, now: Instant) -> Vec<Vec<f32>> {
         if self.reader.is_none() && self.tried.is_none_or(|tried| now.duration_since(tried) >= Duration::from_secs(1)) {
             self.tried = Some(now);
-            self.reader = Reader::open(&self.id).filter(|reader| reader.rate() as usize == FLOW_RATE);
+            let opened = Reader::open(&self.id);
+            self.problem = opened.as_ref().map(|reader| refusal(&self.id, reader.channels())).unwrap_or_default();
+            self.reader = opened.filter(|reader| reader.rate() as usize == FLOW_RATE && self.problem.is_empty());
             if let Some(reader) = &self.reader {
                 let length = reader.ring_length().max(1);
                 self.cursor = (reader.head().unwrap_or(0) + length - BEHIND.min(length)) % length;
@@ -179,7 +189,7 @@ impl Worker {
         let changed = strip.sources.iter().map(|source| &source.id).ne(wanted.iter());
         if changed || strip.paths_read.is_none_or(|read| now.duration_since(read) >= PATHS_EVERY) {
             if changed {
-                strip.sources = wanted.iter().map(|id| Source { id: id.clone(), reader: None, cursor: 0, tried: None, left_out: true }).collect();
+                strip.sources = wanted.iter().map(|id| Source { id: id.clone(), reader: None, cursor: 0, tried: None, left_out: true, problem: String::new() }).collect();
             }
             let own = receive_flow(index);
             for source in &mut strip.sources {
@@ -188,6 +198,7 @@ impl Worker {
             strip.paths_read = Some(now);
             let mut state = lock();
             state.lines[index].left_out = strip.sources.iter().filter(|source| source.left_out).map(|source| source.id.clone()).collect();
+            state.lines[index].send_problems = strip.sources.iter().filter(|source| !source.problem.is_empty()).map(|source| source.problem.clone()).collect();
             publish(&state);
         }
         if frame_count == 0 {
@@ -279,6 +290,20 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_send_source_with_too_many_channels_is_refused() {
+        let base = std::env::temp_dir().join(format!("wbs-telephone-wide-{}", std::process::id()));
+        for (channel_count, problem) in [(MAXIMUM_CHANNELS, ""), (MAXIMUM_CHANNELS + 1, "wbs-test-wide-65: 65 channels (1 … 64)")] {
+            let id = format!("wbs-test-wide-{channel_count}");
+            let flow = Arc::new(MxlFlow::new(&base.to_string_lossy(), "dom", &id, "WIDE", FLOW_RATE as u32, channel_count, FLOW_RATE, 256, "generator"));
+            wbs_mxl::register_flow(flow);
+            let mut source = Source { id: id.clone(), reader: None, cursor: 0, tried: None, left_out: false, problem: String::new() };
+            source.read(480, Instant::now());
+            assert_eq!((source.reader.is_some(), source.problem.as_str()), (problem.is_empty(), problem));
+            wbs_mxl::unregister_flow(&id);
+        }
+    }
 
     #[test]
     fn the_resamplers_follow_the_call_rate_up_and_down() {
