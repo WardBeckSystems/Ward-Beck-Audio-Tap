@@ -253,6 +253,29 @@ fn scan_finds_the_simulator() {
     assert!(api::scan("10.0.0.0/16", 52381, Duration::from_millis(1)).is_err(), "only a /24");
 }
 
+/// A scan takes the answers of the addresses it asked, and no others.
+#[test]
+fn scan_takes_no_answer_it_did_not_ask_for() {
+    // This one waits for the inquiry to 127.0.0.1, then two others answer the scan: a port it did not ask, and a network
+    // it did not ask. The asked one answers with another sequence number, and then as it must.
+    let asked = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = asked.local_addr().unwrap().port();
+    let camera = std::thread::spawn(move || {
+        let mut buffer = [0u8; 64];
+        let (length, scanner) = asked.recv_from(&mut buffer).unwrap();
+        let sequence = crate::visca::unwrap(&buffer[..length]).unwrap().1;
+        let answer = |sequence: u32| crate::visca::wrap(crate::visca::PAYLOAD_REPLY, sequence, &[0x90, 0x50, 0x00, 0x20, 0x05, 0x11, 0x01, 0x00, 0x02, 0xFF]);
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap().send_to(&answer(sequence), scanner).unwrap();
+        std::net::UdpSocket::bind(("127.0.9.1", port)).unwrap().send_to(&answer(sequence), scanner).unwrap();
+        asked.send_to(&answer(sequence + 1), scanner).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        asked.send_to(&answer(sequence), scanner).unwrap();
+    });
+    let found = api::scan("127.0.0.0/24", port, Duration::from_millis(600)).unwrap();
+    camera.join().unwrap();
+    assert_eq!(found, [format!("127.0.0.1:{port}")]);
+}
+
 /// FreeD read-back: the simulator's D1 messages set pan and the pedestal height of the camera with that id.
 #[test]
 fn freed_read_back() {

@@ -325,6 +325,21 @@ pub fn post(engine: &Engine, path: &str, body: &Map<String, Value>) -> Option<Re
     })
 }
 
+/// The sequence number of the inquiries of a scan. Why: a camera gives it back, so an answer to something else is known.
+const SCAN_SEQUENCE: u32 = 0x5CA4;
+
+/// Tells if a scan of the network `octets` on `port` asked `from`.
+///
+/// Why: the socket takes a datagram from any address, and each camera found is added and then sent commands.
+fn was_asked(from: std::net::SocketAddr, octets: [u8; 3], port: u16) -> bool {
+    matches!(from, std::net::SocketAddr::V4(address) if address.port() == port && address.ip().octets()[..3] == octets)
+}
+
+/// Tells if a datagram is the answer of a camera to the inquiry of a scan.
+fn is_scan_answer(datagram: &[u8]) -> bool {
+    visca::unwrap(datagram).is_some_and(|(payload, sequence, message)| payload == visca::PAYLOAD_REPLY && sequence == SCAN_SEQUENCE && matches!(visca::reply(message), Some(visca::Reply::Answer(_))))
+}
+
 /// Finds VISCA over IP (Internet Protocol) heads on a /24: sends CAM_VersionInq to .1 … .254 on `port` and keeps who answers within
 /// `wait`. Gives "a.b.c.d" (or "a.b.c.d:port" off 52381). Why: discovery (#188); POST only, never on a GET.
 pub fn scan(subnet_text: &str, port: u16, wait: Duration) -> Result<Vec<String>, String> {
@@ -334,7 +349,7 @@ pub fn scan(subnet_text: &str, port: u16, wait: Duration) -> Result<Vec<String>,
         return Err(format!("scan takes a /24 such as 192.168.1.0/24, not {subnet_text}"));
     }
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|error| error.to_string())?;
-    let message = visca::wrap(visca::PAYLOAD_INQUIRY, 0x5CA4, &visca::INQUIRY_VERSION);
+    let message = visca::wrap(visca::PAYLOAD_INQUIRY, SCAN_SEQUENCE, &visca::INQUIRY_VERSION);
     for host in 1..=254u8 {
         let _ = socket.send_to(&message, (std::net::Ipv4Addr::new(octets[0], octets[1], octets[2], host), port));
     }
@@ -344,7 +359,7 @@ pub fn scan(subnet_text: &str, port: u16, wait: Duration) -> Result<Vec<String>,
     while let Some(remaining) = end.checked_duration_since(Instant::now()).filter(|duration| !duration.is_zero()) {
         let _ = socket.set_read_timeout(Some(remaining));
         let Ok((length, from)) = socket.recv_from(&mut buffer) else { break };
-        let answered = visca::unwrap(&buffer[..length]).is_some_and(|(payload, _, message)| payload == visca::PAYLOAD_REPLY && matches!(visca::reply(message), Some(visca::Reply::Answer(_))));
+        let answered = was_asked(from, [octets[0], octets[1], octets[2]], port) && is_scan_answer(&buffer[..length]);
         let found_address = if port == visca::PORT { from.ip().to_string() } else { format!("{}:{}", from.ip(), from.port()) };
         if answered && !found.contains(&found_address) {
             found.push(found_address);
