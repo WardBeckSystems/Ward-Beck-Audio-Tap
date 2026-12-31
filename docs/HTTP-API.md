@@ -817,6 +817,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 | `/api/params` | POST | `{"path", "value"}`. An action takes only `path`. |
 | `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. A parameter that `GET /api/params` gives with `"without_undo": true` (a listen key: SOLO, PFL, AFL, SOLO CLEAR, the mode of SOLO) is never in it. |
 | `/api/params/undo` | POST | `{"rev": n}`, `{"n": 1}` or `{"redo": true}`. Add `"arm": true` for an on-air parameter. |
+| `/api/two-presses` | GET | The table of what takes two presses while a show is ON AIR: `{"window_milliseconds": 3000, "rows": [{"row", "label", "state_of": "console" or "show"}]}`. A parameter of a row has `"two_presses": "<row>"` in `GET /api/params`. The table is for pages: the Tap acts on one message, also for a marked parameter. |
 | `/api/plugins` | GET | Plugins, routes, devices. `?plugin=name`. |
 | `/api/status` | GET | State and meters. `?fields=a,b` gives only those keys. |
 | `/api/version` | GET | Versions of the Tap and the site. |

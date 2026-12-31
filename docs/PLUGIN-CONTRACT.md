@@ -119,6 +119,13 @@ Param::number("example", "example/1/level", "EXAMPLE 1 · LEVEL", -80.0, 0.0, "d
   default) and `WBS_CONTROL_PEERS` ([HTTP-API.md](HTTP-API.md), Access rules).
 - `without_undo` marks a parameter of the moment: a listen key (SOLO, PFL, AFL) or a clear key. Its changes are not in
   the change log, so an undo never presses it again. Its value and its revision change as for any other parameter.
+- `two_presses("<row>")` names the row of the table of `GET /api/two-presses` that the parameter belongs to (XTM #400).
+  While a show is ON AIR, a page asks for a second press before it turns such a parameter on. The Tap reads the mark
+  nowhere: `POST /api/params`, LOGIC and every control protocol act on one message. Only a row of the table is a mark.
+- `own_tally` marks a parameter whose module sets the tally of the same path itself, at the change
+  (`wbs_tally::set`), because the registry reads a value some tenths of a second late (XTM #401: the on-air tallies of
+  the FADERS). NMOS IS-07 then writes the registry value of this parameter only when it differs from the tally and the
+  tally was quiet for 1 second. So the module is never set back by an older read, and a lost tally comes back.
 
 Each parameter is then available, with the same path, on these protocols:
 
