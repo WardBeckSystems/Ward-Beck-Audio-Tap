@@ -95,6 +95,30 @@ Files beside the log: `shows.json` (the list; a part of the console file) and `s
 part of the console file). Both survive a restart. After a console file is loaded, a show with the same id keeps its
 state, and any other show is `off_air`.
 
+### Node clocks, slips and drift `/api/aoip/clock`
+
+`GET` lists this node and each NMOS node that the Tap found, each with its PTP (Precision Time Protocol) lock state,
+and the flows of this node with their slips and drift (XTM.WBSps.ca#280). The Tap measures; it does not set a clock.
+
+`{"nodes": [...], "alarms", "limit_nanoseconds", "flows": [...]}`.
+
+- A node: `name`, `address`, `local`, `state`, `locked`, `grandmaster`, `offset_nanoseconds`, `alarm`, `message`.
+  `state` is `not_used` (no PTPv2 grandmaster heard), `unlocked`, `locked`, `lost` (it was locked) or `missing` (another
+  node that stopped answering). `alarm` is true for `lost`, `unlocked`, `missing` and for a node on another grandmaster.
+- What `locked` rests on, for this node: the grandmaster is heard, and the offset of this computer's clock from it is
+  within `limit_nanoseconds` (1 ms; the smallest of the last 8 samples, one each second). The offset counts only when
+  the last Announce of the grandmaster set the `ptpTimescale` flag and gave `currentUtcOffset`. IEEE 1588 carries that
+  flag in the Announce; the Tap reads it there, and does not look at the flag bits of a Sync. A grandmaster that
+  announces an arbitrary timescale gives `unlocked` with the reason in `message`. An offset whose sample count stands
+  still for 10 s is not a measurement any more.
+- The time stamps are taken in the program (software), so the offset holds some tens of microseconds of delay.
+- Another node: `locked` and `grandmaster` come from the `ptp` clock of its IS-04 node; a Tap also tells its state and
+  offset in its tags.
+- A flow: `id`, `label`, `sample_rate`, `written`, `slips` (`overruns` + `underruns`), `drift_parts_per_million`
+  (null for the first 2 minutes), `window_seconds`. A network receiver stays on the media clock by dropping and
+  repeating samples, so its flow reads near zero; the rate of its sender is `sender_drift_parts_per_million` of
+  `GET /api/receiver` (RTP streams that the Tap reads itself; null for 2 minutes and for other sources).
+
 ### Import audio files `/api/import`
 
 A file from a card, a folder or an upload goes into a store. The copy is read back and must have the SHA-256 (Secure Hash

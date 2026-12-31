@@ -8,7 +8,9 @@
 //!
 //! - not_used: no PTPv2 grandmaster was heard since the start.
 //! - locked: the grandmaster is heard and the offset (the smallest of the last samples) is within
-//!   LOCK_LIMIT_NANOSECONDS.
+//!   LOCK_LIMIT_NANOSECONDS. The offset counts only when the last Announce of the grandmaster set the ptpTimescale
+//!   flag (ptp_announced.rs) and gave the offset of TAI (International Atomic Time) from UTC (Coordinated Universal
+//!   Time).
 //! - unlocked: a grandmaster was heard, but this node was never locked to it.
 //! - lost: this node was locked, and now the grandmaster is silent, or the offset is over the limit or not measured.
 //!   This is the loss of lock that raises the alarm.
