@@ -120,6 +120,8 @@ wbs-is05-writer = { path = "utils/is05-writer" }
 wbs-cue-markers = { path = "utils/cue-markers" }
 # the log of a broadcast day: planned lines, and room for what was aired (Site-building-tools #166)
 wbs-broadcast-log = { path = "utils/broadcast-log" }
+# the map of the audio groups in one wide flow (Site-building-tools #168)
+wbs-audio-groups = { path = "utils/audio-groups" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)

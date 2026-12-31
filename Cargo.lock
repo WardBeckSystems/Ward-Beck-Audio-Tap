@@ -4701,6 +4701,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-audio-groups"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wbs-bchain"
 version = "26.12.30"
 dependencies = [

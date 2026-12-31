@@ -1,0 +1,50 @@
+{
+  "schema": "wbs-audio-groups/1",
+  "channel_count": 16,
+  "groups": [
+    {
+      "content": "PRM",
+      "layout": "51",
+      "language": "en-CA",
+      "use": "FCMP",
+      "first_channel": 1,
+      "channel_count": 6
+    },
+    {
+      "content": "PRM",
+      "layout": "ST",
+      "language": "en-CA",
+      "use": "SMPL",
+      "first_channel": 7,
+      "channel_count": 2
+    },
+    {
+      "content": "DV",
+      "layout": "ST",
+      "language": "en-CA",
+      "first_channel": 9,
+      "channel_count": 2
+    },
+    {
+      "content": "VI",
+      "layout": "M",
+      "language": "fr-CA",
+      "use": "SING",
+      "first_channel": 11,
+      "channel_count": 1,
+      "note": "read by the first voice"
+    },
+    {
+      "content": "x-EFX2",
+      "layout": "M",
+      "first_channel": 12,
+      "channel_count": 1
+    },
+    {
+      "content": "MOS",
+      "layout": "U04",
+      "first_channel": 13,
+      "channel_count": 4
+    }
+  ]
+}
