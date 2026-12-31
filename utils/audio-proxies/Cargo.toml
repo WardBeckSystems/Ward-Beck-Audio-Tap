@@ -1,0 +1,22 @@
+[package]
+name = "wbs-audio-proxies"
+description = "Peak files, a waveform picture and a small Opus listening proxy of a finished recording, kept in a cache with a size limit"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+# SHA-256 (Secure Hash Algorithm, 256 bits): the checksum of a recording (SPROCKETS stores it) and of each cache file
+sha2 = "0.10"
+uuid = "1"
+# the compression inside a PNG (Portable Network Graphics) picture; already in the tree through the host
+flate2 = "1"
+# Opus by libopus (BSD-3-Clause, built from its source by the crate): the codec that WEB RTC and the M429 already link
+opus-codec = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

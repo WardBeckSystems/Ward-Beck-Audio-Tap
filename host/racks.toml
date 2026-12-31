@@ -89,6 +89,8 @@ timer = ["wbs-timer"]
 sprockets = ["wbs-sprockets"]
 # TONES ▸ CARTS
 carts = ["wbs-carts"]
+# Peak files, pictures and listening proxies of recordings: a process of its own, so that its disk work holds up no other
+proxies = ["wbs-proxies"]
 # INPUTS / OUTPUTS of the page and the room
 browser = ["wbs-browser"]
 bluetooth = ["wbs-bluetooth"]

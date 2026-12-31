@@ -214,6 +214,9 @@ wbs-router = { path = "apps/router" }
 wbs-changeover = { path = "apps/changeover" }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { path = "apps/snapshot" }
+# Peak files, waveform picture and Opus listening proxy of recordings: the work, and its route /api/proxies
+wbs-audio-proxies = { path = "utils/audio-proxies" }
+wbs-proxies = { path = "apps/proxies" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }

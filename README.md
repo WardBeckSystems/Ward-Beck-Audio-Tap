@@ -16,6 +16,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 | Date | Feature | Where |
 |---|---|---|
+| 2026-12-30 | **Proxies of recordings**: peak files, a waveform picture and a small Opus file to listen to. | [HTTP API](docs/HTTP-API.md#proxies-of-recordings-apiproxies) |
 | 2026-12-24 | **Domain shapes** LAB TEST BENCH, CAPTIONING, SYNCHRONIZATION and CLOCKS. | [docs/PLUGIN-CONTRACT.md](docs/PLUGIN-CONTRACT.md) |
 | 2026-12-24 | **D4N** (the A566 automatic mixer) writes eight gain pilot tones, `wbs-a566-pilot1` … `8`. | `modules/A566.WBSps.ca` |
 | 2026-12-24 | **LIGHTING**: 24 fixtures in each zone, each with a fader and an address. A bump gives full level while you hold it. | [apps/x-lighting](apps/x-lighting/README.md) |
@@ -589,6 +590,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/x-camera-follow` | `/api/camera-follow`, `/api/camera-follow/log` | CAMERA FOLLOW: an automatic camera director; an ATEM switcher follows the person who talks ([README](apps/x-camera-follow/README.md)) |
 | `apps/daw` | `/api/daw` | The list of Ward-Beck plug-ins that run in a DAW (Digital Audio Workstation) on this computer |
 | `apps/snapshot` | `/api/snapshot` | Snapshots and cues of the console |
+| `apps/proxies` | `/api/proxies` | Peak files, waveform pictures and Opus listening proxies of finished recordings, in a cache ([utils/audio-proxies](utils/audio-proxies/README.md)) |
 | `apps/patchbay` | `/api/status`, sources, routes, test tone, Bit Buddy, Reset All, restart | the TAP buses, sources and meters |
 | `apps/mxl` (`wbs-mxl-app`; the ring itself is `core/utils/mxl`) | `/api/mxl*` (rings, waveform, binary `/pcm`, levels, slice), `/api/bitspitters`, `/api/bitspitter/<1·2·4·8·16>` | the MXL / EBU DMF shared-memory data plane: the **WBS reader and writer** |
 | `apps/mxl-sdk` | `/api/mxlsdk` (`reader` WBS/MXL, `writer`, `flows`), `/api/mxlsdk/compare?flow=` | the **MXL reader and writer**: the official MXL SDK (submodule `MXL-SDK` = github.com/dmf-mxl/mxl, untouched; `linux/build-mxl-sdk.sh` builds libmxl, loaded at run time, `WBS_MXL_SO` overrides). Either reader in play; the MXL writer copies the engine's flows into `domain-wbs-mxl-sdk`; compare reads one flow through both |

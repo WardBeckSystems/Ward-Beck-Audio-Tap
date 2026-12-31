@@ -331,6 +331,10 @@ receiver from it.
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
 | `WBS_AVPLAYER_DIR` | `~/Videos/Playout` | The media folder of the A/V PLAYER (PLAYOUT). |
 | `WBS_AVPLAYER_LOOP_BYTES` | `1500000000` | The most bytes of pictures the A/V LOOP PLAYER holds in memory. |
+| `WBS_PROXY_CACHE_DIR` | `~/.cache/ward-beck-audio-tap/proxies` | The cache of peak files, pictures and listening proxies of recordings. It can be deleted at any time. Not in a folder with recordings. |
+| `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. |
+| `WBS_PROXY_FREE_BYTES` | `2000000000` | The free space it leaves on its disk (not checked on Windows). |
+| `WBS_PROXY_BIT_RATE` | `64000` | The bit rate of the listening proxy (Opus), 6000 to 510000. |
 | `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |
 | `WBS_PAGING_DIR` | `~/Music/Paging` | The PAGING ROUTER message files (the pickers list them). |
 

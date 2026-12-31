@@ -110,6 +110,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | telephone | INTERCOM: the M447 TELEPHONE, four SIP (Session Initiation Protocol) telephone lines (`/api/telephone`) |
 | turret-1 … turret-8, panel-1 … panel-8, line-1 … line-8 | One COMS endpoint each: its receiver, A/B failover, turret mic chain (§4) |
 | ltc, timer, sprockets | TIMING |
+| proxies | the peak files, pictures and listening proxies of recordings (no bucket yet) |
 | carts | TONES ▸ CARTS (PL400 players, the cart library) |
 | browser, bluetooth, ndi | The page's audio in and out, Bluetooth, NDI |
 | dist, anc | DISTRIBUTION, ANC |
