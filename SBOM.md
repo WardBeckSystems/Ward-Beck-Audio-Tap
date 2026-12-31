@@ -2,7 +2,7 @@
 
 - **Version:** `26.12.30`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T13:38:56Z`
+- **Generated (UTC):** `2026-12-31T13:42:08Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
 - **Total Components:** `770`
 
@@ -257,7 +257,7 @@
 | `SUB MODULE - A566.WBSps.ca` | `c595f4e0cf53` | `UNSPECIFIED` |
 | `SUB MODULE - AES70.WBSps.ca` | `2fd29666764d` | `UNSPECIFIED` |
 | `SUB MODULE - Ambient-Compensator.WBSps.ca` | `66a8ff1ce9b1` | `UNSPECIFIED` |
-| `SUB MODULE - ANC.WBSps.ca` | `06f207be94d6` | `UNSPECIFIED` |
+| `SUB MODULE - ANC.WBSps.ca` | `e10bbdd7753a` | `UNSPECIFIED` |
 | `SUB MODULE - B-Chain-EQ.WBSps.ca` | `fe0ae33db219` | `UNSPECIFIED` |
 | `SUB MODULE - Browser.WBSps.ca` | `621b31726f9c` | `UNSPECIFIED` |
 | `SUB MODULE - Captioner.WBSps.ca` | `76e8bd89dcff` | `UNSPECIFIED` |
@@ -265,9 +265,9 @@
 | `SUB MODULE - Channel-Shuffler.WBSps.ca` | `5d88c05994fe` | `UNSPECIFIED` |
 | `SUB MODULE - Cinema-Processor.WBSps.ca` | `bb156a580575` | `UNSPECIFIED` |
 | `SUB MODULE - CLD.WBSps.ca` | `e064ba19b812` | `UNSPECIFIED` |
-| `SUB MODULE - Codec-Link.WBSps.ca` | `6216ce08d032` | `UNSPECIFIED` |
+| `SUB MODULE - Codec-Link.WBSps.ca` | `139073c9a0fb` | `UNSPECIFIED` |
 | `SUB MODULE - Computer.WBSps.ca` | `9f0516ec0751` | `UNSPECIFIED` |
-| `SUB MODULE - COMS.WBSps.ca` | `3f5610d0e1dc` | `UNSPECIFIED` |
+| `SUB MODULE - COMS.WBSps.ca` | `313c71015d5b` | `UNSPECIFIED` |
 | `SUB MODULE - core` | `23e1bcf0d4fd` | `UNSPECIFIED` |
 | `SUB MODULE - Crossover.WBSps.ca` | `689d89cd2e19` | `UNSPECIFIED` |
 | `SUB MODULE - Distribution.WBSps.ca` | `00e0b584fba0` | `UNSPECIFIED` |
@@ -282,7 +282,7 @@
 | `SUB MODULE - Generators` | `c01c6645b339` | `UNSPECIFIED` |
 | `SUB MODULE - Graphic-EQ.WBSps.ca` | `ddbe21cb3e7b` | `UNSPECIFIED` |
 | `SUB MODULE - Leveler.WBSps.ca` | `7e43f4742566` | `UNSPECIFIED` |
-| `SUB MODULE - Long-Delay.WBSps.ca` | `9330d7039038` | `UNSPECIFIED` |
+| `SUB MODULE - Long-Delay.WBSps.ca` | `07045add2ad0` | `UNSPECIFIED` |
 | `SUB MODULE - Loop-Player.WBSps.ca` | `8c2a458466b0` | `UNSPECIFIED` |
 | `SUB MODULE - Loudness.WBSps.ca` | `bc099f73d8ab` | `UNSPECIFIED` |
 | `SUB MODULE - LTC.WBSps.ca` | `d7c329ad7418` | `UNSPECIFIED` |

@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:3506a113-aeb6-5616-863f-c4ad50f59022",
+  "serialNumber": "urn:uuid:b157e8c9-7c68-50c0-b48d-951bbd264c86",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T13:38:56Z",
+    "timestamp": "2026-12-31T13:42:08Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@39798707621ae12daf5611fe68b569b8551aa350",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@5ad4af2e9d42d8f12fdc54957a313c1d9c99c817",
       "properties": [
         {
           "name": "git:commit",
-          "value": "39798707621ae12daf5611fe68b569b8551aa350"
+          "value": "5ad4af2e9d42d8f12fdc54957a313c1d9c99c817"
         }
       ]
     }
@@ -22366,10 +22366,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@06f207be94d67b5ac24ec2674562bdf033c9a18c",
+      "bom-ref": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@e10bbdd7753a5964cfd77ad006fc01f731d308f3",
       "type": "library",
       "name": "SUB MODULE - ANC.WBSps.ca",
-      "version": "06f207be94d6",
+      "version": "e10bbdd7753a",
       "scope": "required",
       "properties": [
         {
@@ -22382,10 +22382,10 @@
         },
         {
           "name": "git:commit",
-          "value": "06f207be94d67b5ac24ec2674562bdf033c9a18c"
+          "value": "e10bbdd7753a5964cfd77ad006fc01f731d308f3"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@06f207be94d67b5ac24ec2674562bdf033c9a18c",
+      "purl": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@e10bbdd7753a5964cfd77ad006fc01f731d308f3",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22590,10 +22590,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@6216ce08d032dc8a40fd04e7ad63fea3955b1d65",
+      "bom-ref": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@139073c9a0fb16aeee0ad9caf14240f4b8db8072",
       "type": "library",
       "name": "SUB MODULE - Codec-Link.WBSps.ca",
-      "version": "6216ce08d032",
+      "version": "139073c9a0fb",
       "scope": "required",
       "properties": [
         {
@@ -22606,10 +22606,10 @@
         },
         {
           "name": "git:commit",
-          "value": "6216ce08d032dc8a40fd04e7ad63fea3955b1d65"
+          "value": "139073c9a0fb16aeee0ad9caf14240f4b8db8072"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@6216ce08d032dc8a40fd04e7ad63fea3955b1d65",
+      "purl": "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@139073c9a0fb16aeee0ad9caf14240f4b8db8072",
       "externalReferences": [
         {
           "type": "vcs",
@@ -22646,10 +22646,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@3f5610d0e1dc0d7e69c0d64b7fb542a01dd26309",
+      "bom-ref": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@313c71015d5ba6b004b66ff214bc01508adf1ff1",
       "type": "library",
       "name": "SUB MODULE - COMS.WBSps.ca",
-      "version": "3f5610d0e1dc",
+      "version": "313c71015d5b",
       "scope": "required",
       "properties": [
         {
@@ -22662,10 +22662,10 @@
         },
         {
           "name": "git:commit",
-          "value": "3f5610d0e1dc0d7e69c0d64b7fb542a01dd26309"
+          "value": "313c71015d5ba6b004b66ff214bc01508adf1ff1"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@3f5610d0e1dc0d7e69c0d64b7fb542a01dd26309",
+      "purl": "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@313c71015d5ba6b004b66ff214bc01508adf1ff1",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23066,10 +23066,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@9330d7039038f754b33443ce478689d67dff54d5",
+      "bom-ref": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@07045add2ad065ab93fde0117eafce6469d06183",
       "type": "library",
       "name": "SUB MODULE - Long-Delay.WBSps.ca",
-      "version": "9330d7039038",
+      "version": "07045add2ad0",
       "scope": "required",
       "properties": [
         {
@@ -23082,10 +23082,10 @@
         },
         {
           "name": "git:commit",
-          "value": "9330d7039038f754b33443ce478689d67dff54d5"
+          "value": "07045add2ad065ab93fde0117eafce6469d06183"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@9330d7039038f754b33443ce478689d67dff54d5",
+      "purl": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@07045add2ad065ab93fde0117eafce6469d06183",
       "externalReferences": [
         {
           "type": "vcs",
@@ -31040,15 +31040,15 @@
         "pkg:github/WardBeckSystems/M418-Crossover.WBSps.ca@689d89cd2e190c7edaf97498631f38d330b89ba9",
         "pkg:github/WardBeckSystems/M419-Cinema-Processor.WBSps.ca@bb156a58057542af462439f6889b5426066ca9f7",
         "pkg:github/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca@fe0ae33db2199c85c3b5d3340c7dcd6578d0919b",
-        "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@9330d7039038f754b33443ce478689d67dff54d5",
+        "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@07045add2ad065ab93fde0117eafce6469d06183",
         "pkg:github/WardBeckSystems/M423C-CLD.WBSps.ca@e064ba19b812d3712f5eb90ef0bdcdd8b06f3744",
         "pkg:github/WardBeckSystems/M425-Trim.WBSps.ca@20bb0dbd7e2e15f93eb8ec9108328ad5a2f36920",
         "pkg:github/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca@1adca6abcf7bca29ce2674dad42866ecb885e100",
         "pkg:github/WardBeckSystems/M427-Flanger.WBSps.ca@680f93808f1039a9781f0399d836e82abcd32efc",
         "pkg:github/WardBeckSystems/M428-Frequency-Shifter.WBSps.ca@8e659f3c047f57b7ecb8ec682ddc33098a34e7ae",
-        "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@6216ce08d032dc8a40fd04e7ad63fea3955b1d65",
+        "pkg:github/WardBeckSystems/M429-Codec-Link.WBSps.ca@139073c9a0fb16aeee0ad9caf14240f4b8db8072",
         "pkg:github/WardBeckSystems/M437-Loudness.WBSps.ca@bc099f73d8ab610849c610873c62fc14c6775a9d",
-        "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@3f5610d0e1dc0d7e69c0d64b7fb542a01dd26309",
+        "pkg:github/WardBeckSystems/M451-COMS.WBSps.ca@313c71015d5ba6b004b66ff214bc01508adf1ff1",
         "pkg:github/WardBeckSystems/M452S-Generators.WBSps.ca@c01c6645b339f87076e6357ca4c174f615308bb4",
         "pkg:github/WardBeckSystems/M457-PreMix.WBSps.ca@393650ff4597a477bab027596934cd294c9d2e70",
         "pkg:github/WardBeckSystems/M458S-Signal-Presence.WBSps.ca@ccfaba450253ddb137e659740716f5b4ff835d6c",
@@ -31061,7 +31061,7 @@
         "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@06021ad6e838b909966dfd4e58dc051e82c64e3f",
         "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@83ff5f4a2bf57aa3e56152ca41f19018088cd930",
         "pkg:github/WardBeckSystems/M490W-Browser.WBSps.ca@621b31726f9cc8aeb7270cde8591ea1cc8259e86",
-        "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@06f207be94d67b5ac24ec2674562bdf033c9a18c",
+        "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@e10bbdd7753a5964cfd77ad006fc01f731d308f3",
         "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@1a36ba6bc30de53ffa42d77b8bff983e8aedf03b",
         "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@cb90f31ec9821ffdff678484d117f89ea72c423e",
         "pkg:github/WardBeckSystems/M5204-Touch-Panel-Builder.WBSps.ca@471f73487aeffa7b43e3d691a5c8fb602b377f98",
