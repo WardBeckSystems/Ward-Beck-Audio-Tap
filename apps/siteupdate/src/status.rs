@@ -148,11 +148,18 @@ fn set_state(state: &'static str, error: Option<String>) {
     });
 }
 
-/// Downloads `url` to the file `to`. Why: the update downloads site.zip.
-fn download(url: &str, to: &std::path::Path) -> Result<(), String> {
+/// The most bytes of a downloaded site (a site has about 33 megabytes). Why: the signature is checked only when the
+/// whole file is on the disk, so until then any server could fill the disk.
+const LARGEST_SITE: u64 = 512 * 1024 * 1024;
+
+/// Downloads `url` to the file `to`, at most `most_bytes`. Why: the update downloads site.zip.
+fn download(url: &str, to: &std::path::Path, most_bytes: u64) -> Result<(), String> {
     let response = release::agent(DOWNLOAD_TIMEOUT).get(url).call().map_err(|error| error.to_string())?;
     let mut file = std::fs::File::create(to).map_err(|error| format!("{}: {error}", to.display()))?;
-    std::io::copy(&mut response.into_reader(), &mut file).map_err(|error| format!("{}: {error}", to.display()))?;
+    let copied = std::io::copy(&mut std::io::Read::take(response.into_reader(), most_bytes + 1), &mut file).map_err(|error| format!("{}: {error}", to.display()))?;
+    if copied > most_bytes {
+        return Err(format!("the site is larger than {most_bytes} bytes"));
+    }
     Ok(())
 }
 
@@ -181,7 +188,7 @@ fn replace(site: &std::path::Path, release: &Release, public_key: &[u8; 32]) -> 
     let work = swap::work(site);
     set_state("downloading", None);
     let signature = download_signature(&release.signature_url)?;
-    let sum = download(&release.zip_url, &work.zip).and_then(|_| {
+    let sum = download(&release.zip_url, &work.zip, LARGEST_SITE).and_then(|_| {
         release::agent(release::CHECK_TIMEOUT).get(&release.sum_url).call().map_err(|error| error.to_string())?.into_string().map_err(|error| error.to_string())
     });
     let Ok(sum) = sum else {
@@ -234,6 +241,25 @@ mod download_tests;
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// A download that is larger than the limit is an error, and no more than the limit goes to the disk.
+    #[test]
+    fn a_download_that_is_too_large_is_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/site.zip", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = std::io::Read::read(&mut stream, &mut [0u8; 1024]);
+                let _ = std::io::Write::write_all(&mut stream, b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                let _ = std::io::Write::write_all(&mut stream, &[7u8; 5000]);
+            }
+        });
+        let file = std::env::temp_dir().join(format!("wbs-siteupdate-too-large-{}.zip", std::process::id()));
+        assert_eq!(download(&url, &file, 5000), Ok(()));
+        assert!(download(&url, &file, 4999).unwrap_err().contains("larger than 4999"));
+        assert!(std::fs::metadata(&file).unwrap().len() <= 5000);
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn local_only_and_developer_sites_are_never_checked() {
