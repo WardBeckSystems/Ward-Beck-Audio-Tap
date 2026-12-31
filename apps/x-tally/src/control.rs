@@ -539,7 +539,13 @@ pub fn tick(sockets: &mut Sockets, lookup: &dyn Fn(&str) -> Option<String>) {
             control.table.release(key, HAND);
         }
         for key in control.table.keys() {
-            if control.declared.len() < crate::display::DISPLAYS && control.declared.insert(key) {
+            if !control.declared.contains(&key) {
+                // A display past the last place has no parameters and no tallies: each new one took places in the store
+                // that every module shares, and it never gave them back.
+                if control.declared.len() >= crate::display::DISPLAYS {
+                    continue;
+                }
+                control.declared.insert(key);
                 new_displays.push(key);
             }
             let Some(shown) = control.table.shown(key, now, stale_after) else { continue };
@@ -687,6 +693,21 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         let arrived = receive(&mut sockets, "sender-c");
         assert_eq!((arrived.text.as_str(), arrived.left), ("", Colour::Off));
+        // Ever new displays: the tallies of the first ones stay, and no more than the limit are written.
+        for round in 0..3u16 {
+            let mut control = lock();
+            for index in 0..400u16 {
+                control.table.report((40 + round, index), 1, 1, Content::default(), Instant::now(), Duration::from_secs(60));
+            }
+            // the table makes room as a new input would: it forgets the displays of the round before
+            drop(control);
+            tick(&mut Sockets::default(), &no_sender);
+            for index in 0..400u16 {
+                lock().table.release((40 + round, index), 1);
+            }
+        }
+        assert!(lock().declared.len() <= crate::display::DISPLAYS && lock().written.len() <= crate::display::DISPLAYS * 6, "{}", lock().written.len());
+
         // released by hand: the input's content again
         set(json!({"display": "1.5", "release": true}));
         assert_eq!(status()["displays"]["1.5"]["text"], "CAM 5");
