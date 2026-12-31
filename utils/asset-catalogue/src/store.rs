@@ -297,6 +297,7 @@ impl Store {
         self.write(|transaction| {
             let (data_type, position) = entry_of(transaction, &uuid, entry)?;
             check_edit(transaction, &uuid, data_type, edit)?;
+            crate::holds::check_removal(transaction, &uuid, data_type, entry)?;
             // The rows of the entry in every table go with it.
             transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
             let value = (data_type.check)(value)?;
@@ -316,6 +317,7 @@ impl Store {
         self.write(|transaction| {
             let (data_type, _) = entry_of(transaction, &uuid, entry)?;
             check_edit(transaction, &uuid, data_type, edit)?;
+            crate::holds::check_removal(transaction, &uuid, data_type, entry)?;
             transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)

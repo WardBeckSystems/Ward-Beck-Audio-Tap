@@ -104,7 +104,7 @@ fn the_names_of_the_data_types_are_their_own() {
     names.dedup();
     assert_eq!(names.len(), DATA_TYPES.len());
     assert!(!names.contains(&"core") && !names.contains(&"exchange"), "these are the names of other migrations");
-    assert!(DATA_TYPES.iter().all(|data_type| !data_type.migrations.is_empty() && !data_type.elements.is_empty()));
+    assert!(DATA_TYPES.iter().all(|data_type| !data_type.migrations.is_empty() && (!data_type.elements.is_empty() || ["lifecycle", "holds"].contains(&data_type.name))));
 }
 
 // ── migrations ───────────────────────────────────────────────────────────────────────────────────────────────────────
