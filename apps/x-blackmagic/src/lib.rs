@@ -361,6 +361,36 @@ fn published(number: usize, device: &Device) -> (Vec<(String, String, Value)>, V
     (tallies, parameters)
 }
 
+/// The most tally paths of all devices together. Why: a tally stays in the store of the Tap, which all modules share, so a
+/// device that gives other input numbers at each connection must not fill it.
+const MOST_PATHS: usize = 8192;
+
+/// Gives the tallies that differ from `written` (path → last value) and puts them into it: what the devices say
+/// `now` (path → label, value), and a false or empty one for each path that they no longer say.
+fn changes(written: &mut HashMap<String, Value>, now: HashMap<String, (String, Value)>) -> Vec<(String, String, Value)> {
+    let mut changed = Vec::new();
+    for (path, value) in written.iter_mut().filter(|(path, _)| !now.contains_key(*path)) {
+        let cleared = match value {
+            Value::Bool(_) => json!(false),
+            Value::String(_) => json!(""),
+            _ => json!(0),
+        };
+        if *value != cleared {
+            changed.push((path.clone(), path.clone(), cleared.clone()));
+            *value = cleared;
+        }
+    }
+    for (path, (label, value)) in now {
+        let known = written.get(&path);
+        if known == Some(&value) || (known.is_none() && written.len() >= MOST_PATHS) {
+            continue;
+        }
+        written.insert(path.clone(), value.clone());
+        changed.push((path, label, value));
+    }
+    changed
+}
+
 /// One round: the changed tallies and new parameters. A tally whose device no longer says it goes false or empty.
 pub(crate) fn tick() {
     // One round at a time, to the last tally set. Why: an older round that ends late would put an old value back.
@@ -375,22 +405,7 @@ pub(crate) fn tick() {
             now.extend(tallies.into_iter().map(|(path, label, value)| (path, (label, value))));
             parameters.append(&mut declared);
         }
-        let mut changed = Vec::new();
-        for (path, value) in &state.written {
-            let cleared = match value {
-                Value::Bool(_) => json!(false),
-                Value::String(_) => json!(""),
-                _ => json!(0),
-            };
-            if !now.contains_key(path) && *value != cleared {
-                changed.push((path.clone(), path.clone(), cleared));
-            }
-        }
-        changed.extend(now.into_iter().filter(|(path, (_, value))| state.written.get(path) != Some(value)).map(|(path, (label, value))| (path, label, value)));
-        for (path, _, value) in &changed {
-            state.written.insert(path.clone(), value.clone());
-        }
-        (changed, parameters)
+        (changes(&mut state.written, now), parameters)
     };
     // a path declared before stays as it is
     wbs_plugin::params::declare(parameters);
