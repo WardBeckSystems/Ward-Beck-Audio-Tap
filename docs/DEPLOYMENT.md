@@ -127,8 +127,21 @@ sender that is held gives the reason as its error. A person changes it in `tap.j
 |---|---|---|
 | `policy` | `full`, `local_only` | Decides for this adapter, whatever it is. `full` on Wi-Fi: as the Tap was before. |
 | `medium` | `wired`, `wireless`, `virtual`, `unknown` | Corrects the system: a Wi-Fi bridge, a travel router or a telephone on USB looks wired. |
+| `budget` | `{"packets": 1200, "bytes": 400000}`, `"none"` | The most that one module may send by this adapter each second (the bytes with the IPv4 and UDP headers). `"none"`: no limit. |
 
 - The adapter only narrows the profile: `full` opens nothing that the profile closes.
+- **Send budget.** A wireless adapter that `policy: full` opens has a budget of 1,200 packets and 400,000 bytes each
+  second for each module: one stereo AES67 stream with packets of 1 millisecond (1,000 packets, 328,000 bytes) and its
+  announcements. These numbers are calculated, not measured on an access point. Other adapters have no budget unless
+  `budget` gives one. What happens at the budget:
+  - An AES67 transmitter that does not fit beside what the module sends already does not start, and its error says why.
+  - An announcement or a lighting packet over the budget is dropped and counted.
+  - A media stream that passes the budget, and a module that stays over it for five seconds, is stopped on that adapter:
+    its senders give the reason as their error, the log and `adapter_warnings` of `GET /api/ports` name the adapter and
+    the module, and it stays stopped until the Tap starts again or `budget` changes in `tap.json`.
+  - `adapter_sends` of `GET /api/ports` shows the packets and bytes of each module on each adapter.
+  - Not counted and not limited: what GStreamer sends (the ipMXL twin of a transmitter, which is asked at its start
+    only), ancillary data, Codec Link and what the list below names.
 - The senders follow a change of the file within a few seconds (ancillary data: at the next start). The listeners (AoIP,
   SAP, PTP, receivers) join at their start: restart the Tap.
 - When the Tap's own address is on the Wi-Fi adapter and the audio network is on another one, set `WBS_MXL_IP` to the

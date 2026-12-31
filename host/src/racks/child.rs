@@ -221,6 +221,7 @@ pub fn apply_profile(body: &[u8]) {
 /// - GET  /__rack/catalogue          `{rack, pid, plugins: [{name, endpoints}], services}`
 /// - GET  /__rack/devices?plugin=    the devices of one plugin
 /// - GET  /__rack/sockets            the open sockets of this process (GET /api/ports)
+/// - GET  /__rack/sends              what this process sent by each network adapter (GET /api/ports)
 /// - POST /__rack/call               a route of one plugin (X-WBS-Plugin) or of any plugin of the rack, with
 ///   X-WBS-Method GET|POST|BYTES, X-WBS-Target, X-WBS-Client, X-WBS-Within (the command that the call is a part of)
 /// - GET  /__rack/params?from=       `{count, params}`: the declared parameters from index `from`
@@ -237,6 +238,7 @@ pub fn internal(connection: &mut Connection, request: Request, path: &str, query
     let header = |name: &str| request.header(name).unwrap_or("").to_string();
     match path {
         "/__rack/sockets" => json(connection, &request, &crate::ports_api::own_json(super::rack().unwrap_or("one"))),
+        "/__rack/sends" => json(connection, &request, &wbs_net::sends_json()),
         "/__rack/catalogue" => {
             let plugins: Vec<serde_json::Value> = remote::locals()
                 .iter()
