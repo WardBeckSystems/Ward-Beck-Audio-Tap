@@ -2,7 +2,7 @@
 
 - **Version:** `26.12.31`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T19:28:47Z`
+- **Generated (UTC):** `2026-12-31T21:09:25Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
 - **Total Components:** `772`
 
@@ -257,7 +257,7 @@
 | `SUB MODULE - A566.WBSps.ca` | `e73361742ae5` | `UNSPECIFIED` |
 | `SUB MODULE - AES70.WBSps.ca` | `b51868b16f76` | `UNSPECIFIED` |
 | `SUB MODULE - Ambient-Compensator.WBSps.ca` | `66a8ff1ce9b1` | `UNSPECIFIED` |
-| `SUB MODULE - ANC.WBSps.ca` | `8f60badcc472` | `UNSPECIFIED` |
+| `SUB MODULE - ANC.WBSps.ca` | `5a4e61a05395` | `UNSPECIFIED` |
 | `SUB MODULE - B-Chain-EQ.WBSps.ca` | `e73b0ffb1c62` | `UNSPECIFIED` |
 | `SUB MODULE - Browser.WBSps.ca` | `d1653689bece` | `UNSPECIFIED` |
 | `SUB MODULE - Captioner.WBSps.ca` | `d9941134feff` | `UNSPECIFIED` |
@@ -265,13 +265,13 @@
 | `SUB MODULE - Channel-Shuffler.WBSps.ca` | `5d88c05994fe` | `UNSPECIFIED` |
 | `SUB MODULE - Cinema-Processor.WBSps.ca` | `212124967ac4` | `UNSPECIFIED` |
 | `SUB MODULE - CLD.WBSps.ca` | `783298eaa390` | `UNSPECIFIED` |
-| `SUB MODULE - Codec-Link.WBSps.ca` | `d9f26e23eb88` | `UNSPECIFIED` |
+| `SUB MODULE - Codec-Link.WBSps.ca` | `def9c38d3070` | `UNSPECIFIED` |
 | `SUB MODULE - Computer.WBSps.ca` | `0d43adde50ef` | `UNSPECIFIED` |
-| `SUB MODULE - COMS.WBSps.ca` | `26b1a2a246da` | `UNSPECIFIED` |
-| `SUB MODULE - core` | `7ffcfccff275` | `UNSPECIFIED` |
+| `SUB MODULE - COMS.WBSps.ca` | `4748ec2727c8` | `UNSPECIFIED` |
+| `SUB MODULE - core` | `51da6037e933` | `UNSPECIFIED` |
 | `SUB MODULE - Crossover.WBSps.ca` | `689d89cd2e19` | `UNSPECIFIED` |
 | `SUB MODULE - Distribution.WBSps.ca` | `d2e526d86903` | `UNSPECIFIED` |
-| `SUB MODULE - Ember-Plus.WBSps.ca` | `bfec066d21af` | `UNSPECIFIED` |
+| `SUB MODULE - Ember-Plus.WBSps.ca` | `e4b31fe7ce2e` | `UNSPECIFIED` |
 | `SUB MODULE - ENGINE.PLACE.WBSps.ca` | `e4c634c1bc6b` | `UNSPECIFIED` |
 | `SUB MODULE - Expander.WBSps.ca` | `699df7760fb6` | `UNSPECIFIED` |
 | `SUB MODULE - Faders.WBSps.ca` | `50323dfd83f0` | `UNSPECIFIED` |
@@ -287,9 +287,9 @@
 | `SUB MODULE - Loudness.WBSps.ca` | `c19d62678f5f` | `UNSPECIFIED` |
 | `SUB MODULE - LTC.WBSps.ca` | `42da01c96f5e` | `UNSPECIFIED` |
 | `SUB MODULE - Matrix-Mixer.WBSps.ca` | `3b1bb4406c12` | `UNSPECIFIED` |
-| `SUB MODULE - MIDI.WBSps.ca` | `e0b309f369f4` | `UNSPECIFIED` |
+| `SUB MODULE - MIDI.WBSps.ca` | `88f5978873a3` | `UNSPECIFIED` |
 | `SUB MODULE - Monitor.WBSps.ca` | `251e5846018d` | `UNSPECIFIED` |
-| `SUB MODULE - MOS.WBSps.ca` | `cd4d99a593b1` | `UNSPECIFIED` |
+| `SUB MODULE - MOS.WBSps.ca` | `44d69540a171` | `UNSPECIFIED` |
 | `SUB MODULE - Multi-Tap-Echo.WBSps.ca` | `3a666754f4d4` | `UNSPECIFIED` |
 | `SUB MODULE - MXL-Explorer.WBSps.ca` | `67a265b2f2b2` | `UNSPECIFIED` |
 | `SUB MODULE - mxl-hands-on` | `e437053d3e6c` | `UNSPECIFIED` |
@@ -315,7 +315,7 @@
 | `SUB MODULE - Signal-Presence.WBSps.ca` | `8463c24039ad` | `UNSPECIFIED` |
 | `SUB MODULE - SMPTE-ST2138.WBSps.ca` | `1b8610043ac5` | `UNSPECIFIED` |
 | `SUB MODULE - SNMP.WBSps.ca` | `d12be51b5a64` | `UNSPECIFIED` |
-| `SUB MODULE - Sprockets.WBSps.ca` | `d18f43f9b0ab` | `UNSPECIFIED` |
+| `SUB MODULE - Sprockets.WBSps.ca` | `c52d6e480d2b` | `UNSPECIFIED` |
 | `SUB MODULE - Statebase.WBSps.ca` | `6ad9602ee3dc` | `UNSPECIFIED` |
 | `SUB MODULE - Stream-Deck.WBSps.ca` | `645a987fc86c` | `UNSPECIFIED` |
 | `SUB MODULE - Studio-Clock.WBSps.ca` | `cfbf757d5d00` | `UNSPECIFIED` |
