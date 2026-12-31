@@ -5,9 +5,9 @@
 //! Not in the proof: the pass that starts a take (it opens the input and makes the sweep) and the pass that ends one (it
 //! computes the response). They come once for each measurement, when a person asks for it.
 
-use super::recording_tests::{alone, start, Room, STEP_FRAMES};
+use super::recording_tests::{start, Room, STEP_FRAMES};
 use super::{Worker, TAKE_PASS};
-use crate::{lock, Stage, State, SWEEP_FLOW};
+use crate::{alone, lock, Stage, State, SWEEP_FLOW};
 use wbs_pass_proof::{watch, Counting, Found, Noise, Recording, TestClock};
 
 #[global_allocator]

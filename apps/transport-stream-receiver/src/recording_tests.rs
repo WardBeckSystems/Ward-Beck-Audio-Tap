@@ -27,6 +27,7 @@ fn free_address() -> String {
 
 #[test]
 fn the_recorded_blocks_are_the_same() {
+    let _alone = super::alone();
     wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Listen);
     TestClock::start_again();
     let mut worker = Worker::new(TestClock::now, TestClock::media_now);
@@ -75,6 +76,7 @@ fn told() -> String {
 /// A socket that is refused is tried again after 20 rests, and at once after a change of the settings.
 #[test]
 fn a_refused_socket_is_tried_again() {
+    let _alone = super::alone();
     let mut worker = Worker::new(TestClock::now, TestClock::media_now);
     worker.generation = Some(super::with(|state| state.generation));
     worker.doing = Doing::Refused(2);

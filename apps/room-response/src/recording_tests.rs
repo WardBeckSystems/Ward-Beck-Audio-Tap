@@ -7,18 +7,12 @@
 //! A meant change of the sound: `WBS_GOLDEN_BLESS=1 cargo test -p wbs-room-response recorded`, then commit the file.
 
 use super::{Worker, TAKE_PASS};
-use crate::{lock, Stage, State, SWEEP_FLOW};
+use crate::{alone, lock, Stage, State, SWEEP_FLOW};
 use serde_json::{json, Map, Value};
 use wbs_pass_proof::{Noise, Recording, TestClock};
 
 /// The frames of one pass of a take at 48 kHz.
 pub(super) const STEP_FRAMES: usize = 240;
-
-/// Gives one test at a time the one state of the measurement and the one sweep flow.
-pub(super) fn alone() -> std::sync::MutexGuard<'static, ()> {
-    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// The worker with its microphone, driven by the test.
 pub(super) struct Room {

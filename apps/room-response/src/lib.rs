@@ -156,6 +156,14 @@ pub fn status() -> Value {
     })
 }
 
+/// Gives one test at a time the one state of the measurement and the one sweep flow. Why: the tests of the plugin and
+/// of the worker set and read the same state, and the test program runs them at the same time.
+#[cfg(test)]
+pub(crate) fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
