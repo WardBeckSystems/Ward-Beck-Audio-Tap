@@ -42,6 +42,13 @@ lineage graph (`src/lineage.rs`):
   catalogue until `declared_public` is true. An organisation is not personal data. A document does not say who was declared,
   so a person from an import is private.
 
+## Decision: artefacts (#193), for the owner to confirm
+
+**Only the microphones and the equipment that matter to the audio.** They are the data type `equipment`, a part of the
+EBUCore element `artefact`, with the typeLabel `microphone` or `audio equipment`. Costumes, food, animals, stage properties
+and every other artefact are metadata of the picture and out of scope: an import tells them as not read. Of an artefact,
+its prices, dates of purchase, owners and suppliers and its box on the picture are not kept.
+
 ## Write-back
 
 An export file gets the EBUCore document in its chunk `axml` (EBU Tech 3285 supplement 5) after three things: it is
