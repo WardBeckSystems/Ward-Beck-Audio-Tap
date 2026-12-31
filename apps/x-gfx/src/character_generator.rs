@@ -62,15 +62,25 @@ pub fn fields(manifest: &Value) -> Vec<Field> {
         .collect()
 }
 
-/// Reads the library. A manifest already in `known` (same id) is not fetched again. Why: the refresher reads it
-/// each second; a manifest changes only with a new upload (a new id or a re-pick).
+/// The most graphics of a library. Why: each one is a request to the function, and the page shows them all.
+const MOST_GRAPHICS: usize = 256;
+
+/// The longest time for the manifests that are not known yet. Why: the next read, a second later, reads the others.
+const LONGEST_READ: Duration = Duration::from_secs(5);
+
+/// Reads the library, at most MOST_GRAPHICS. A manifest already in `known` (same id) is not fetched again. Why: the
+/// refresher reads it each second; a manifest changes only with a new upload (a new id or a re-pick).
 pub fn graphics(base: &str, known: &[Graphic]) -> Result<Vec<Graphic>, String> {
     let list = remote::get(&url(base, "/ograf/v1/graphics"))?;
+    let started = Instant::now();
     let mut library = Vec::new();
-    for entry in list["graphics"].as_array().into_iter().flatten() {
+    for entry in list["graphics"].as_array().into_iter().flatten().take(MOST_GRAPHICS) {
         let Some(id) = entry["id"].as_str() else { continue };
         if let Some(known_graphic) = known.iter().find(|known_graphic| known_graphic.id == id) {
             library.push(known_graphic.clone());
+            continue;
+        }
+        if started.elapsed() > LONGEST_READ {
             continue;
         }
         let answer = remote::get(&url(base, &format!("/ograf/v1/graphics/{}", percent_encode(id)))).unwrap_or(Value::Null);

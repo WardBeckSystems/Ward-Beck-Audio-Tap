@@ -247,3 +247,22 @@ fn the_reply_names_the_pages_and_the_timers() {
     assert_eq!(reply_value["cg"]["model"], "X770");
     assert_eq!(reply_value["prompter"]["line"], 1);
 }
+
+/// A library with very many graphics gives no more than the limit, and no more requests than that.
+#[test]
+fn a_library_has_a_limit() {
+    let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
+    let base = format!("http://{}", server.server_addr().to_ip().expect("ip"));
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        let list: Vec<Value> = (0..400).map(|number| json!({"id": format!("graphic-{number}")})).collect();
+        for request in server.incoming_requests() {
+            *count.lock().unwrap() += 1;
+            let answer = if request.url() == "/ograf/v1/graphics" { json!({"graphics": list}) } else { json!({}) };
+            let _ = request.respond(tiny_http::Response::from_string(answer.to_string()));
+        }
+    });
+    let library = character_generator::graphics(&base, &[]).unwrap();
+    assert!(library.len() <= 256 && *asked.lock().unwrap() <= 257, "{} graphics", library.len());
+}
