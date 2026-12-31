@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use wbs_fault_detectors::matched::{measure_stereo, Levels, Match, TARGET_LOUDNESS};
 
 /// The pictures that are decoded ahead of the play.
 const PRELOAD_PICTURES: usize = 30;
@@ -71,10 +72,8 @@ pub struct Clip {
     pub name: String,
     /// The sound, interleaved stereo at 48 kilohertz; empty for a file with none.
     pub sound: Arc<Vec<f32>>,
-    /// The integrated loudness, LUFS (Loudness Units relative to Full Scale); none for silence or a very short file.
-    pub loudness: Option<f64>,
-    /// The gain that MATCH gives this file, decibels.
-    pub match_gain_decibels: f64,
+    /// The loudness and the true peak that MATCH works with, or why there are none (silence, or a very short file).
+    pub levels: Result<Levels, &'static str>,
     /// The length that the file says, for the countdown until the last picture is decoded.
     pub estimated_frames: u64,
     pictures: Pictures,
@@ -86,8 +85,13 @@ impl Clip {
     /// Makes a clip of pictures and sound already in memory. Why: the loop player's clips, and the tests.
     pub fn in_memory(name: &str, pictures: Vec<Picture>, sound: Vec<f32>) -> Clip {
         let frames = pictures.len() as u64;
-        let (loudness, match_gain_decibels) = measure(&sound);
-        Clip { name: name.into(), sound: Arc::new(sound), loudness, match_gain_decibels, estimated_frames: frames, pictures: Pictures::Memory(pictures), frames: Some(frames) }
+        let levels = measure(&sound);
+        Clip { name: name.into(), sound: Arc::new(sound), levels, estimated_frames: frames, pictures: Pictures::Memory(pictures), frames: Some(frames) }
+    }
+
+    /// What MATCH does to this clip, or why it plays as it is.
+    pub fn matched(&self) -> Result<Match, &'static str> {
+        self.levels.map(|levels| levels.matched_to(TARGET_LOUDNESS))
     }
 
     /// The length in frames, once it is known.
@@ -139,10 +143,9 @@ impl Clip {
     }
 }
 
-/// Gives the loudness of `sound` and the gain that matches it.
-fn measure(sound: &[f32]) -> (Option<f64>, f64) {
-    let loudness = wbs_fault_detectors::matched::integrated_loudness_of_stereo(sound, SAMPLE_RATE as u32);
-    (loudness, wbs_fault_detectors::matched::match_gain_decibels(sound, loudness))
+/// Measures `sound` as it plays.
+fn measure(sound: &[f32]) -> Result<Levels, &'static str> {
+    measure_stereo(sound.len() / 2, SAMPLE_RATE as u32, |place| f64::from(sound[place]))
 }
 
 /// The address of a file for GStreamer. Why: every byte but the plain ones is written as %XX, so that no file name can
@@ -295,13 +298,12 @@ pub fn open_stream(path: &Path, name: &str, format: VideoFormat) -> Result<Clip,
         std::thread::sleep(Duration::from_millis(5));
     }
     let black: Picture = Arc::new(format.black_picture());
-    let (loudness, match_gain_decibels) = measure(&sound);
+    let levels = measure(&sound);
     let sound_frames = format.frames_holding(sound.len() as u64 / 2);
     let mut clip = Clip {
         name: name.into(),
         sound: Arc::new(sound),
-        loudness,
-        match_gain_decibels,
+        levels,
         estimated_frames: (seconds * format.rate_numerator as f64 / format.rate_denominator as f64).round() as u64,
         pictures: Pictures::Stream { receiver, waiting: waiting.clone(), taken: 0, last: black.clone() },
         frames: None,

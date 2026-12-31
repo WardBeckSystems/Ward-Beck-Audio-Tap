@@ -18,6 +18,7 @@
 //! Standards: ITU-R BS.1770-4 (loudness, gates, true peak), EBU (European Broadcasting Union) Tech 3341 (time windows)
 //! and Tech 3342 (loudness range).
 
+mod audition;
 mod blocks;
 mod channel;
 mod layout;

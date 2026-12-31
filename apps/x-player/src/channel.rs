@@ -49,8 +49,9 @@ pub struct Channel {
     pub looping: bool,
     /// MATCH: each clip that starts is brought to the target loudness.
     pub match_loudness: bool,
-    /// The gain of the clip on air, set when it started, so that a sound never steps in level.
-    gain: f32,
+    /// The gain that MATCH gave the clip on air, decibels; none for a clip that plays as it is. It is set when the clip
+    /// starts, so that a sound never steps in level.
+    gain_decibels: Option<f64>,
     /// Frames that showed the picture before again because the decoder was behind.
     pub late_frames: u64,
     black: Picture,
@@ -58,7 +59,7 @@ pub struct Channel {
 
 impl Channel {
     pub fn new(format: VideoFormat) -> Channel {
-        Channel { format, running: None, cued: None, take: false, follow_on: false, looping: false, match_loudness: true, gain: 1.0, late_frames: 0, black: Picture::new(format.black_picture()) }
+        Channel { format, running: None, cued: None, take: false, follow_on: false, looping: false, match_loudness: true, gain_decibels: None, late_frames: 0, black: Picture::new(format.black_picture()) }
     }
 
     /// Makes the black picture of the present format. Why: the format changed.
@@ -69,6 +70,11 @@ impl Channel {
     /// True while a clip is on air.
     pub fn on_air(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// The gain that MATCH gave the clip on air, decibels. None: no clip is on air, or it plays as it is.
+    pub fn gain_on_air(&self) -> Option<f64> {
+        self.gain_decibels.filter(|_| self.on_air())
     }
 
     /// The name of the clip on air, the frames shown and the length (the decoded length, else the file's own word).
@@ -97,7 +103,7 @@ impl Channel {
     /// Puts the cued clip on air from frame `frame`.
     fn start_cued(&mut self, frame: u64) -> bool {
         let Some(clip) = self.cued.take() else { return false };
-        self.gain = if self.match_loudness { 10f64.powf(clip.match_gain_decibels / 20.0) as f32 } else { 1.0 };
+        self.gain_decibels = clip.matched().ok().filter(|_| self.match_loudness).map(|matched| matched.gain_decibels);
         self.running = Some(Running { clip, start: frame, offset: 0 });
         self.take = false;
         true
@@ -135,7 +141,8 @@ impl Channel {
                 }
             };
             running.offset = offset;
-            let sound = sound_of_frame(&running.clip.sound, self.format, running.start, frame, self.gain);
+            let gain = 10f64.powf(self.gain_decibels.unwrap_or(0.0) / 20.0) as f32;
+            let sound = sound_of_frame(&running.clip.sound, self.format, running.start, frame, gain);
             return Frame { picture, sound, event };
         }
         let samples = (self.format.sample_of_frame(frame + 1) - self.format.sample_of_frame(frame)) as usize;
