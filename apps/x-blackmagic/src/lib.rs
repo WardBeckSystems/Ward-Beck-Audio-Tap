@@ -13,7 +13,7 @@
 //! ```text
 //! GET  /api/blackmagic {devices: [{number, kind, name, host, port, on, tally, connected, error,
 //!                       switcher?: {product, inputs: [{source, name, short, program, preview}], buses: [{mix_effect,
-//!                       program, preview}]}, router?: {model, inputs: [label], outputs: [{label, input, locked}]},
+//!                       program, preview, in_transition}]}, router?: {model, inputs: [label], outputs: [{label, input, locked}]},
 //!                       deck?: {model, status, slot, clip, timecode, refusal}}], found: [{name, host, kind, port}]}
 //! POST /api/blackmagic {device, kind?: "atem"|"videohub"|"hyperdeck", name?, host?, port?, on?, tally?} |
 //!                      {device, remove: true} | ATEM: {device, cut: true} | {device, auto: true} |
@@ -280,7 +280,7 @@ fn said_json(said: &Said) -> (&'static str, Value) {
                 let (program, preview) = switcher.tally.get(source).copied().unwrap_or_default();
                 json!({"source": source, "name": name, "short": short, "program": program, "preview": preview})
             }).collect::<Vec<_>>(),
-            "buses": switcher.buses.iter().map(|(mix_effect, (program, preview))| json!({"mix_effect": mix_effect + 1, "program": program, "preview": preview})).collect::<Vec<_>>(),
+            "buses": switcher.buses.iter().map(|(mix_effect, (program, preview))| json!({"mix_effect": mix_effect + 1, "program": program, "preview": preview, "in_transition": switcher.in_transition.contains(mix_effect)})).collect::<Vec<_>>(),
         })),
         Said::Router(router) => ("router", json!({
             "model": router.model,

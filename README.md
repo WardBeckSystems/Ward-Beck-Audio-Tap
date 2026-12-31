@@ -586,6 +586,7 @@ answers with an inert default, so any application can be left out of a build.
 |---|---|---|
 | `apps/x-companions` | `/api/companions` | COMPANIONS: the importer and wrapper of Bitfocus Companion plugins (needs Node) |
 | `apps/x-vlc` | `/api/vlc` | VLC REMOTE: a relay to the web interface of a VLC media player |
+| `apps/x-camera-follow` | `/api/camera-follow`, `/api/camera-follow/log` | CAMERA FOLLOW: an automatic camera director; an ATEM switcher follows the person who talks ([README](apps/x-camera-follow/README.md)) |
 | `apps/daw` | `/api/daw` | The list of Ward-Beck plug-ins that run in a DAW (Digital Audio Workstation) on this computer |
 | `apps/snapshot` | `/api/snapshot` | Snapshots and cues of the console |
 | `apps/patchbay` | `/api/status`, sources, routes, test tone, Bit Buddy, Reset All, restart | the TAP buses, sources and meters |

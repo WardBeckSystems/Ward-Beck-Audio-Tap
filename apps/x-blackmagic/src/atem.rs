@@ -15,7 +15,7 @@
 //! acknowledges. The switcher then sends its whole state and `InCm`, and each change after that. Every reliable packet
 //! is acknowledged by its number.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const PORT: u16 = 9910;
 pub const RELIABLE: u8 = 0x08;
@@ -85,6 +85,8 @@ pub struct Switcher {
     pub inputs: BTreeMap<u16, (String, String)>,
     /// mix effect → (programme source, preview source)
     pub buses: BTreeMap<u8, (u16, u16)>,
+    /// the mix effects whose transition runs now (a mix, or the lever between its ends)
+    pub in_transition: BTreeSet<u8>,
     /// source → (programme, preview)
     pub tally: BTreeMap<u16, (bool, bool)>,
     /// `InCm` arrived: the first state is whole
@@ -119,6 +121,11 @@ impl Switcher {
                     if let (Some(&mix_effect), Some(source)) = (data.first(), word(2)) {
                         let bus = self.buses.entry(mix_effect.min(7)).or_default();
                         if name == b"PrgI" { bus.0 = source } else { bus.1 = source }
+                    }
+                }
+                b"TrPs" => {
+                    if let (Some(&mix_effect), Some(&runs)) = (data.first(), data.get(1)) {
+                        if runs != 0 { self.in_transition.insert(mix_effect.min(7)); } else { self.in_transition.remove(&mix_effect.min(7)); }
                     }
                 }
                 b"TlSr" => {
@@ -165,6 +172,10 @@ mod tests {
         assert_eq!(switcher.buses[&0], (1, 2));
         assert_eq!(switcher.tally, BTreeMap::from([(1, (true, false)), (2, (false, true))]));
         assert!(switcher.complete);
+        switcher.take(&command(b"TrPs", &[0, 1, 12, 0, 19, 136, 0, 0]));
+        assert!(switcher.in_transition.contains(&0), "a mix runs");
+        switcher.take(&command(b"TrPs", &[0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(switcher.in_transition.is_empty(), "the mix ended");
         switcher.take(&[0, 200, 0, 0, b'P', b'r', b'g', b'I']); // cut short
         assert_eq!(switcher.buses[&0], (1, 2));
     }

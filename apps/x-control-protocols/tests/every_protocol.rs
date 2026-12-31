@@ -20,7 +20,7 @@ use wbs_plugin::params::{Entry, Kind};
 ///
 /// Why: the list of video plugins comes from what the crates register, not from a list of names kept by hand.
 fn plug_every_video_plugin() -> Vec<(&'static str, Vec<&'static str>)> {
-    let crates: [(&str, fn()); 16] = [
+    let crates: [(&str, fn()); 17] = [
         ("x-ptz", wbs_ptz::plug),
         ("x-ccu", wbs_x_ccu::plug),
         ("x-vmix", wbs_x_vmix::plug),
@@ -32,6 +32,7 @@ fn plug_every_video_plugin() -> Vec<(&'static str, Vec<&'static str>)> {
         ("x-tsig", wbs_x_tsig::plug),
         ("x-gfx", wbs_x_gfx::plug),
         ("x-tally", wbs_x_tally::plug),
+        ("x-camera-follow", wbs_x_camera_follow::plug),
         ("x-encode", wbs_x_encode::plug),
         ("x-vmeasure", wbs_x_vmeasure::plug),
         ("x-lighting", wbs_x_lighting::plug),

@@ -39,7 +39,7 @@
   29
  ],
  "clippy::cognitive_complexity | host/src/main.rs | plug_all": [
-  99
+  100
  ],
  "clippy::cognitive_complexity | host/tests/racks.rs | every_process_named_restart_alone_and_stop": [
   46

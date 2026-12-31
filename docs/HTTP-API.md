@@ -203,6 +203,19 @@ fixture. `{"floor", "ch", "fixture"?, "bump": true}` gives full level while you 
 `{"dest", "name" | "host" | "port" | "proto" | "version" | "address" | "screen" | "on"}`. The Tap keeps the
 lamp map and the destination names.
 
+### Camera follow `/api/camera-follow`
+
+`GET` gives AUTO, the shot, the eight microphones and the settings. `GET /api/camera-follow/log` gives the last 500 shots
+and talkers with timecode.
+
+- `POST {"auto": true | false, "controller"?: "<page>"}`. AUTO is off at each start. With `controller`, send
+  `{"controller": "<page>"}` at least once in 75 s, or AUTO goes off.
+- `POST {"microphone": 1 … 8, "input"?, "fader"?}` sets the map. `input` is the source number of the switcher.
+- `POST {"device"?, "mix_effect"?, "wide"?, "slate"?, "minimum_shot_seconds"?, "hold_seconds"?, "wide_every_seconds"?,
+  "two_talkers_wide"?}`. `0` is "none" or "never".
+
+See [apps/x-camera-follow](../apps/x-camera-follow/README.md).
+
 ### Plug-in check-in `/api/daw`
 
 `POST {"id", "model", "name", "host", "format", "version"}`. `id` and `model` are necessary (else 400). `GET` gives the

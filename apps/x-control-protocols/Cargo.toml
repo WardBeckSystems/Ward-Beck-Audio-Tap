@@ -28,6 +28,11 @@ wbs-x-conditioning.workspace = true
 wbs-x-tsig.workspace = true
 wbs-x-gfx.workspace = true
 wbs-x-tally.workspace = true
+wbs-x-camera-follow.workspace = true
+# tests/camera_follow.rs only: the switcher connection and the two sources of the director
+wbs-x-blackmagic = { path = "../x-blackmagic" }
+wbs-a566.workspace = true
+wbs-faders.workspace = true
 wbs-x-encode.workspace = true
 wbs-x-vmeasure.workspace = true
 wbs-x-lighting.workspace = true

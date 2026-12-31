@@ -143,6 +143,7 @@ wbs-x-conditioning = { path = "apps/x-conditioning" }
 wbs-x-tsig = { path = "apps/x-tsig" }
 wbs-x-gfx = { path = "apps/x-gfx" }
 wbs-x-tally = { path = "apps/x-tally" }
+wbs-x-camera-follow = { path = "apps/x-camera-follow" }
 wbs-x-encode = { path = "apps/x-encode" }
 wbs-x-vmeasure = { path = "apps/x-vmeasure" }
 wbs-x-vlc = { path = "apps/x-vlc" }
