@@ -98,9 +98,33 @@ expected answers (200, the plugin list, 403, the echoed origin, 403, meter lines
 
 ## Node clocks and loss of lock (XTM.WBSps.ca#280)
 
-`cargo test -p wbs-aoip node_clock` covers the lock rules and the node list. With a grandmaster on the network:
+`cargo test -p wbs-aoip node_clock` covers the lock rules and the node list. `cargo test -p wbs-aoip ptp_announced`
+covers the timescale: a grandmaster that sets ptpTimescale in its Announce only (as IEEE 1588 says) gives `locked`, and
+one that announces an arbitrary timescale does not. With a grandmaster on the network:
 
 1. `curl http://127.0.0.1:8467/api/aoip/clock` lists this node and each NMOS node, with offset and lock state.
 2. Make sure that this node is `locked` and that GET /x-nmos/node/v1.3/self gives a `ptp` clock with `"locked": true`.
 3. Disconnect the grandmaster. In 15 s or less, make sure that the state is `lost` and that the BCP-008 CLOCK monitor
    is red.
+
+With linuxptp in place of a grandmaster appliance. `ptp4l` with software time stamps sends the system time, which is
+UTC, and announces an arbitrary timescale. The node then stays `unlocked` and says "the grandmaster announces an
+arbitrary timescale". Step 2 makes it announce the PTP timescale; the offset of TAI from UTC is told as 0 because its
+time stamps are UTC. `ptp4l` does not send to its own computer, so it runs on a second computer (or on the other end
+of a veth pair). The clocks of the two computers must agree within 1 ms.
+
+1. On the second computer: `sudo ptp4l -m -S -i <interface> --serverOnly 1`. Wait for "assuming the grand master role".
+2. There too: `sudo pmc -u -b 0 "SET GRANDMASTER_SETTINGS_NP clockClass 248 clockAccuracy 0xfe
+   offsetScaledLogVariance 0xffff currentUtcOffset 0 leap61 0 leap59 0 currentUtcOffsetValid 1 ptpTimescale 1
+   timeTraceable 0 frequencyTraceable 0 timeSource 0xa0"`.
+3. On the Tap: `curl http://127.0.0.1:8467/api/aoip/clock`. Make sure that this node is `locked` in 10 s or less.
+4. Stop `ptp4l`. In 15 s or less, make sure that the state is `lost` and the `alarm` of this node is true.
+
+The same with no Tap running, for the sniffer and the judge alone:
+`WBS_PTP_LIVE_EXPECT_LOST=1 WBS_PTP_LIVE_SECONDS=50 cargo test -p wbs-aoip -- --ignored --nocapture live_grandmaster_locks_this_node`
+prints each change of the state. Stop `ptp4l` after about 25 s. It needs the right to bind ports 319 and 320.
+
+Last test by hand: 2026-12-31, that ignored test against linuxptp 4.0, both as root in one Docker container with no
+network, on a veth pair (software time stamps). As `ptp4l` starts: `unlocked`, "arbitrary timescale". After step 2:
+`locked` at 8 s, offset 124 microseconds; `lost` 11 s after `ptp4l` stopped. A whole Tap, a grandmaster appliance and
+hardware time stamps were not tried.

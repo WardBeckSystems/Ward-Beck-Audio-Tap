@@ -462,6 +462,36 @@ mod tests {
         assert!(apk_fix(&transports.problems[..1], false, "tap").is_none());
     }
 
+    /// Runs the real sniffer for WBS_PTP_LIVE_SECONDS (30 with no value) and prints each change of this node's clock
+    /// state. It needs a PTPv2 grandmaster on the network and the right to bind ports 319 and 320. It fails when the
+    /// node never locked; with WBS_PTP_LIVE_EXPECT_LOST=1 it also fails when the last state is not `lost` (stop the
+    /// grandmaster while it runs). Run it with --ignored --nocapture; TEST.md has the steps with linuxptp.
+    #[test]
+    #[ignore = "needs a PTPv2 grandmaster and ports 319 and 320"]
+    fn live_grandmaster_locks_this_node() {
+        let seconds = std::env::var("WBS_PTP_LIVE_SECONDS").ok().and_then(|text| text.parse::<u64>().ok()).unwrap_or(30);
+        let stop = Arc::new(AtomicBool::new(false));
+        let sniffer_stop = stop.clone();
+        let sniffer = std::thread::spawn(move || run_ptp_apk(sniffer_stop));
+        let (mut states, started) = (Vec::<String>::new(), Instant::now());
+        while started.elapsed() < Duration::from_secs(seconds) {
+            std::thread::sleep(Duration::from_secs(1));
+            let status = crate::clock_status();
+            let state = status["state"].as_str().unwrap_or("").to_string();
+            if states.last() != Some(&state) {
+                println!("{:>3} s: {state}, offset {} nanoseconds, grandmaster {}, message {}", started.elapsed().as_secs(), status["offset_nanoseconds"], status["grandmaster"], status["message"]);
+                states.push(state);
+            }
+        }
+        println!("last: {}", crate::clock_status());
+        stop.store(true, Ordering::Relaxed);
+        let _ = sniffer.join();
+        assert!(states.iter().any(|state| state == "locked"), "never locked: {states:?}");
+        if std::env::var("WBS_PTP_LIVE_EXPECT_LOST").as_deref() == Ok("1") {
+            assert_eq!(states.last().map(String::as_str), Some("lost"), "{states:?}");
+        }
+    }
+
     /// Makes the key of a gPTP clock, from its own port `port_number`.
     fn clock(port_number: u16) -> PortKey {
         PortKey { clock_identity: [0, 0x0A, 0x92, 0xFF, 0xFE, 1, 0x56, 0xA3], port_number, domain: 0, variant: Variant::Gptp }
