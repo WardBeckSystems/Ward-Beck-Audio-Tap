@@ -106,6 +106,34 @@ curl -s http://127.0.0.1:8467/api/ledger/scrub
 curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
 ```
 
+### As-run log `/api/as-run`
+
+What the players really played, on which output, from when and for how long, in a hash-chained record
+(WBSps.ca-Site-building-tools #169, [utils/as-run-log](../utils/as-run-log/README.md)). The players are the carts, the loop
+players and the A/V player. It has no prices and makes no bills.
+
+| GET | Gives |
+|---|---|
+| `/api/as-run` | `{state, head, missed, lost_notes}`. `lost_notes` counts the starts and ends that found no room on their way to the log, in the whole log |
+| `/api/as-run?day=2026-12-31` | `{airings: [{airing, player, output, item, asset, status, started_at, ended_at, played_samples, sample_rate, is_open, reason, …}], lost_notes, missed_entries, unreadable}` of one broadcast day. `status`: `completed`, `cut_short` or `not_played` |
+| `/api/as-run?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
+| `/api/as-run?verify=1` | The check of the whole chain and of the notes, as for `/api/ledger` |
+| `/api/as-run?settings=1` | The settings below |
+
+| POST body | Does |
+|---|---|
+| `{"action": "compare", "log": {…}, "outputs"?: […]}` | Puts a planned log ([utils/broadcast-log](../utils/broadcast-log)) beside what was played: `{log, rows, not_planned, unknown_lines, starts_that_go_back, lost_notes, …}`. `log` comes back with its `as_run` filled. Without `outputs`: those that the settings declare for its service. Nothing is kept |
+| `{"action": "compare_text", "text", "layout", "service", "date", "outputs"?}` | The same with a text log of a traffic or a music system. `layout`: `rivendell-standard` or `rivendell-counterpoint`. The text is UTF-8 |
+| `{"action": "hand_over", "day": "2026-12-31"}` | Gives the finished airings of the declared outputs to the publication history of the asset catalogue, each one once: `{added, there_already, not_taken: [{airing, item, reason}], not_declared, lost_notes}` |
+| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "note"}` | Adds the latest hash to the notes in `notes_folder` |
+
+No route adds an airing. 400: a wrong request. 409: another program holds the log. 503: the disk refuses.
+
+```sh
+curl -s 'http://127.0.0.1:8467/api/as-run?day=2026-12-31'
+```
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules

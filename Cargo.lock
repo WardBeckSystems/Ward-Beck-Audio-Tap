@@ -4536,6 +4536,9 @@ dependencies = [
  "wbs-aes70",
  "wbs-anc",
  "wbs-aoip",
+ "wbs-as-run",
+ "wbs-as-run-app",
+ "wbs-as-run-log",
  "wbs-bcp008",
  "wbs-bluetooth",
  "wbs-bpm",
@@ -4805,6 +4808,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-as-run"
+version = "26.12.22"
+dependencies = [
+ "wbs-common",
+]
+
+[[package]]
+name = "wbs-as-run-app"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+ "wbs-as-run",
+ "wbs-as-run-log",
+ "wbs-asset-catalogue",
+ "wbs-asset-ledger",
+ "wbs-broadcast-log",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-as-run-log"
+version = "26.12.30"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "time",
+ "uuid",
+ "wbs-as-run",
+ "wbs-asset-catalogue",
+ "wbs-asset-ledger",
+ "wbs-broadcast-log",
+ "wbs-common",
+ "wbs-log",
+]
+
+[[package]]
 name = "wbs-asset-catalogue"
 version = "26.12.30"
 dependencies = [
@@ -4992,9 +5037,11 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "symphonia",
+ "wbs-as-run",
  "wbs-fault-detectors",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-samples",
@@ -5570,8 +5617,10 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "symphonia",
+ "wbs-as-run",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-samples",
@@ -6740,10 +6789,12 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny_http",
+ "wbs-as-run",
  "wbs-common",
  "wbs-fault-detectors",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sys",
