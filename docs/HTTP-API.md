@@ -124,7 +124,7 @@ stored where MATCH of the recording players looks for it (`WBS_AUDIO_PROFILE_DIR
 
 | GET | Gives |
 |---|---|
-| `/api/audio-profiles` | `{state, paused, running, waiting, failed, old, unfinished, measured, unread, error, automatic_since}`: numbers, with no paths. `state` is `idle`, `waiting`, `measuring` or `paused`; `paused` says why |
+| `/api/audio-profiles` | `{state, paused, running, waiting, failed, old, unfinished, measured, to_tell, unread, error, automatic_since}`: numbers, with no paths. `state` is `idle`, `waiting`, `measuring` or `paused`; `paused` says why. `to_tell`: finished recordings that the asset catalogue and the proxies were not told of yet |
 | `/api/audio-profiles?list=1` | `{running, waiting: [{path, uuid, asked}], failed: [{path, uuid, reason, at}], unread: [{path, reason}], error}`, at most 1000 of each |
 | `/api/audio-profiles?uuid=<uuid>` | `{files: [{path, state, reason}]}`: `measured`, `waiting`, `measuring`, `failed`, `old` or `unfinished`; 404 when it is in no known folder |
 
