@@ -74,6 +74,10 @@ Special cases:
   `core.child_named("ebucore:format").push(element)`, and `find` to look there. Name `format` in `ELEMENTS` of each.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
+- **A value that depends on others** (a relation that would close a loop): refuse it in `check_beside`, which has the
+  database and runs just before the value is kept.
+- **A value that the file of an export gives by naming its source** (#181, #183): `from_source`. It is kept once, when the
+  file is first registered.
 - **A link to another value** (a publication and its rights): keep the identifier of EBUCore (`rightsID`) as text. A foreign
   key to the table of another type would make the order of the types matter.
 - **A change to a released type** is `migrations/<name>/2.sql`, added to `MIGRATIONS`. A file that has run is never

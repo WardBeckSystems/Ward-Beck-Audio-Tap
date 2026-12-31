@@ -102,3 +102,14 @@ pub fn attribute_of(node: Node, name: &str) -> Option<String> {
 pub fn language_of(node: Node) -> Option<String> {
     node.ancestors().find_map(|around| around.attribute((XML_NAMESPACE, "lang"))).map(str::to_string).filter(|language| !language.is_empty())
 }
+
+/// Tells each child element and attribute of `node` that is not in these lists. Why: a type keeps only a part of what
+/// EBUCore has, and no loss is silent. The attributes of a type (typeLabel, typeLink …) are left to `Term`.
+pub fn tell_others(node: Node, children: &[&str], attributes: &[&str], not_read: &mut Vec<String>) {
+    let name = node.tag_name().name();
+    let mut others: Vec<&str> = node.children().filter(Node::is_element).map(|child| child.tag_name().name()).filter(|child| !children.contains(child)).collect();
+    others.extend(node.attributes().filter(|attribute| attribute.namespace().is_none()).map(|attribute| attribute.name()).filter(|attribute| !attribute.starts_with("type") && !attributes.contains(attribute)));
+    others.sort_unstable();
+    others.dedup();
+    not_read.extend(others.iter().map(|other| format!("{name}: {other} is not kept")));
+}

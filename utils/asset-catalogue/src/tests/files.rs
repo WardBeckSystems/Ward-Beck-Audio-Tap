@@ -21,7 +21,8 @@ fn take_and_export(folder: &Folder) -> (Store, PathBuf, PathBuf) {
     let store = folder.store();
     store.register_file(&take).unwrap();
     store.register_file(&export).unwrap();
-    store.set_profile("interchange", &["titles".into(), "identifiers".into()]).unwrap();
+    let every_type: Vec<String> = crate::types::DATA_TYPES.iter().map(|data_type| data_type.name.into()).collect();
+    store.set_profile("interchange", &every_type).unwrap();
     store.set_file_profile(export.to_str().unwrap(), Some("interchange")).unwrap();
     (store, take, export)
 }
