@@ -310,7 +310,7 @@ pub fn chunk_rms(data: &[u8], channels: usize, channel: usize) -> f64 {
 ///
 /// Why: the source list shows a live meter for each source.
 /// - An MXL source reads the flow's waveform from the MXL service.
-/// - A network source (NMOS, Dante, RAVENNA, AES67) shows a fixed level (no audio here).
+/// - A network source (`is_network`) has a fixed level and no worker (`refresh_sources`).
 /// - A pactl source reads 24 kHz mono from a parec, only while a page reads its meter ([`meter_key`], Tap #26): each
 ///   parec is a PipeWire client (pipewire-pulse allows 64) that takes the state lock 47 times each second.
 pub fn source_meter_worker(source_name: String) {
@@ -332,14 +332,6 @@ pub fn source_meter_worker(source_name: String) {
                 }
             });
             thread::sleep(Duration::from_millis(80));
-        }
-        return;
-    }
-
-    if ["nmos:", "dante:", "ravenna:", "aes67:"].iter().any(|prefix| source_name.starts_with(prefix)) {
-        while !is_shutting_down() {
-            set_source_meter(&source_name, -20.0, -2.0);
-            thread::sleep(Duration::from_secs(1));
         }
         return;
     }
@@ -415,6 +407,23 @@ pub fn source_meter_worker(source_name: String) {
     }
 }
 
+/// Tells if a source is only announced by a machine on the network (NMOS, Dante, RAVENNA, AES67): it has no audio here.
+///
+/// Why: such a source gets a fixed meter and no thread. A thread for each name that is announced never ended.
+fn is_network(source_name: &str) -> bool {
+    ["nmos:", "dante:", "ravenna:", "aes67:"].iter().any(|prefix| source_name.starts_with(prefix))
+}
+
+/// Tells if a source has a worker that reads its level: a source of the sound server.
+fn has_reader(source_name: &str) -> bool {
+    !is_network(source_name) && !source_name.starts_with("mxl:")
+}
+
+/// Tells if a meter stays: that of a source of this machine, or of a network source in `names`.
+fn still_heard(source_name: &str, names: &[String]) -> bool {
+    !is_network(source_name) || names.iter().any(|name| name == source_name)
+}
+
 /// Lists the sources again, keeps SELECTED_SOURCE valid and starts the meter readers (Python refresh_sources()).
 ///
 /// Why: POST /api/refresh_sources, the restart and Reset All need a new list. A network or MXL source gets no
@@ -432,8 +441,10 @@ pub fn refresh_sources() {
             data.selected_source = first.clone();
         }
     }
+    // A network source that is no longer announced takes its meter along. Why: any machine can announce new names.
+    data.source_meters.retain(|name, _| still_heard(name, &names));
     for source_name in names {
-        if source_name.starts_with("nmos:") || source_name.starts_with("mxl:") {
+        if !has_reader(&source_name) {
             if !data.source_meters.contains_key(&source_name) {
                 data.source_meters.insert(source_name.clone(), meter(-20.0, -2.0));
             }
@@ -456,6 +467,18 @@ pub fn refresh_sources() {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    /// A name that a machine on the network announces gets no thread, and its meter goes when the name does.
+    #[test]
+    fn an_announced_name_leaves_nothing_behind() {
+        let names = vec!["ravenna:Truck".to_string(), "wbs_input_bus.monitor".to_string()];
+        for name in ["nmos:a", "dante:b", "ravenna:Truck", "aes67:c"] {
+            assert!(!has_reader(name), "{name}");
+        }
+        assert!(has_reader("wbs_input_bus.monitor") && !has_reader("mxl:dom:flow"));
+        assert!(still_heard("ravenna:Truck", &names) && !still_heard("ravenna:gone", &names));
+        assert!(still_heard("mxl:dom:flow", &names) && still_heard("alsa_input.usb", &names));
+    }
 
     /// Counts the parec children of this process that read `source`. Why: the test measures what Tap #26 asks.
     fn parec_count(source: &str) -> usize {
