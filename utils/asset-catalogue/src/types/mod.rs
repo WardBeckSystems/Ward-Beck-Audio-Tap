@@ -23,6 +23,7 @@ data_types! {
     // #174 subject, topic, theme
     subjects::Subject,
     // #175 description
+    descriptions::Description,
     // #176 date
     // #177 type
     // #178 format: files and audio
