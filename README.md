@@ -12,6 +12,59 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 ---
 
+## Manual
+
+**What it is for.** The Audio Tap is a small program that runs on your computer. It gives the XTM real sound, network
+streams and clocks. Without it, the XTM shows its modules but most of them have no sound.
+
+**How it works.** The XTM is a page in your browser. It speaks with the Tap at `127.0.0.1`, port 8467. The Tap reads the
+sound of the computer, the audio network and the clock. It puts each sound in a flow of MXL (Media eXchange Layer), and
+each module of the XTM picks a flow. The install profile decides what the Tap may do on the network.
+
+The step-by-step guides, with pictures, are in the [manual](docs/manual/index.html). In a checkout or a download, open the
+file in a browser.
+
+| You want to | Guide |
+|---|---|
+| Install the Tap | [Linux](docs/manual/linux.html) · [Windows](docs/manual/windows.html) · [macOS](docs/manual/macos.html) |
+| Go from nothing to a working system in 15 minutes (Linux) | [First 15 minutes](docs/manual/kit.html) |
+| Receive a network stream | [Your first AES67 stream](docs/manual/first-stream.html) |
+| Send a running order | [Your first MOS (Media Object Server) link](docs/manual/first-mos.html) |
+
+### How to see the sound of your computer on the meters
+
+1. Install the Tap ([Quick Start](#-quick-start)) and select a profile.
+2. Open https://xtm.wbsps.ca.
+3. Permit the page to reach devices on your network when the browser asks.
+4. Play a sound on the computer.
+5. Push an INPUT key on a meter. INPUTS, ROUTING changes what feeds it.
+
+The meter moves with the sound.
+
+### How to change what the Tap may do on the network
+
+1. Open http://127.0.0.1:8467/tap on the computer of the Tap.
+2. Select the profile at the PROFILE module: Listen only, Full node, Local only or Lab.
+3. Run the installer again with that profile, for example `bash install.sh --profile full`, to change the firewall too.
+
+The Tap changes at once and keeps the profile. [INSTALL-PROFILES.md](docs/INSTALL-PROFILES.md) tells what each one permits.
+
+### How to stop the Tap
+
+1. Run `systemctl --user stop ward-beck-audio-tap` in a terminal (Linux).
+2. Play a sound to make sure that the loudspeakers work.
+
+The Tap removes its audio routes when it stops, and gives the sound back to the loudspeakers.
+
+### When it does not work
+
+| What you see | Cause | What to do |
+|---|---|---|
+| The XTM shows NO TAP. | The Tap does not run, or the browser blocks the page. | Open http://127.0.0.1:8467. When it answers, permit network access for the XTM in the browser. |
+| The page gets error 403. | The address of the page is not on the list of the Tap. | Add the address to `WBS_ALLOW_ORIGINS` ([DEPLOYMENT.md](docs/DEPLOYMENT.md)). |
+| No network stream is in the lists. | The profile is Local only, or the multicast does not arrive. | Select a different profile, then follow [Your first AES67 stream](docs/manual/first-stream.html). |
+| A key shows the alarm TEST MODE. | TEST MODE is off, so test signals do not go to the network. | Push TEST MODE in the SETTINGS of the XTM. |
+
 ## New features (newest first)
 
 | Date | Feature | Where |
