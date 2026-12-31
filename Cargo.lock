@@ -5069,8 +5069,10 @@ dependencies = [
  "wbs-asset-catalogue",
  "wbs-common",
  "wbs-log",
+ "wbs-mos",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-virtual-clips",
 ]
 
 [[package]]
