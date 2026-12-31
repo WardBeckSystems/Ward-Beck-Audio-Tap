@@ -22,6 +22,17 @@ pub struct Link {
     /// off: the keys change the Tap's state only, nothing is sent
     pub enabled: bool,
 }
+impl Link {
+    /// Sets where FlowXer answers. The token goes when the host is another one. Why: the token of one mixer must not be
+    /// sent to another machine. The caller sets a new token after this.
+    pub fn set_base(&mut self, base: &str) {
+        let host = |address: &str| address.trim_start_matches("http://").split('/').next().unwrap_or_default().to_ascii_lowercase();
+        if host(base) != host(&self.base) {
+            self.token.clear();
+        }
+        self.base = base.into();
+    }
+}
 impl Default for Link {
     fn default() -> Link {
         Link { base: "http://127.0.0.1:9620/api/v1".into(), token: String::new(), enabled: true }
@@ -104,6 +115,15 @@ mod tests {
             }
         });
         (format!("http://127.0.0.1:{port}/api/v1"), receiver)
+    }
+
+    #[test]
+    fn the_token_does_not_go_to_another_host() {
+        let mut link = Link { base: "http://10.0.0.5:9610/api/v1".into(), token: "secret".into(), enabled: true };
+        link.set_base("http://10.0.0.5:9610/api/v2");
+        assert_eq!((link.base.as_str(), link.token.as_str()), ("http://10.0.0.5:9610/api/v2", "secret"));
+        link.set_base("http://10.0.0.6:9610/api/v1");
+        assert_eq!(link.token, "");
     }
 
     /// The keys' requests arrive at the mock as the README writes them: method, /api/v1 path, JSON body, the token.

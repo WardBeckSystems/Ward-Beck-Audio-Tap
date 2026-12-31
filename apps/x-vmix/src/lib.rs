@@ -252,7 +252,7 @@ fn post_from(keys: &Map<String, Value>, from_macro: bool) -> Result<Value, Strin
             if !base.starts_with("http://") {
                 return Err("link.base: http://host:port/api/v1".into());
             }
-            state.link.base = base.trim_end_matches('/').into();
+            state.link.set_base(base.trim_end_matches('/'));
         }
         if let Some(token) = link_keys.get("token").and_then(Value::as_str) {
             state.link.token = token.into();
@@ -280,7 +280,10 @@ fn post_from(keys: &Map<String, Value>, from_macro: bool) -> Result<Value, Strin
                     let number = state.mixer.mix_effect + 1;
                     step.entry("me").or_insert_with(|| json!(number));
                 }
-                state.mixer.macros[recording - 1].steps.push((waited, Value::Object(step)));
+                let step = Value::Object(step);
+                if step.to_string().len() <= LONGEST_STEP {
+                    state.mixer.macros[recording - 1].steps.push((waited, step));
+                }
             }
         }
         // the VIDEO FOLLOW's fade: an AUTO sets it, any other change of the picture ends it
@@ -359,6 +362,10 @@ fn macro_key(macro_value: &Value, keys: &Map<String, Value>) -> Result<Value, St
     }
     Ok(status())
 }
+
+/// The most bytes of one step of a macro, as JSON (JavaScript Object Notation) text. A longer body drives the mixer
+/// but is not recorded. Why: a macro keeps 500 steps, and all of them are in the saved file.
+const LONGEST_STEP: usize = 16 * 1024;
 
 /// True once `start` ran. Why: the host may call it twice.
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -492,6 +499,11 @@ mod tests {
         let reply = super::post(json!({"macro": 2, "record": false}).as_object().unwrap()).unwrap();
         assert_eq!(reply["macros"][1]["steps"], 1);
         assert_eq!(reply["recording"], 0);
+        // a body with a text of megabytes drives the mixer, and is no step
+        super::post(json!({"macro": 3, "record": true}).as_object().unwrap()).unwrap();
+        super::post(json!({"cut": true, "note": "n".repeat(super::LONGEST_STEP)}).as_object().unwrap()).unwrap();
+        let reply = super::post(json!({"macro": 3, "record": false}).as_object().unwrap()).unwrap();
+        assert_eq!(reply["macros"][2]["steps"], 0);
         assert!(super::post(json!({"link": {"base": "ftp://x"}}).as_object().unwrap()).is_err());
     }
 }
