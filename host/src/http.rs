@@ -384,10 +384,9 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             }
         }
         "POST" => {
-            // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2) or update the site (Tap #16).
-            if LOOPBACK_POSTS.contains(&path.as_str()) && !is_loopback(request.remote.map(|address| address.ip())) {
-                wbs_log::warn("http", &format!("POST {path} from {ip} refused: only from this machine"));
-                return send(connection, &request, wbs_plugin::reply::json_error(403, "only this machine can do this"));
+            if let Some(why) = refused_post(&request, &path, rack) {
+                wbs_log::warn("http", &format!("POST {path} from {ip} refused: {why}"));
+                return send(connection, &request, wbs_plugin::reply::json_error(403, why));
             }
             // A destructive request of a hosted page waits for a person (crate::confirm). The supervisor holds it.
             if let Some(origin) = sent_origin.as_deref().filter(|origin| !rack && !confirm::page_of_this_computer(origin)) {
@@ -414,6 +413,16 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             send(connection, &request, Reply::Empty(500))
         }
     }
+}
+
+/// Gives why this caller may not send this POST, or None.
+fn refused_post(request: &Request, path: &str, rack: bool) -> Option<&'static str> {
+    // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2) or update the site (Tap #16).
+    if LOOPBACK_POSTS.contains(&path) && !is_loopback(request.remote.map(|address| address.ip())) {
+        return Some("only this machine can do this");
+    }
+    let itself = !rack && confirm::sent_by_the_tap(request) && confirm::description_of(path, &request.body).is_some();
+    itself.then_some("an application of the Tap may not do this")
 }
 
 /// Runs a POST that may run now: the host's own routes, else the plugin (or the rack) that owns the path. A confirmed
@@ -705,6 +714,9 @@ fn client_of(request: &Request) -> String {
 }
 
 #[cfg(test)]
+mod callers_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -760,36 +772,6 @@ mod tests {
             let (headers, body) = run(&request_of(accept_encoding), content_type, original);
             assert!(!headers.iter().any(|(key, _)| key == "Content-Encoding") && body == original, "{accept_encoding:?} {content_type}");
         }
-    }
-
-    /// The status line that the Tap port answers to a GET of /api/instance from `peer`, with `host` as its Host.
-    fn status_of(peer: &str, host: &str) -> String {
-        use std::io::Read;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut connection = Connection::new(listener.accept().unwrap().0);
-        let request = Request {
-            method: "GET".into(),
-            url: "/api/instance".into(),
-            http11: true,
-            headers: vec![("Host".to_string(), host.to_string())],
-            remote: Some(std::net::SocketAddr::new(peer.parse().unwrap(), 50000)),
-            body: Vec::new(),
-            body_error: None,
-        };
-        handle(&mut connection, request, None);
-        drop(connection);
-        let mut answer = String::new();
-        client.read_to_string(&mut answer).unwrap();
-        answer.lines().next().unwrap_or("").to_string()
-    }
-
-    /// Another machine that names itself local is refused; this machine is answered (security audit 2026-12-24, H7).
-    #[test]
-    fn a_loopback_host_from_another_machine_is_refused() {
-        assert_eq!(status_of("192.0.2.7", "127.0.0.1:8467"), "HTTP/1.1 403 Forbidden");
-        assert_eq!(status_of("127.0.0.1", "127.0.0.1:8467"), "HTTP/1.1 200 OK");
-        assert!(LOOPBACK_POSTS.contains(&"/api/abandon"));
     }
 
     #[test]
