@@ -45,7 +45,17 @@ fn a_warm_pass_allocates_nothing_and_opens_no_file() {
         let mut rack = Rack::new(&id, &source_name(0), &if is_keyed { source_name(3) } else { String::new() });
         lock(&rack.module).key_decibels = 3.0;
         rack.run(20);
-        let found = most(&mut rack, 40);
+        let mut found = most(&mut rack, 40);
+        if is_keyed {
+            // and with the sidechain equaliser in: its copy and its filters are kept from pass to pass
+            let band = json!({"shape": "bell", "frequency_hz": 1000, "gain_db": 6, "q": 1});
+            rack.set_sidechain(json!({"on": true, "bands": [band, band]}));
+            rack.run(20);
+            let filtered = most(&mut rack, 40);
+            if filtered != Found::NOTHING {
+                found = filtered;
+            }
+        }
         lock(&rack.module).insert.on = false;
         rack.run(2);
         let found_out = most(&mut rack, 10);

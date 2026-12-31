@@ -26,7 +26,7 @@ pub(crate) fn save() {
         .into_iter()
         .map(|(id, module)| {
             let snapshot = lock(&module).snapshot();
-            (id, json!({"source": snapshot.source, "key": snapshot.key, "key_db": snapshot.key_decibels, "on": snapshot.on, "settings": snapshot.settings, "video": snapshot.video}))
+            (id, json!({"source": snapshot.source, "key": snapshot.key, "key_db": snapshot.key_decibels, "sidechain": snapshot.sidechain, "on": snapshot.on, "settings": snapshot.settings, "video": snapshot.video}))
         })
         .collect();
     let path = file();
@@ -88,6 +88,11 @@ pub fn start() {
             if let Some(Value::Object(settings)) = saved.get("settings") {
                 let _ = locked.insert.dsp.set(settings);
             }
+            if let Some(sidechain) = saved.get("sidechain").filter(|_| locked.insert.dsp.keyed()) {
+                let _ = locked.sidechain.take(sidechain);
+            }
+            let settings = locked.insert.dsp.settings();
+            locked.sidechain.heed(&settings);
             if let Some(video) = saved.get("video").and_then(|video| serde_json::from_value(video.clone()).ok()) {
                 locked.video = video;
                 if !locked.video.source.is_empty() {
