@@ -257,7 +257,7 @@ fn scan_finds_the_simulator() {
 #[test]
 fn scan_takes_no_answer_it_did_not_ask_for() {
     // This one waits for the inquiry to 127.0.0.1, then two others answer the scan: a port it did not ask, and a network
-    // it did not ask. The asked one answers with another sequence number, and then as it must.
+    // it did not ask. A third answers with another sequence number, and the asked one as it must.
     let asked = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let port = asked.local_addr().unwrap().port();
     let camera = std::thread::spawn(move || {
@@ -267,8 +267,7 @@ fn scan_takes_no_answer_it_did_not_ask_for() {
         let answer = |sequence: u32| crate::visca::wrap(crate::visca::PAYLOAD_REPLY, sequence, &[0x90, 0x50, 0x00, 0x20, 0x05, 0x11, 0x01, 0x00, 0x02, 0xFF]);
         std::net::UdpSocket::bind("127.0.0.1:0").unwrap().send_to(&answer(sequence), scanner).unwrap();
         std::net::UdpSocket::bind(("127.0.9.1", port)).unwrap().send_to(&answer(sequence), scanner).unwrap();
-        asked.send_to(&answer(sequence + 1), scanner).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        std::net::UdpSocket::bind(("127.0.0.2", port)).unwrap().send_to(&answer(sequence + 1), scanner).unwrap();
         asked.send_to(&answer(sequence), scanner).unwrap();
     });
     let found = api::scan("127.0.0.0/24", port, Duration::from_millis(600)).unwrap();
