@@ -200,17 +200,29 @@ fn request_of(index: usize, settings: &Settings) -> Value {
            "answer_by_itself": settings.answer_by_itself, "longest_call_seconds": settings.longest_call_seconds, "send": settings.send})
 }
 
+/// One save at a time, each with the state as it is then: the newest state is written last.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 /// Writes the two files. A write error is logged and the lines run on.
-fn save(state: &State) {
-    let saved = json!({"lines": state.lines.iter().enumerate().map(|(index, line)| request_of(index, &line.settings)).collect::<Vec<_>>(), "chains": state.chains.save(),
-        "presets": state.lines.iter().map(|line| line.presets.iter().map(|preset| preset.as_ref().map(presets::Preset::save)).collect::<Vec<_>>()).collect::<Vec<_>>()});
-    let passwords = json!({"passwords": state.lines.iter().map(|line| line.password.as_str()).collect::<Vec<_>>()});
+///
+/// Why it takes the lock itself: the audio thread waits for the lock, so it is given back before a file is written.
+fn save() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (saved, passwords) = saved_state(&lock());
     for (path, text, private) in [(settings_path(), saved.to_string(), false), (accounts_path(), passwords.to_string(), true)] {
         let written = if private { wbs_common::guard::write_private(&path, &text) } else { std::fs::write(&path, &text) };
         if let Err(error) = written {
             wbs_log::warn("telephone", &format!("{} not written: {error}", path.display()));
         }
     }
+}
+
+/// Gives what the two files keep: the settings, and the passwords.
+fn saved_state(state: &State) -> (Value, Value) {
+    let saved = json!({"lines": state.lines.iter().enumerate().map(|(index, line)| request_of(index, &line.settings)).collect::<Vec<_>>(), "chains": state.chains.save(),
+        "presets": state.lines.iter().map(|line| line.presets.iter().map(|preset| preset.as_ref().map(presets::Preset::save)).collect::<Vec<_>>()).collect::<Vec<_>>()});
+    let passwords = json!({"passwords": state.lines.iter().map(|line| line.password.as_str()).collect::<Vec<_>>()});
+    (saved, passwords)
 }
 
 /// What a request asks of the line's task, after the state is changed.
@@ -340,20 +352,19 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
 /// Handles POST /api/telephone. Gives the new GET.
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
     if let Some(command) = request.get("chain").and_then(Value::as_object) {
-        let mut state = lock();
-        let change = state.chains.post(command)?;
-        save(&state);
+        let change = lock().chains.post(command)?;
+        save();
         wbs_log::information("telephone", &change);
     } else {
         let (index, orders) = {
             let mut state = lock();
             let done = apply(&mut state, request)?;
-            if done.1.save {
-                save(&state);
-            }
             worker::publish(&state);
             done
         };
+        if orders.save {
+            save();
+        }
         if !orders.digits.is_empty() {
             worker::queues(index).keypad.press(&orders.digits);
         }
@@ -376,14 +387,21 @@ fn decibels(peak: f32) -> f64 {
 pub fn status() -> Value {
     let mxl = wbs_plugin::services::mxl();
     let flows: Vec<Value> = mxl.flow_ids().into_iter().filter_map(|id| mxl.flow_information(&id)).map(|flow| json!({"id": flow.flow_id, "label": flow.label})).collect();
-    let mut state = lock();
-    let lines: Vec<Value> = state
-        .lines
-        .iter_mut()
+    // The audio thread waits for this lock: it is held for the copy only. The chains have no copy: they make their part.
+    let (copy, chains) = {
+        let mut state = lock();
+        let copy = state.lines.clone();
+        for line in &mut state.lines {
+            (line.caller_peak, line.send_peak) = (0.0, 0.0);
+        }
+        (copy, state.chains.save())
+    };
+    let lines: Vec<Value> = copy
+        .iter()
         .enumerate()
         .map(|(index, line)| {
             let settings = &line.settings;
-            let value = json!({
+            json!({
                 "line": index + 1, "label": settings.label, "exchange": settings.exchange, "user": settings.user, "password_set": !line.password.is_empty(),
                 "answer_by_itself": settings.answer_by_itself, "longest_call_seconds": settings.longest_call_seconds,
                 "send": settings.send, "left_out": line.left_out, "receive_flow": worker::receive_flow(index),
@@ -392,12 +410,10 @@ pub fn status() -> Value {
                 "codec": line.codec, "caller": line.caller, "waiting": line.waiting,
                 "presets": presets::KEYS.iter().zip(&line.presets).filter(|(_, preset)| preset.is_some()).map(|(&key, _)| key).collect::<Vec<_>>(), "on_air": line.on_air, "held": line.held, "error": line.shown_error(), "last_end": line.last_end,
                 "caller_decibels": decibels(line.caller_peak), "send_decibels": decibels(line.send_peak),
-            });
-            (line.caller_peak, line.send_peak) = (0.0, 0.0);
-            value
+            })
         })
         .collect();
-    json!({"lines": lines, "chains": state.chains.save(), "flows": flows})
+    json!({"lines": lines, "chains": chains, "flows": flows})
 }
 
 /// The signal path of a receive flow: it comes from outside the Tap. Why: the AES67 transmitters print it in their
@@ -405,6 +421,13 @@ pub fn status() -> Value {
 pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     let index = (0..LINES).find(|&index| worker::receive_flow(index) == flow)?;
     Some(wbs_plugin::path::Hop::new().origin(format!("telephone line {}", index + 1)).step("M447 TELEPHONE: caller chain, on air by the operator").control("/api/telephone"))
+}
+
+/// Gives one test at a time the one state of the lines.
+#[cfg(test)]
+pub(crate) fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]
@@ -507,6 +530,37 @@ mod tests {
         for index in 0..LINES {
             assert_eq!(state.chains.chains[&caller_slot(index)].iter().map(|insert| insert.module).collect::<Vec<_>>(), ["M425", "M464V", "M466S", "M406L", "M466L"]);
             assert_eq!(state.chains.chains[&send_slot(index)].iter().map(|insert| insert.module).collect::<Vec<_>>(), ["AEC-1", "M466L"]);
+        }
+    }
+
+    /// A save that waits for another one writes the state of the moment when its turn comes, so no older state goes over a
+    /// newer one. Only the owner of the Tap reads the file of the passwords.
+    #[test]
+    fn a_save_that_waits_writes_the_newest_state_and_keeps_the_access_rights() {
+        let _alone = alone();
+        let settings = |label: &str, password: &str| request(json!({"line": 4, "label": label, "password": password}));
+        post(&settings("FIRST", "word-1")).unwrap();
+        let other_save = ONE_AT_A_TIME.lock().unwrap();
+        let waiting = std::thread::spawn({
+            let second = settings("SECOND", "word-2");
+            move || post(&second).map(drop)
+        });
+        while lock().lines[3].settings.label != "SECOND" {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200)); // without a turn it would write now
+        apply(&mut lock(), &settings("THIRD", "word-3")).unwrap();
+        drop(other_save);
+        waiting.join().unwrap().unwrap();
+
+        let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap();
+        let (saved, passwords): (Value, Value) = (serde_json::from_str(&read(settings_path())).unwrap(), serde_json::from_str(&read(accounts_path())).unwrap());
+        assert_eq!((&saved["lines"][3]["label"], &passwords["passwords"][3]), (&json!("THIRD"), &json!("word-3")));
+        assert!(!read(settings_path()).contains("word-"), "no password in the file of the settings");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(accounts_path()).unwrap().permissions().mode() & 0o777, 0o600);
         }
     }
 }

@@ -1,0 +1,17 @@
+{
+  "a stream": {
+    "flows": {
+      "wbs-transport-stream-258": "18720 frames 87940a46bbc4fecf",
+      "wbs-transport-stream-514": "18720 frames 87940a46bbc4fecf"
+    },
+    "passes with a datagram": 650,
+    "status": "true true [{\"packet_identifier\":258,\"coding\":\"Pcm302m\",\"language\":null,\"channels\":2,\"flow\":\"wbs-transport-stream-258\",\"error\":\"\",\"lost_samples\":0,\"peak_decibels\":-12.041199826559248,\"true_peak_decibels\":-12.027426991412117,\"momentary\":-34.05838282342714,\"short_term\":-34.05838282342714,\"integrated\":-120.0},{\"packet_identifier\":514,\"coding\":\"Pcm302m\",\"language\":null,\"channels\":2,\"flow\":\"wbs-transport-stream-514\",\"error\":\"\",\"lost_samples\":0,\"peak_decibels\":-12.041199826559248,\"true_peak_decibels\":-12.027426991412117,\"momentary\":-34.05838282342714,\"short_term\":-34.05838282342714,\"integrated\":-120.0}] {\"packets\":4256,\"synchronisation_losses\":0,\"synchronisation_byte_errors\":0,\"program_association_errors\":0,\"continuity_errors\":0,\"program_map_errors\":0,\"packet_identifier_errors\":0,\"transport_errors\":0,\"checksum_errors\":0,\"clock_errors\":0,\"presentation_time_errors\":0,\"scrambled_packets\":0,\"damaged_units\":0,\"slips\":0}"
+  },
+  "the stream ended": {
+    "flows": {
+      "wbs-transport-stream-258": "23040 frames 5d3eae931fabd881",
+      "wbs-transport-stream-514": "23040 frames 5d3eae931fabd881"
+    },
+    "status": "true true [{\"packet_identifier\":258,\"coding\":\"Pcm302m\",\"language\":null,\"channels\":2,\"flow\":\"wbs-transport-stream-258\",\"error\":\"\",\"lost_samples\":0,\"peak_decibels\":-120.0,\"true_peak_decibels\":-120.0,\"momentary\":-120.0,\"short_term\":-36.2768703195907,\"integrated\":-35.35},{\"packet_identifier\":514,\"coding\":\"Pcm302m\",\"language\":null,\"channels\":2,\"flow\":\"wbs-transport-stream-514\",\"error\":\"\",\"lost_samples\":0,\"peak_decibels\":-120.0,\"true_peak_decibels\":-120.0,\"momentary\":-120.0,\"short_term\":-36.2768703195907,\"integrated\":-35.35}] {\"packets\":4548,\"synchronisation_losses\":0,\"synchronisation_byte_errors\":0,\"program_association_errors\":1,\"continuity_errors\":0,\"program_map_errors\":2,\"packet_identifier_errors\":0,\"transport_errors\":0,\"checksum_errors\":0,\"clock_errors\":0,\"presentation_time_errors\":0,\"scrambled_packets\":0,\"damaged_units\":0,\"slips\":0}"
+  }
+}

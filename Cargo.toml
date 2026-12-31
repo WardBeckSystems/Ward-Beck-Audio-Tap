@@ -347,7 +347,10 @@ wbs-fault-detectors = { path = "modules/SUB MODULE - Signal-Presence.WBSps.ca/ru
 wbs-bchain = { path = "modules/SUB MODULE - B-Chain-EQ.WBSps.ca/rust" }
 
 # Plugin-Core takes these by git address: the folders of this checkout have corrections (the flanger at low sample rates,
-# the memory of the long delay)
+# the memory of the long delay, and the coefficients of the finite impulse response filter that are not numbers)
+[patch."https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca"]
+wbs-fir-filter = { path = "modules/SUB MODULE - FIR-Filter.WBSps.ca/rust" }
+
 [patch."https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca"]
 wbs-m423 = { path = "modules/SUB MODULE - Long-Delay.WBSps.ca/rust" }
 

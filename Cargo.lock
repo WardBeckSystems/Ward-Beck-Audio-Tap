@@ -5419,7 +5419,6 @@ source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#330cb6cf2
 [[package]]
 name = "wbs-fir-filter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca#20b6f02d45403cf79eae074f98cf5f407e112825"
 dependencies = [
  "rustfft",
  "serde_json",
@@ -6015,6 +6014,7 @@ dependencies = [
  "wbs-generators",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -6065,6 +6065,7 @@ dependencies = [
  "wbs-inserts",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -6274,6 +6275,7 @@ dependencies = [
  "wbs-common",
  "wbs-log",
  "wbs-mxl",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",
@@ -6631,8 +6633,10 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-net",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
+ "wbs-rackio",
  "wbs-scte35",
  "wbs-sdp",
  "wbs-transport-stream",

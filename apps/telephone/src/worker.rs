@@ -11,10 +11,13 @@ use serde_json::json;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
+use wbs_rackio::block_loop::{self, BlockWorker};
 use wbs_rackio::{Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
 
 /// The pass of the loop while a line has an account.
 const TICK: Duration = Duration::from_millis(5);
+/// The pass of the loop while no line has an account.
+const IDLE: Duration = Duration::from_millis(100);
 /// The audio a send source is read behind its head.
 const BEHIND: usize = FLOW_RATE / 50;
 /// How often the signal paths of the send sources are read again.
@@ -151,7 +154,7 @@ impl Worker {
     }
 
     /// One pass at `now`. Gives false when no line has an account (nothing to do).
-    pub fn pass(&mut self, now: Instant) -> bool {
+    pub fn pass_at(&mut self, now: Instant) -> bool {
         let scaled = now.duration_since(self.last).as_nanos() * FLOW_RATE as u128 + self.remainder;
         self.last = now;
         self.remainder = scaled % 1_000_000_000;
@@ -273,19 +276,31 @@ pub(crate) fn publish(state: &State) {
     }
 }
 
-/// Runs the audio for ever.
-fn run() {
-    let mut worker = Worker::new(Instant::now());
-    while !wbs_common::is_shutting_down() {
-        let busy = worker.pass(Instant::now());
-        std::thread::sleep(if busy { TICK } else { Duration::from_millis(100) });
+impl BlockWorker for Worker {
+    /// Nothing: `pass_at` follows the settings itself. Why: the whole pass has one time.
+    fn rewire(&mut self) {}
+
+    /// Does the pass of now. Gives the time to wait before the next one: longer while no line has an account.
+    fn mix_block(&mut self) -> Duration {
+        if self.pass_at(Instant::now()) { TICK } else { IDLE }
     }
+}
+
+/// Runs the audio until the Tap stops, on the shared loop of wbs_rackio, at ordinary priority as always
+/// (XTM.WBSps.ca#301).
+fn run() {
+    block_loop::run_at_ordinary_priority(|| Worker::new(Instant::now()), Some(&wbs_common::shutdown_flag()));
 }
 
 /// Starts the worker thread. Why: the plugin's start calls it once.
 pub fn start() {
     wbs_plugin::spawn_named("telephone-audio", run);
 }
+
+/// The recorded blocks of a run.
+#[cfg(test)]
+#[path = "recording_tests.rs"]
+mod recording_tests;
 
 #[cfg(test)]
 mod tests {

@@ -784,7 +784,7 @@ source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#330cb6cf2
 [[package]]
 name = "wbs-fir-filter"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca#2be2f68731a59151b2e98333108a22d2a450e594"
+source = "git+https://github.com/WardBeckSystems/M404F-FIR-Filter.WBSps.ca#9ec1db25d2aa77ed67ac1f491ab191c953becf00"
 dependencies = [
  "rustfft",
  "serde_json",

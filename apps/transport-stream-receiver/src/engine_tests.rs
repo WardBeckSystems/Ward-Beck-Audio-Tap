@@ -20,7 +20,7 @@ impl Sink for Kept {
 }
 
 /// Half a second of two programmes of ST 302 audio, as datagrams of seven packets.
-fn datagrams() -> Vec<Vec<u8>> {
+pub(crate) fn datagrams() -> Vec<Vec<u8>> {
     let program = |number: u16, base: u16| ProgramSetup { number, map_packet_identifier: base, clock_packet_identifier: base + 1, streams: vec![StreamSetup { packet_identifier: base + 2, coding: AudioCoding::Pcm302m, language: None }] };
     let mut multiplexer = Multiplexer::new(&Setup { transport_stream_identifier: 1, bits_per_second: 8_000_000, programs: vec![program(1, 0x100), program(2, 0x200)] }).unwrap();
     let mut packers = [UncompressedAudio::new(2).unwrap(), UncompressedAudio::new(2).unwrap()];

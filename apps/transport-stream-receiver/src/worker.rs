@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use socket2::{Domain, InterfaceIndexOrAddress, Protocol, Socket, Type};
+use wbs_rackio::block_loop::{self, BlockWorker};
 
 use crate::engine::{Engine, Sink, RATE};
 use crate::settings::Settings;
@@ -16,6 +17,10 @@ use crate::settings::Settings;
 const SETTINGS_FILE: &str = "transport-stream.json";
 /// The longest the thread waits between two looks, when nothing comes.
 const PAUSE: Duration = Duration::from_millis(2);
+/// The wait between two looks at the settings, while nothing is received.
+const REST: Duration = Duration::from_millis(100);
+/// The rests before a socket that was refused is opened again: 2 seconds.
+const RESTS_BEFORE_A_TRY: u32 = 20;
 
 /// What the routes and the thread share.
 #[derive(Default)]
@@ -239,56 +244,41 @@ fn status_of(engine: &mut Engine, now: f64, peaks: &mut BTreeMap<u16, (f64, f64)
     })
 }
 
-/// The thread: one run for each set of settings.
-fn run() {
-    loop {
-        let (settings, generation) = with(|state| {
-            state.status = Value::Null;
-            (state.settings.clone(), state.generation)
-        });
-        let changed = || with(|state| state.generation != generation);
-        if !settings.enabled || !wbs_common::profile::receive() {
-            if settings.enabled {
-                with(|state| state.error = "this install profile does not receive".into());
-            }
-            while !changed() {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            continue;
-        }
-        let sockets = match open(&settings) {
-            Ok(sockets) => sockets,
-            Err(error) => {
-                with(|state| state.error = error);
-                for _ in 0..20 {
-                    std::thread::sleep(Duration::from_millis(100));
-                    if changed() {
-                        break;
-                    }
-                }
-                continue;
-            }
-        };
-        receive(settings, &sockets, changed);
-    }
+/// What the thread does with the settings that it has.
+enum Doing {
+    /// Nothing until the settings change.
+    Off,
+    /// A socket could not be opened: it waits this number of rests, then it tries again.
+    Refused(u32),
+    Receiving(Box<Reception>),
 }
 
-/// Receives until `changed` says so.
-fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn() -> bool) {
-    let video = settings.video_output.and_then(|address| UdpSocket::bind("0.0.0.0:0").ok().map(|socket| (socket, address)));
-    let mut engine = Engine::new(settings);
-    let mut flows = Flows::default();
-    let mut peaks = BTreeMap::new();
-    let start = Instant::now();
-    let mut published = 0.0;
-    let mut datagram = vec![0u8; 65536];
-    while !changed() {
-        let now = start.elapsed().as_secs_f64();
+/// What runs for one set of settings.
+struct Reception {
+    sockets: Vec<(Input, UdpSocket)>,
+    video: Option<(UdpSocket, SocketAddrV4)>,
+    engine: Engine,
+    flows: Flows,
+    peaks: BTreeMap<u16, (f64, f64)>,
+    start: Instant,
+    published: f64,
+    datagram: Vec<u8>,
+}
+
+impl Reception {
+    fn new(settings: Settings, sockets: Vec<(Input, UdpSocket)>, start: Instant) -> Reception {
+        let video = settings.video_output.and_then(|address| UdpSocket::bind("0.0.0.0:0").ok().map(|socket| (socket, address)));
+        Reception { sockets, video, engine: Engine::new(settings), flows: Flows::default(), peaks: BTreeMap::new(), start, published: 0.0, datagram: vec![0u8; 65536] }
+    }
+
+    /// Takes the datagrams that wait at `now`, in seconds from the start. Tells if there was one.
+    fn hear(&mut self, now: f64) -> bool {
+        let Reception { sockets, engine, datagram, .. } = self;
         let mut heard = false;
         for (input, socket) in sockets {
             // at most a burst from one socket, so that the others and the flows have their turn
             for _ in 0..256 {
-                let Ok(length) = socket.recv(&mut datagram) else { break };
+                let Ok(length) = socket.recv(datagram) else { break };
                 heard = true;
                 match input {
                     Input::Media(path) => engine.media(*path, &datagram[..length], now),
@@ -296,8 +286,17 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
                 }
             }
         }
+        heard
+    }
+
+    /// Does one pass at `now`: takes the datagrams, writes what is due at `media_now` and tells the status each 100
+    /// milliseconds. Tells if there was a datagram.
+    fn pass_at(&mut self, now: Instant, media_now: u64) -> bool {
+        let now = now.duration_since(self.start).as_secs_f64();
+        let heard = self.hear(now);
+        let Reception { video, engine, flows, peaks, published, .. } = self;
         let running = flows.running(|packet_identifier| engine.streams.get(&packet_identifier).map(|stream| stream.slips));
-        for ordered in engine.step(now, wbs_mxl::media_now(RATE as u32), &mut flows) {
+        for ordered in engine.step(now, media_now, flows) {
             if let Some((socket, address)) = &video {
                 let _ = socket.send_to(&ordered, address);
             }
@@ -306,17 +305,89 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
             wbs_log::information("transport-stream", &line);
         }
         count_slips(running, |packet_identifier| engine.streams.get(&packet_identifier).map(|stream| stream.slips));
-        if now - published >= 0.1 {
-            published = now;
-            let status = status_of(&mut engine, now, &mut peaks);
+        if now - *published >= 0.1 {
+            *published = now;
+            let status = status_of(engine, now, peaks);
             with(|state| state.status = status);
         }
-        if !heard {
-            std::thread::sleep(PAUSE);
+        heard
+    }
+}
+
+/// The thread between two passes: one run for each set of settings.
+struct Worker {
+    /// The change of the settings that `doing` follows (None: none yet).
+    generation: Option<u64>,
+    doing: Doing,
+    /// The monotonic clock and the media clock. A test gives its own.
+    now: fn() -> Instant,
+    media_now: fn(u32) -> u64,
+}
+
+impl Worker {
+    fn new(now: fn() -> Instant, media_now: fn(u32) -> u64) -> Worker {
+        Worker { generation: None, doing: Doing::Off, now, media_now }
+    }
+
+    /// Starts again with the settings of now.
+    fn begin(&mut self) {
+        let (settings, generation) = with(|state| {
+            state.status = Value::Null;
+            (state.settings.clone(), state.generation)
+        });
+        self.generation = Some(generation);
+        self.doing = if !settings.enabled {
+            Doing::Off
+        } else if !wbs_common::profile::receive() {
+            with(|state| state.error = "this install profile does not receive".into());
+            Doing::Off
+        } else {
+            match open(&settings) {
+                Ok(sockets) => Doing::Receiving(Box::new(Reception::new(settings, sockets, (self.now)()))),
+                Err(error) => {
+                    with(|state| state.error = error);
+                    Doing::Refused(RESTS_BEFORE_A_TRY)
+                }
+            }
+        };
+    }
+}
+
+impl BlockWorker for Worker {
+    /// Follows the settings: a change ends what runs, and its flows go.
+    fn rewire(&mut self) {
+        let is_changed = self.generation != Some(with(|state| state.generation));
+        if !is_changed && !matches!(self.doing, Doing::Refused(0)) {
+            return;
+        }
+        if let Doing::Receiving(reception) = &mut self.doing {
+            reception.engine.close(&mut reception.flows);
+        }
+        self.begin();
+    }
+
+    fn mix_block(&mut self) -> Duration {
+        match &mut self.doing {
+            Doing::Off => REST,
+            Doing::Refused(rests) => {
+                *rests -= 1;
+                REST
+            }
+            // While datagrams come, the next look is at once.
+            Doing::Receiving(reception) => if reception.pass_at((self.now)(), (self.media_now)(RATE as u32)) { Duration::ZERO } else { PAUSE },
         }
     }
-    engine.close(&mut flows);
 }
+
+/// The thread, on the shared loop of wbs_rackio, at ordinary priority as always (XTM.WBSps.ca#301).
+fn run() {
+    block_loop::run_at_ordinary_priority(|| Worker::new(Instant::now, wbs_mxl::media_now), None);
+}
+
+/// The recorded blocks of a run.
+#[cfg(test)]
+#[path = "recording_tests.rs"]
+mod recording_tests;
 
 #[cfg(test)]
 mod tests {
