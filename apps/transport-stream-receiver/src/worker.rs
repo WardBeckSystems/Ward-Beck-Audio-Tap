@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use socket2::{Domain, InterfaceIndexOrAddress, Protocol, Socket, Type};
 
-use crate::engine::{Engine, Sink, Stream, RATE};
+use crate::engine::{Engine, Sink, RATE};
 use crate::settings::Settings;
 
 /// The name of the settings file beside the Tap's log.
@@ -133,14 +133,24 @@ struct Flows {
 impl Flows {
     /// The flows that were written in the last second, each with its stream's slips before the next step: a slip on
     /// them is a gap in audio that runs.
-    fn running(&self, streams: &BTreeMap<u16, Stream>) -> Vec<(u16, u64, Arc<wbs_mxl::MxlFlow>)> {
+    fn running(&self, slips_of: impl Fn(u16) -> Option<u64>) -> Vec<(u16, u64, Arc<wbs_mxl::MxlFlow>)> {
         let now = wbs_common::current_tai_nanoseconds();
         let longest = (wbs_mxl::DROPOUT_MAXIMUM_SECONDS * 1e9) as u64;
         self.flows
             .iter()
             .filter(|(_, (flow, _))| now.saturating_sub(flow.header().tai_timestamp_nanoseconds) <= longest)
-            .map(|(packet_identifier, (flow, _))| (*packet_identifier, streams.get(packet_identifier).map_or(0, |stream| stream.slips), flow.clone()))
+            .map(|(packet_identifier, (flow, _))| (*packet_identifier, slips_of(*packet_identifier).unwrap_or(0), flow.clone()))
             .collect()
+    }
+}
+
+/// Counts a new slip of a stream on its flow, where the slips of each flow are read (XTM.WBSps.ca#280). `running` is
+/// what `Flows::running` gave before the step.
+fn count_slips(running: Vec<(u16, u64, Arc<wbs_mxl::MxlFlow>)>, slips_of: impl Fn(u16) -> Option<u64>) {
+    for (packet_identifier, slips, flow) in running {
+        if slips_of(packet_identifier).is_some_and(|now| now > slips) {
+            flow.count_underrun();
+        }
     }
 }
 
@@ -286,7 +296,7 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
                 }
             }
         }
-        let running = flows.running(&engine.streams);
+        let running = flows.running(|packet_identifier| engine.streams.get(&packet_identifier).map(|stream| stream.slips));
         for ordered in engine.step(now, wbs_mxl::media_now(RATE as u32), &mut flows) {
             if let Some((socket, address)) = &video {
                 let _ = socket.send_to(&ordered, address);
@@ -295,12 +305,7 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
         for line in engine.cues.take_lines() {
             wbs_log::information("transport-stream", &line);
         }
-        // a stream's slips count on its flow, where the slips of each flow are read (XTM.WBSps.ca#280)
-        for (packet_identifier, slips, flow) in running {
-            if engine.streams.get(&packet_identifier).is_some_and(|stream| stream.slips > slips) {
-                flow.count_underrun();
-            }
-        }
+        count_slips(running, |packet_identifier| engine.streams.get(&packet_identifier).map(|stream| stream.slips));
         if now - published >= 0.1 {
             published = now;
             let status = status_of(&mut engine, now, &mut peaks);
@@ -311,4 +316,27 @@ fn receive(settings: Settings, sockets: &[(Input, UdpSocket)], changed: impl Fn(
         }
     }
     engine.close(&mut flows);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slip_of_a_stream_counts_on_its_own_flow_while_it_is_written() {
+        let mut flows = Flows::default();
+        for packet_identifier in [0x102, 0x202] {
+            flows.write(packet_identifier, None, wbs_mxl::media_now(RATE as u32) - 480, &[vec![0.25; 480]]);
+        }
+        let underruns = |flows: &Flows| flows.flows.values().map(|(flow, _)| flow.header().underrun_count).collect::<Vec<_>>();
+        let before = underruns(&flows);
+        let running = flows.running(|_| Some(3));
+        assert_eq!(running.iter().map(|(packet_identifier, slips, _)| (*packet_identifier, *slips)).collect::<Vec<_>>(), [(0x102, 3), (0x202, 3)]);
+        count_slips(running, |packet_identifier| Some(if packet_identifier == 0x102 { 4 } else { 3 }));
+        assert_eq!(underruns(&flows), [before[0] + 1, before[1]]);
+        count_slips(flows.running(|_| Some(4)), |_| None);
+        assert_eq!(underruns(&flows), [before[0] + 1, before[1]], "a stream that is gone");
+        std::thread::sleep(Duration::from_secs_f64(wbs_mxl::DROPOUT_MAXIMUM_SECONDS + 0.1));
+        assert!(flows.running(|_| Some(4)).is_empty(), "a flow that stands still has no gap to count");
+    }
 }

@@ -184,10 +184,31 @@ fn rate_of(source: &Flow) -> PictureRate {
     PictureRate { numerator: source.rate_numerator as u32, denominator: source.rate_denominator as u32 }
 }
 
+/// The format of a flow.
+fn format_of(flow: &Flow) -> Format {
+    Format { raster: flow.raster, scan: if flow.progressive { Scan::Progressive } else { Scan::Interlaced }, rate: rate_of(flow) }
+}
+
+/// The format that `framing` asks for on the output, from this source.
+fn asked_format(framing: &Framing, source: &Flow) -> Format {
+    Format { raster: output_raster(framing, source.raster), scan: output_scan(framing, source), rate: output_rate(framing, rate_of(source)) }
+}
+
+/// Says a format in the words of the panel, for example `1920 x 1080 PROGRESSIVE 25`. The rate has two decimal places at the most.
+fn words_of(format: Format) -> String {
+    let rate = f64::from(format.rate.numerator) / f64::from(format.rate.denominator.max(1));
+    let scan = if format.scan == Scan::Interlaced { "INTERLACED" } else { "PROGRESSIVE" };
+    format!("{} x {} {scan} {}", format.raster.width, format.raster.height, (rate * 100.0).round() / 100.0)
+}
+
+/// Why `written` is not `asked`; none when the two are the same.
+fn difference_of(asked: Format, written: Format) -> Option<String> {
+    (asked != written).then(|| format!("THE OUTPUT IS {}, NOT {}", words_of(written), words_of(asked)))
+}
+
 /// The steps a unit does to this source, after its crop.
 pub fn steps(framing: &Framing, source: &Flow) -> Vec<Step> {
-    let input = Format { raster: source.raster, scan: if source.progressive { Scan::Progressive } else { Scan::Interlaced }, rate: rate_of(source) };
-    plan(input, Format { raster: output_raster(framing, source.raster), scan: output_scan(framing, source), rate: output_rate(framing, input.rate) })
+    plan(format_of(source), asked_format(framing, source))
 }
 
 /// Sets the controls of one unit. `input` is the raster of its source, when the source is there.
@@ -317,12 +338,49 @@ pub fn stages(position: usize, unit: &Unit, source: &Flow) -> Result<[Option<Sta
     Ok(stages)
 }
 
+/// The looks in a row that must find another format on the output than was asked before that is a fault: 5 seconds.
+///
+/// Why: after a changed setting the old output is still there until each stage has started again.
+const LOOKS_BEFORE_A_FAULT: u32 = 10;
+
 /// The running engine: the settings, one runner for each unit and the flows last seen.
 struct Engine {
     settings: Settings,
     /// `STAGES` runners for each unit.
     runners: Vec<[Runner; STAGES]>,
     flows: Vec<Flow>,
+    /// For each unit, the looks in a row that found another format on the output than was asked.
+    differing: [u32; UNITS],
+}
+
+impl Engine {
+    fn new(settings: Settings, flows: Vec<Flow>) -> Engine {
+        Engine { settings, runners: (0..UNITS).map(runners_of).collect(), flows, differing: [0; UNITS] }
+    }
+
+    /// What the running output flow of a unit says it is: the read-back of the conversion. None while a stage that the
+    /// unit needs does not run.
+    fn written(&self, position: usize) -> Option<Flow> {
+        let unit = &self.settings.units[position];
+        let source = source_of(&self.flows, unit)?;
+        let needed = wanted_stages(position, unit, Some(source)).each_ref().map(Option::is_some);
+        let running = needed.contains(&true) && self.runners[position].iter().zip(needed).all(|(runner, needed)| !needed || runner.running());
+        running.then(|| Flow::read(&source.domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[position]))))?
+    }
+
+    /// Why the output of a unit is not what was asked, from its read-back now. None when it is, or when nothing runs.
+    fn difference(&self, position: usize) -> Option<String> {
+        let unit = &self.settings.units[position];
+        let written = self.written(position)?;
+        difference_of(asked_format(&unit.framing, source_of(&self.flows, unit)?), format_of(&written))
+    }
+
+    /// Counts one look at the output of each unit. The thread calls it at each pass.
+    fn look_at_outputs(&mut self) {
+        for position in 0..UNITS {
+            self.differing[position] = if self.difference(position).is_some() { self.differing[position].saturating_add(1) } else { 0 };
+        }
+    }
 }
 
 fn state() -> MutexGuard<'static, Engine> {
@@ -332,8 +390,7 @@ fn state() -> MutexGuard<'static, Engine> {
             let mut settings: Settings = pipeline::load("scaler.json");
             settings.units.resize(UNITS, Unit::default());
             settings.presets.resize(PRESETS, None);
-            let runners = (0..UNITS).map(runners_of).collect();
-            Mutex::new(Engine { settings, runners, flows: pipeline::flows() })
+            Mutex::new(Engine::new(settings, pipeline::flows()))
         })
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -399,12 +456,12 @@ fn reply(engine: &Engine) -> Value {
             let needed = wanted_stages(position, unit, source).each_ref().map(Option::is_some);
             let running = needed.contains(&true) && runners.iter().zip(needed).all(|(runner, needed)| !needed || runner.running());
             let rate = source.map(|source| output_rate(&unit.framing, rate_of(source)));
-            // What the running output flow says it is: the read-back of the conversion.
-            let written = source.filter(|_| running).and_then(|source| Flow::read(&source.domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[position]))));
+            let written = engine.written(position);
+            let differs = || engine.difference(position).filter(|_| engine.differing[position] >= LOOKS_BEFORE_A_FAULT);
             let fault = match (unit.engaged, source) {
                 (false, _) => String::new(),
                 (true, None) => "NO SOURCE".into(),
-                (true, Some(source)) => stages(position, unit, source).err().unwrap_or_else(|| runners.iter().map(Runner::fault).find(|fault| !fault.is_empty()).unwrap_or_default()),
+                (true, Some(source)) => stages(position, unit, source).err().unwrap_or_else(|| runners.iter().map(Runner::fault).find(|fault| !fault.is_empty()).or_else(differs).unwrap_or_default()),
             };
             json!({
                 "name": format!("SCALER {}", position + 1),
@@ -506,6 +563,7 @@ pub fn start() {
                     engine.runners[position][number].tick(stage.map(|stage| stage.arguments), read.as_ref());
                 }
             }
+            engine.look_at_outputs();
         }
         std::thread::sleep(Duration::from_millis(500));
     });
@@ -650,7 +708,7 @@ mod tests {
         let source = Flow::test_picture("aaaaaaaa-0000-4000-8000-000000000000", HIGH_DEFINITION);
         let mut settings = Settings::default();
         settings.units[0] = Unit { input: source.flow_id.clone(), engaged: true, framing: Framing { rate: "50/1".into(), ..Default::default() } };
-        let mut engine = Engine { settings, runners: (0..UNITS).map(runners_of).collect(), flows: vec![source] };
+        let mut engine = Engine::new(settings, vec![source]);
         let answer = reply(&engine);
         assert_eq!(answer["rates"], json!(RATES));
         assert_eq!(answer["units"][0]["rate"], "50/1");
@@ -662,6 +720,47 @@ mod tests {
         let answer = reply(&engine);
         assert_eq!(answer["units"][0]["steps"], Value::Null);
         assert_eq!(answer["units"][0]["fault"], "INTERLACED NEEDS 50 OR 59.94");
+    }
+
+    /// A unit that runs says what its output flow is, and an output that stays another format than was asked is a fault.
+    #[test]
+    #[cfg(unix)]
+    fn a_running_unit_reads_its_output_back_and_a_wrong_one_is_a_fault() {
+        let domain = std::env::temp_dir().join(format!("wbs-scaler-written-{}", std::process::id()));
+        let folder = domain.join(format!("{}.mxl-flow", OUTPUT_FLOWS[0]));
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let write = |width: u32, height: u32, rate: Value, mode: &str| {
+            let definition = json!({"format": "urn:x-nmos:format:video", "label": "OUT", "frame_width": width, "frame_height": height, "grain_rate": rate, "interlace_mode": mode});
+            std::fs::write(folder.join("flow_def.json"), definition.to_string()).expect("a definition");
+        };
+        let source = Flow { domain: domain.clone(), ..Flow::test_picture("aaaaaaaa-0000-4000-8000-000000000000", HIGH_DEFINITION) };
+        let mut settings = Settings::default();
+        settings.units[0] = Unit { input: source.flow_id.clone(), engaged: true, framing: Framing { raster: "1280x720".into(), rate: "50/1".into(), ..Default::default() } };
+        let mut engine = Engine::new(settings, vec![source]);
+        write(1280, 720, json!({"numerator": 50_000, "denominator": 1000}), "progressive");
+        assert_eq!(reply(&engine)["units"][0]["written"], Value::Null, "nothing runs");
+
+        engine.runners[0][PIPELINE].run_stand_in();
+        let look = |engine: &mut Engine, count: u32| {
+            (0..count).for_each(|_| engine.look_at_outputs());
+            reply(engine)["units"][0].clone()
+        };
+        let unit = look(&mut engine, LOOKS_BEFORE_A_FAULT);
+        assert_eq!((&unit["running"], &unit["written"]["width"], &unit["written"]["rate"], &unit["written"]["scan"]), (&json!(true), &json!(1280), &json!(50.0), &json!("progressive")));
+        assert_eq!(unit["fault"], "", "the same rate as another fraction is the rate asked");
+
+        for (width, height, rate, mode, words) in [(1920, 1080, 50, "progressive", "1920 x 1080 PROGRESSIVE 50"), (1280, 720, 25, "progressive", "1280 x 720 PROGRESSIVE 25"), (1280, 720, 25, "interlaced_tff", "1280 x 720 INTERLACED 50")] {
+            write(1280, 720, json!({"numerator": 50}), "progressive");
+            look(&mut engine, 1);
+            write(width, height, json!({"numerator": rate}), mode);
+            assert_eq!(look(&mut engine, LOOKS_BEFORE_A_FAULT - 1)["fault"], "", "a restart takes a moment");
+            assert_eq!(look(&mut engine, 1)["fault"], format!("THE OUTPUT IS {words}, NOT 1280 x 720 PROGRESSIVE 50"));
+        }
+        write(1280, 720, json!({"numerator": 50}), "progressive");
+        assert_eq!(look(&mut engine, 1)["fault"], "", "right again: no fault");
+        engine.runners[0][PIPELINE].tick(None, None);
+        assert_eq!(reply(&engine)["units"][0]["written"], Value::Null, "stopped");
+        std::fs::remove_dir_all(&domain).expect("removed");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::audio::{self, Audio};
 use crate::codec::{Codec, OFFERED};
 use crate::session;
 use rsipstack::dialog::authenticate::Credential;
-use rsipstack::dialog::dialog::{Dialog, DialogState};
+use rsipstack::dialog::dialog::{Dialog, DialogState, TransactionHandle};
 use rsipstack::dialog::dialog_layer::DialogLayer;
 use rsipstack::dialog::invitation::InviteOption;
 use rsipstack::dialog::invite_dialog::InviteDialog;
@@ -59,6 +59,7 @@ pub enum Event {
     Ringing { caller: String },
     /// The callers who wait, the next one first; empty: none.
     Waiting { callers: Vec<String> },
+    /// The call has audio; again when the far side changes the codec.
     Connected { codec: Codec },
     Ended(String),
 }
@@ -95,11 +96,18 @@ struct Call {
     /// The From header of an incoming call.
     caller: String,
     tasks: Vec<JoinHandle<()>>,
+    /// The audio of a connected call: where it goes, and its task.
+    media: Option<(session::Remote, JoinHandle<()>)>,
+    /// The number of our last description of this call.
+    version: u32,
 }
 
 impl Drop for Call {
     fn drop(&mut self) {
         for task in &self.tasks {
+            task.abort();
+        }
+        if let Some((_, task)) = &self.media {
             task.abort();
         }
     }
@@ -263,7 +271,7 @@ impl Worker {
         let _ = dialog.ringing(None, None);
         let mut handled = dialog.clone();
         tokio::spawn(async move { handled.handle(&mut transaction).await });
-        let call = Call { dialog, socket, offer: Some(offer), connected: false, caller, tasks: Vec::new() };
+        let call = Call { dialog, socket, offer: Some(offer), connected: false, caller, tasks: Vec::new(), media: None, version: 1 };
         if self.call.is_some() {
             self.waiting.push_back(call);
             self.tell_waiting();
@@ -359,20 +367,60 @@ impl Worker {
             };
             let _ = ended.send((identity, reason));
         });
-        Ok(Call { dialog, socket, offer: None, connected: false, caller: String::new(), tasks: vec![task] })
+        Ok(Call { dialog, socket, offer: None, connected: false, caller: String::new(), tasks: vec![task], media: None, version: 1 })
     }
 
     /// Starts the audio and the time limit of the call.
     fn connect(&mut self, remote: session::Remote) {
         let Some(call) = self.call.as_mut() else { return };
         call.connected = true;
-        call.tasks.push(tokio::spawn(audio::run(call.socket.clone(), remote, (self.audio)(remote.codec.sample_rate()))));
+        self.play(remote);
+        let Some(call) = self.call.as_mut() else { return };
         let (identity, ended, longest) = (call.dialog.id(), self.ended.clone(), self.account.longest_call);
         call.tasks.push(tokio::spawn(async move {
             tokio::time::sleep(longest).await;
             let _ = ended.send((identity, "the longest call time is over".into()));
         }));
         let _ = self.events.send(Event::Connected { codec: remote.codec });
+    }
+
+    /// Starts the audio of the call to and from `remote`, in place of the audio that it has.
+    fn play(&mut self, remote: session::Remote) {
+        let Some(call) = self.call.as_mut() else { return };
+        if let Some((_, task)) = call.media.take() {
+            task.abort();
+        }
+        let task = tokio::spawn(audio::run(call.socket.clone(), remote, (self.audio)(remote.codec.sample_rate())));
+        call.media = Some((remote, task));
+    }
+
+    /// The far side asks for a change of a connected call: another address (an exchange that lets the two telephones talk
+    /// directly), another codec, or hold. A request with no description only asks whether the call is still there.
+    async fn change(&mut self, identity: &DialogId, request: sip::Request, handle: TransactionHandle) {
+        let call = self.call.as_mut().filter(|call| call.connected && same_call(&call.dialog.id(), identity));
+        let Some((call, now)) = call.and_then(|call| call.media.as_ref().map(|(remote, _)| *remote).map(|now| (call, now))) else {
+            let _ = handle.reply(StatusCode::NotAcceptableHere).await;
+            return;
+        };
+        if request.body.is_empty() && request.method == Method::Update {
+            let _ = handle.reply(StatusCode::OK).await;
+            return;
+        }
+        // An INVITE with no description asks for ours: the call as it is.
+        let remote = if request.body.is_empty() { Some(now) } else { session::read_change(&request.body, now.codec) };
+        let (Some(remote), Ok(local)) = (remote, call.socket.local_addr()) else {
+            // refused: the call goes on as it was
+            let _ = handle.reply(StatusCode::NotAcceptableHere).await;
+            return;
+        };
+        call.version += 1;
+        let body = session::describe_again(local, &[remote.codec], call.version, session::answer_direction(&request.body));
+        if handle.respond(StatusCode::OK, Some(session_header()), Some(body.into_bytes())).await.is_ok() && remote != now {
+            self.play(remote);
+            if remote.codec != now.codec {
+                let _ = self.events.send(Event::Connected { codec: remote.codec });
+            }
+        }
     }
 
     /// A change of a call: the far side answered, or the call is over.
@@ -401,6 +449,7 @@ impl Worker {
                     self.tell_waiting();
                 }
             }
+            DialogState::Updated(identity, request, handle) => self.change(&identity, request, handle).await,
             _ => {}
         }
     }

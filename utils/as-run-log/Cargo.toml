@@ -1,0 +1,28 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-as-run-log"
+description = "The as-run log: the thread that writes what the players of the Tap really played into a hash chain, the comparison with the planned log of a day, and the hand-over to the publication history (WardBeckSystems/WBSps.ca-Site-building-tools#169)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# the checksum of a file that is no WAVE file; that of a WAVE file is from the asset ledger
+sha2 = "0.10"
+# the dates of a day that passes midnight, and the times with their distance from UTC (Coordinated Universal Time)
+time = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+wbs-as-run.workspace = true
+# a file that moved is still the same recording: its address
+wbs-asset-address.workspace = true
+wbs-asset-catalogue.workspace = true
+wbs-asset-ledger.workspace = true
+wbs-broadcast-log.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+
+[target.'cfg(any(unix, windows))'.dependencies]
+libc.workspace = true

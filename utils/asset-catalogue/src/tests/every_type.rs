@@ -58,6 +58,7 @@ fn values() -> Vec<(&'static str, Value)> {
         ("ratings", json!({"kind": "score", "values": [{"text": "4"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": person("Named", true)})),
         ("ratings", json!({"kind": "score", "values": [{"text": "1"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": person("Hidden", false)})),
         ("ratings", json!({"kind": "audience", "values": [{"text": "14A"}], "system": "Example Film System"})),
+        ("music", json!({"tempo": 120.0, "key": {"tonic": "Bb", "mode": "major"}, "note": "Hidden"})),
     ]
 }
 
@@ -74,6 +75,9 @@ fn rights_as_they_come_back(mut value: Value) -> Option<Value> {
 
 /// Gives a value as it comes back: nobody has agreed, and a person who had not is gone. None: all of it stays.
 fn as_it_comes_back(data_type: &str, mut value: Value) -> Option<Value> {
+    if data_type == "music" {
+        return None;
+    }
     if data_type == "rights" {
         return rights_as_they_come_back(value);
     }
@@ -134,7 +138,7 @@ fn a_document_with_every_data_type_comes_back_whole() {
     }
     // Everything that left, and the UUID of the first asset as an identifier of the second one.
     let left = values().into_iter().filter_map(|(name, value)| as_it_comes_back(name, value)).count();
-    assert_eq!((left, added, not_read), (values().len() - 4, left + 1, vec![]));
+    assert_eq!((left, added, not_read), (values().len() - 5, left + 1, vec![]));
     // The document of an asset adds nothing to it and changes nothing in it: each value is known.
     let before = store.asset(TAKE).unwrap();
     assert_eq!(import(&store, TAKE, &document), (0, vec![]));

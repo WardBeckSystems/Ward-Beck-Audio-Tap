@@ -107,6 +107,75 @@ curl -s http://127.0.0.1:8467/api/ledger/scrub
 curl -s -X POST http://127.0.0.1:8467/api/ledger -d '{"action": "settings", "notes_folder": "/mnt/other-disk/notes"}'
 ```
 
+### As-run log `/api/as-run`
+
+What the players really played, on which output, from when and for how long, in a hash-chained record
+(WBSps.ca-Site-building-tools #169, [utils/as-run-log](../utils/as-run-log/README.md)). The players are the carts, the loop
+players and the A/V player. It has no prices and makes no bills.
+
+| GET | Gives |
+|---|---|
+| `/api/as-run` | `{state, head, missed, lost_notes}`. `lost_notes` counts the starts and ends that found no room on their way to the log, in the whole log |
+| `/api/as-run?day=2026-12-31` | `{airings: [{airing, player, output, item, asset, status, started_at, ended_at, played_samples, sample_rate, is_open, reason, …}], lost_notes, missed_entries, unreadable}` of one broadcast day. `status`: `completed`, `cut_short` or `not_played` |
+| `/api/as-run?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
+| `/api/as-run?verify=1` | The check of the whole chain and of the notes, as for `/api/ledger` |
+| `/api/as-run?settings=1` | The settings below |
+
+| POST body | Does |
+|---|---|
+| `{"action": "compare", "log": {…}, "outputs"?: […]}` | Puts a planned log ([utils/broadcast-log](../utils/broadcast-log)) beside what was played: `{log, rows, not_planned, unknown_lines, starts_that_go_back, lost_notes, …}`. `log` comes back with its `as_run` filled. Without `outputs`: those that the settings declare for its service. Nothing is kept |
+| `{"action": "compare_text", "text", "layout", "service", "date", "outputs"?}` | The same with a text log of a traffic or a music system. `layout`: `rivendell-standard` or `rivendell-counterpoint`. The text is UTF-8 |
+| `{"action": "hand_over", "day": "2026-12-31"}` | Gives the finished airings of the declared outputs to the publication history of the asset catalogue, each one once: `{added, there_already, not_taken: [{airing, item, reason}], not_declared, lost_notes}` |
+| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "note"}` | Adds the latest hash to the notes in `notes_folder` |
+
+No route adds an airing. 400: a wrong request. 409: another program holds the log. 503: the disk refuses.
+
+```sh
+curl -s 'http://127.0.0.1:8467/api/as-run?day=2026-12-31'
+```
+
+### Recordings in the rundown of a newsroom system: `/api/mos/assets`
+
+A finished recording or a virtual clip becomes an object of the MOS (Media Object Server protocol) module, and a line of a
+rundown that has it can be cued and played (WBSps.ca-Site-building-tools #167). The fields and the rules are in the README of
+the MOS module, "A recording in a rundown".
+
+| Route | Method | What |
+|---|---|---|
+| `/api/mos/assets` | GET | `{player, offers, lines, held}`: what is offered, the lines that have it (`problem`: why one cannot be played; `state`: `ready`, `playing`, `paused` or empty), and what newsroom systems asked and a person did not decide yet |
+| `/api/mos/assets` | POST | `{"action": "publish", "uuid"}` or with `clip` (and `clips`), `withdraw`, `player`, `cue`, `play`, `pause`, `stop`, `confirm`, `refuse`. The answer is the new state |
+
+A message of a newsroom system never loads, starts or stops a player: it is held for a person. `play`, `pause` and `stop`, and
+confirming one of them, need `"arm": true`. No player is chosen at first: `{"action": "player", "player": 1}` chooses it.
+400: a wrong request. 409: it cannot be done, with the reason.
+
+### Delivery packages `/api/delivery`
+
+Files for a receiver, rendered from recordings and virtual clips to a delivery profile, checked, in one folder with a manifest
+and SHA-256 (Secure Hash Algorithm, 256 bits) checksums (WBSps.ca-Site-building-tools #159,
+[utils/delivery-package](../utils/delivery-package/README.md)). A check that fails stops the delivery and says why. The
+loudness is told, never corrected. The package stays in `WBS_DELIVERY_FOLDER` ([DEPLOYMENT.md](DEPLOYMENT.md)): no route sends it.
+
+| GET | Gives |
+|---|---|
+| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files}`. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
+| `/api/delivery?profiles=1` | Each whole profile, with the document that each value comes from |
+| `/api/delivery?packages=1` | `{packages: [{package, uuid, title, made_at, profile}]}` |
+| `/api/delivery?verify=<package>` | `{is_whole, problems}`: reads all the files of the package again |
+
+| POST body | Does |
+|---|---|
+| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}` |
+| `{"action": "stop", "job"?}` | Stops one job, or all of them. Nothing of a stopped package stays |
+
+400: a wrong request.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/delivery -d '{"action": "deliver", "profile": "EBU R 128 exchange", "title": "Harbour at night",
+  "files": [{"role": "mix", "layout": "stereo", "asset": "0195d3a0-0000-7000-8000-0000000000aa"}]}'
+```
+
 ### Players of finished recordings `/api/recording-player`
 
 Four stereo players, each to an MXL (Media eXchange Layer) flow of its own, `wbs-recording-1` … `4`, and the comparison of
@@ -172,7 +241,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
-| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
 
 | POST body | Does |
 |---|---|
@@ -195,6 +264,32 @@ database is locked, damaged or of a newer version. The log has the action and th
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",
   "value": {"kind": "main", "texts": [{"language": "en", "text": "Winter concert"}, {"language": "fr-CA", "text": "Concert d’hiver"}]}}'
 ```
+
+### Find takes: `/api/catalogue/takes`, `/categories`, `/music`, `/alike`
+
+One question with words, category, tempo, key, code and dates (WBSps.ca-Site-building-tools #151). Each part that is given has
+to fit. The best take is first.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue/takes?words=&category=&tempo=&key=&code=&first_day=&last_day=` | `{count, takes: [{uuid, grade, title, reasons, audition}]}`. `reasons: [{part, grade, text, data_type, entry_id, confidence}]` says why; `text` is `null` when it is private, and `confidence` is a number only for a tempo or a key that was heard in the file. `audition: {uuid, first_sample, last_sample, sample_rate, is_part}` is what to play, the last sample too; `is_part` true: the place on the timeline that has the text. `last_sample` `null`: the length is not known. Also `&tempo_tolerance=<percent>` (3), `&date_kind=created`, `&limit=` (50, at most 200), `&offset=`. An unknown name is refused |
+| `/api/catalogue/categories` | The picker: `{list: {system, version, source, count, languages}, top: [{category, name, count}]}`. `list` is `null` until a list is imported. `&language=fr` |
+| `/api/catalogue/categories?category=<name>` or `?words=<words>` | `{categories: [{code, name, category, subcategory, explanation, value}]}`. Post `value` with `{"action": "add", "data_type": "subjects"}` to give it to an asset |
+| `/api/catalogue/music` | The thread that listens: `{running, waiting, done, failed, last_failure}` |
+| `/api/catalogue/music?uuid=<uuid>` | `{heard: {tempo, key, seconds, is_whole, version, heard_at, failure}}`, or `{heard: null}`. `tempo` is `{beats_per_minute, confidence}` and `key` is `{name, tonic, mode, confidence}`; each is `{unknown: <reason>}` when it is not sure |
+| `/api/catalogue/alike?uuid=<uuid>` | **A trial, off** (404) unless the Tap starts with `WBS_LIKENESS_TRIAL=1`: `{alike: [{uuid, likeness, alike_in, differ_in, audition}]}` |
+
+| POST | Does |
+|---|---|
+| `/api/catalogue/categories` `{"list", "version"?}` | Imports the list of UCS (Universal Category System). `list` is the text of `Soundminer/_categorylist.csv` in the download from https://universalcategorysystem.com/. The list is not in this repository: it names no licence. `{"remove": true}` removes it |
+| `/api/catalogue/music` `{"listen": <uuid>}`, `{"listen_all": true}` or `{"stop": true}` | Listens to a recording, or to all that were not listened to: the first 10 minutes of each, one at a time, at the lowest priority. Nothing is listened to until somebody asks |
+| `/api/catalogue/alike` `{"listen": <uuid>}` or `{"listen_all": true}` | The same for the trial |
+
+- **`words`**: the starts of words. They can be in different texts of the take.
+- **`category`**: a code (`AIRBlow`), a name, or a link. A link finds the terms below it too, and so does a top category of UCS.
+- **`key`**: `F# minor`, `Gbm`, or `F#` for both modes. **`code`**: an identifier or its start; spaces and hyphens do not count.
+- A person declares a tempo or a key with `{"action": "add", "data_type": "music", "value": {"tempo": 120, "key": {"tonic": "F#", "mode": "minor"}}}`.
+  What the Tap heard never replaces it, and the search uses what was heard only where nobody declared a value.
 
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 
@@ -369,7 +464,8 @@ LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reade
 ### M446 OT157 oscillator `/api/mxl/ot157`
 
 `GET` reads. `POST {"on": true, "freq": 1000, "level_db": -18}`. Frequency: 20 Hz to 20000 Hz. Level: -69 dBFS to
-1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409).
+1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409) and silences an oscillator that is on;
+`refused` then tells why, and it plays again with TEST MODE on.
 
 ### Console 1 `/api/console1`
 

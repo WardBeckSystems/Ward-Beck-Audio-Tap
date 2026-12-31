@@ -6,7 +6,7 @@
 //!
 //! The same asset at the same revision, with the same provider, always gives the same text. Why: the write-back then sees that a file has it.
 
-use crate::entry::{DataType, Entry};
+use crate::entry::{DataType, Entry, Tier};
 use crate::error::{refused, Error, Result};
 use crate::exchange;
 use crate::store::{add, changed, check_edit, role_of, uuid_of, values, Edit, Store};
@@ -97,6 +97,20 @@ impl Store {
     pub fn ebucore(&self, uuid: &str) -> Result<String> {
         let uuid = uuid_of(uuid)?;
         self.read(|transaction| document(transaction, &uuid, None))
+    }
+
+    /// Gives the EBUCore document of the asset with these data types and no others, for a file or a package that leaves
+    /// (WBSps.ca-Site-building-tools#159). Rights are refused: they stay in the catalogue.
+    pub fn ebucore_of(&self, uuid: &str, data_types: &[String]) -> Result<String> {
+        let uuid = uuid_of(uuid)?;
+        for name in data_types {
+            match DATA_TYPES.iter().find(|data_type| data_type.name == name) {
+                None => return refused(format!("no data type {name}")),
+                Some(data_type) if data_type.tier == Tier::Rights => return refused(format!("{name} stay in the catalogue")),
+                Some(_) => {}
+            }
+        }
+        self.read(|transaction| document(transaction, &uuid, Some(data_types)))
     }
 
     /// Adds the values in an EBUCore document to the asset. It removes nothing, and the same document twice adds nothing

@@ -127,6 +127,8 @@ wbs-is05-writer = { path = "utils/is05-writer" }
 wbs-scte35 = { path = "utils/scte35", default-features = false }
 # the loudness and quality control profile of a finished recording (WBSps.ca-Site-building-tools#146)
 wbs-audio-profile = { path = "utils/audio-profile" }
+# the tempo and the key of a finished recording, and the trial of the search by likeness (Site-building-tools #151)
+wbs-music-analysis = { path = "utils/music-analysis" }
 # virtual clips: a clip as pointers into recordings, and the renderer that makes its samples (Site-building-tools #160)
 wbs-virtual-clips = { path = "utils/virtual-clips" }
 # the players of finished recordings and virtual clips: sample-exact, matched, aligned for A/B (tools #155, #158, #160)
@@ -143,6 +145,8 @@ wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 # what happened to each recording, in a hash-chained record, and the scrubber that finds changed audio
 # (WBSps.ca-Site-building-tools#154)
 wbs-asset-ledger = { path = "utils/asset-ledger" }
+# delivery packages: files rendered to a declared profile, checked, with a manifest (Site-building-tools #159)
+wbs-delivery-package = { path = "utils/delivery-package" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
@@ -246,6 +250,13 @@ wbs-catalogue = { path = "apps/catalogue" }
 wbs-import = { path = "apps/import" }
 # the routes of the asset ledger, and the thread that scrubs the recordings (WBSps.ca-Site-building-tools#154)
 wbs-ledger = { path = "apps/ledger" }
+# what the players really played: what they tell, the writer with the comparison, and the routes (Site-building-tools #169)
+wbs-as-run = { path = "SUB MODULE - core/utils/as-run" }
+wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }
+wbs-as-run-log = { path = "utils/as-run-log" }
+wbs-as-run-app = { path = "apps/as-run" }
+# the routes and the worker of the delivery packages (Site-building-tools #159)
+wbs-delivery = { path = "apps/delivery" }
 # the route and the flows of the players of finished recordings (utils/recording-player)
 wbs-recording-player-app = { path = "apps/recording-player" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
@@ -310,6 +321,7 @@ wbs-samples = { path = "SUB MODULE - core/utils/samples" }
 wbs-wave = { path = "SUB MODULE - core/utils/wave" }
 wbs-asset-address = { path = "SUB MODULE - core/utils/asset-address" }
 wbs-pass-proof = { path = "SUB MODULE - core/utils/pass-proof" }
+wbs-as-run = { path = "SUB MODULE - core/utils/as-run" }
 
 [patch."https://github.com/WardBeckSystems/M452S-Generators.WBSps.ca"]
 wbs-generators = { path = "SUB MODULE - Generators/rust" }

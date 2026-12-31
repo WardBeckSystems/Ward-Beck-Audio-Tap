@@ -138,14 +138,12 @@ mod tests {
         assert_eq!(width_of(&json!({"media_type": "video/smpte291"})), None);
     }
 
-    /// Writes a small v210 flow through libmxl and looks at it. It skips (passes) when libmxl does not load: give its
-    /// path in WBS_MXL_SO.
+    /// Writes a small v210 flow through libmxl and looks at it. It is ignored, so that a run without libmxl does not
+    /// count as passed (see data.rs).
     #[test]
+    #[ignore = "needs libmxl: linux/build-mxl-sdk.sh"]
     fn a_video_flow_written_through_the_sdk_is_probed() {
-        if crate::sdk::api().is_none() {
-            eprintln!("libmxl not loaded: skipped ({})", crate::sdk::load_error());
-            return;
-        }
+        assert!(crate::sdk::api().is_some(), "libmxl is not loaded: {}", crate::sdk::load_error());
         let root = std::env::temp_dir().join(format!("wbs-mxl-picture-test-{}", std::process::id()));
         let domain = root.join("domain-test");
         let _ = std::fs::remove_dir_all(&root);

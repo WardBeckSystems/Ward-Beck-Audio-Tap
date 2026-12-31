@@ -435,6 +435,8 @@ mod tests {
         assert!(state.lines[1].call == Call::Connected && !state.lines[1].on_air);
         assert_eq!(state.lines[1].codec, Some("G.722"));
         apply(&mut state, &request(json!({"line": 2, "on_air": true}))).unwrap();
+        calls::note(&mut state, 1, wbs_telephone::Event::Connected { codec: wbs_telephone::Codec::Opus(111) });
+        assert_eq!((state.lines[1].codec, state.lines[1].on_air), (Some("Opus"), true), "a change of the codec takes no caller off air");
         apply(&mut state, &request(json!({"line": 2, "hold": true}))).unwrap();
         assert!(!worker::tally_values(&state).iter().any(|(path, _, on)| path == "2/on_air" && *on), "held is not on air");
         calls::note(&mut state, 1, wbs_telephone::Event::Ended("the far side hung up".into()));

@@ -1,0 +1,19 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-delivery-package"
+description = "Delivery packages: renders recordings and virtual clips to a declared delivery profile, checks each file, and makes one folder with a manifest and checksums (WBSps.ca-Site-building-tools #159)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7", "serde"] }
+wbs-asset-checks.workspace = true
+wbs-audio-definition-model.workspace = true
+wbs-audio-profile.workspace = true
+wbs-ingest.workspace = true
+wbs-virtual-clips.workspace = true
