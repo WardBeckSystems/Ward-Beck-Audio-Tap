@@ -4,6 +4,7 @@
 //! ```text
 //!   <store>/<name>, <store>/<name>.json                an asset and its record
 //!   <store>/Quarantine/<name> and <name>.json          a file with a fault, and the reasons
+//!                                                      until a person takes it out (release.rs)
 //!   <store>/.wbs-import/<uuid>.partial, <uuid>.json    a copy at work, and its record before it is placed
 //!   <store>/.wbs-import/lock                           held while a Tap has the store open
 //! ```
@@ -86,7 +87,8 @@ impl Store {
         // Two folders can have a file of the same name, so the state in the record says which one it is.
         let mut entries = entries_in(&store.folder);
         entries.retain(|entry| entry.state == State::Imported);
-        entries.extend(entries_in(&quarantine).into_iter().filter(|entry| entry.state == State::Quarantined));
+        // A stop during a release can leave the old record without its file.
+        entries.extend(entries_in(&quarantine).into_iter().filter(|entry| entry.state == State::Quarantined && quarantine.join(&entry.file).exists()));
         *store.entries() = entries;
         Ok(store)
     }
@@ -109,7 +111,7 @@ impl Store {
         read_record(&record_path(&path))
     }
 
-    fn entries(&self) -> MutexGuard<'_, Vec<Entry>> {
+    pub(crate) fn entries(&self) -> MutexGuard<'_, Vec<Entry>> {
         self.entries.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -120,7 +122,7 @@ impl Store {
         }
     }
 
-    fn path_of(&self, entry: &Entry) -> PathBuf {
+    pub(crate) fn path_of(&self, entry: &Entry) -> PathBuf {
         self.folder_of(entry.state).join(&entry.file)
     }
 
@@ -240,6 +242,7 @@ impl Store {
             schema: SCHEMA.into(),
             state: State::Imported,
             reasons: headers.severe(),
+            overrides: Vec::new(),
             file: String::new(),
             asset: Asset {
                 uuid: kept.unwrap_or_else(Uuid::now_v7),
@@ -249,7 +252,7 @@ impl Store {
                 file_sha256: checksums.file,
             },
             source: origin,
-            imported_unix_seconds: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs()),
+            imported_unix_seconds: now(),
             not_read_only: None,
             headers,
         }
@@ -257,19 +260,24 @@ impl Store {
 
     /// Gives the file and its record their names. A name that is taken is never used: the next one is `<name> (2)`.
     fn place(&self, mut partial: Partial, record: &mut Record) -> Result<PathBuf, Failure> {
+        record.not_read_only = partial.make_read_only();
+        self.give_name(partial.identifier, record, |path| partial.place(path))
+    }
+
+    /// Finds a free name, and gives it with `place`. `identifier` is the name of the record in the work folder.
+    pub(crate) fn give_name(&self, identifier: Uuid, record: &mut Record, mut place: impl FnMut(&Path) -> std::io::Result<()>) -> Result<PathBuf, Failure> {
         let folder = self.folder_of(record.state);
         make_folder(&folder)?;
-        record.not_read_only = partial.make_read_only();
         let name = safe_name(&record.source.name);
         let (stem, ending) = split_ending(&name);
-        let waiting = self.work.join(format!("{}.{RECORD_ENDING}", partial.identifier));
+        let waiting = self.work.join(format!("{identifier}.{RECORD_ENDING}"));
         for number in 1..=MOST_NAMES {
             record.file = if number == 1 { name.clone() } else { format!("{stem} ({number}){ending}") };
             let path = folder.join(&record.file);
             if path.symlink_metadata().is_ok() || record_path(&path).symlink_metadata().is_ok() {
                 continue;
             }
-            let placed = write_record(&waiting, record).and_then(|()| partial.place(&path));
+            let placed = write_record(&waiting, record).and_then(|()| place(&path));
             match placed {
                 Ok(()) => {
                     // From here the file is in the store. When its record cannot be placed, the next open does it.
@@ -287,6 +295,11 @@ impl Store {
         let _ = std::fs::remove_file(&waiting);
         Err(Failure::Failed(format!("{name}: {MOST_NAMES} files have this name")))
     }
+}
+
+/// Gives the time in seconds since 1970.
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
 }
 
 /// Writes a record and waits until the disk has it.

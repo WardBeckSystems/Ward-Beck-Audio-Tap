@@ -70,6 +70,18 @@ pub struct Origin {
     pub modified_unix_seconds: Option<u64>,
 }
 
+/// A person took a file out of the quarantine. Until there is a ledger (WBSps.ca-Site-building-tools#154) this is the audit
+/// entry: it is only added, never changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Override {
+    pub unix_seconds: u64,
+    /// The person, as the request says it. The Tap has no users, so nobody has checked it.
+    pub by: String,
+    pub why: String,
+    /// The reasons that it was in the quarantine for.
+    pub reasons: Vec<String>,
+}
+
 /// All that is known of the file after the import.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
@@ -78,6 +90,9 @@ pub struct Record {
     /// Why it is in the quarantine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<String>,
+    /// How it came out of the quarantine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overrides: Vec<Override>,
     /// The name in the store.
     pub file: String,
     pub asset: Asset,

@@ -9,7 +9,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 use uuid::Uuid;
-use wbs_ingest::{waves_in, Allowed, Failure, Hooks, Outcome, Record, Source, Store, Upload};
+use wbs_asset_checks::Checks;
+use wbs_ingest::{waves_in, Allowed, Failure, Hooks, Outcome, Permission, Record, Source, Store, Upload};
 
 /// The bytes that an import leaves free on the disk of the store. Why: a recording can go to the same disk.
 const RESERVE_BYTES: u64 = 1 << 30;
@@ -28,6 +29,8 @@ enum Work {
     Files(Vec<PathBuf>),
     Folder(PathBuf),
     Upload(Box<Upload>),
+    /// The name of a file in the quarantine, and who takes it out.
+    Override(String, Permission),
 }
 
 #[derive(Default)]
@@ -91,11 +94,12 @@ impl Desk {
         Desk { allowed, hooks, reserve_bytes, queue: Mutex::default(), wake: Condvar::new(), stores: Mutex::default(), uploads: Mutex::default() }
     }
 
-    /// Makes the desk of the running Tap. The gate checks (WBSps.ca-Site-building-tools#145), the profiling (#146) and the
-    /// catalogue (#140) go into the `Hooks` here.
+    /// Makes the desk of the running Tap, with the gate checks (WBSps.ca-Site-building-tools#145). The profiling (#146) and
+    /// the catalogue (#140) go into the `Hooks` here.
     pub fn from_environment() -> Desk {
         let folders = |name: &str| std::env::var_os(name).map(|list| std::env::split_paths(&list).filter(|folder| !folder.as_os_str().is_empty()).collect()).unwrap_or_default();
-        Desk::new(Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES")), Hooks::default(), RESERVE_BYTES)
+        let hooks = Hooks { gates: vec![Box::new(Checks::default())], ..Hooks::default() };
+        Desk::new(Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES")), hooks, RESERVE_BYTES)
     }
 
     fn allowed(&self) -> Result<&Allowed, String> {
@@ -131,11 +135,12 @@ impl Desk {
         match text(fields, "action")? {
             "import" => self.ask_import(fields),
             "upload" => self.ask_upload(fields),
+            "override" => self.ask_override(fields),
             "stop" => {
                 let number = fields.get("job").filter(|job| !job.is_null()).map(|job| job.as_u64().ok_or("job: the number of a job")).transpose()?;
                 self.stop(number)
             }
-            other => Err(format!("{other}: the actions are import, upload and stop")),
+            other => Err(format!("{other}: the actions are import, upload, override and stop")),
         }
     }
 
@@ -154,12 +159,20 @@ impl Desk {
         let asked: Vec<&PathBuf> = match &work {
             Work::Files(files) => files.iter().collect(),
             Work::Folder(folder) => vec![folder],
-            Work::Upload(_) => vec![],
+            Work::Upload(_) | Work::Override(..) => vec![],
         };
         for path in asked {
             allowed.source(path)?;
         }
         self.add(store, work)
+    }
+
+    /// Takes a file out of the quarantine. Why in the queue: the file is read again first, which can take minutes.
+    fn ask_override(&self, fields: &Map<String, Value>) -> Result<Value, String> {
+        let store = PathBuf::from(text(fields, "store")?);
+        self.allowed()?.store(&store)?;
+        let permission = Permission::new(text(fields, "by")?, text(fields, "why")?)?;
+        self.add(store, Work::Override(text(fields, "file")?.into(), permission))
     }
 
     fn add(&self, store: PathBuf, work: Work) -> Result<Value, String> {
@@ -302,6 +315,11 @@ impl Desk {
                 let control = self.control(number);
                 let outcome = store.and_then(|store| store.import_upload(*upload, &self.hooks, &control));
                 self.note(number, "upload", &outcome);
+            }
+            Work::Override(file, permission) => {
+                self.change(number, |job| job.files = Some(1));
+                let outcome = store.and_then(|store| store.release(&file, &permission, &self.hooks, &self.control(number)));
+                self.note(number, &file, &outcome);
             }
         }
         self.change(number, |job| {

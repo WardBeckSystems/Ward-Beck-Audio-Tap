@@ -1,0 +1,11 @@
+[package]
+name = "wbs-asset-checks"
+description = "The gate checks of ingest: sample rate, start time, frame rate, clock and channel layout of an audio file (WBSps.ca-Site-building-tools #145)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+wbs-ingest.workspace = true

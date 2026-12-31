@@ -4806,6 +4806,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-asset-checks"
+version = "26.12.30"
+dependencies = [
+ "serde_json",
+ "wbs-ingest",
+]
+
+[[package]]
 name = "wbs-audio-profile"
 version = "26.12.30"
 dependencies = [
@@ -5300,6 +5308,7 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+ "wbs-asset-checks",
  "wbs-common",
  "wbs-ingest",
  "wbs-log",

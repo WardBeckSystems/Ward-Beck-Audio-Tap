@@ -22,7 +22,8 @@ impl Place {
             std::fs::create_dir_all(folder.join(part)).unwrap();
         }
         let allowed = Allowed::new(vec![folder.join("card")], vec![folder.join("store")]);
-        Place { desk: Desk::new(allowed, Hooks::default(), 0), folder }
+        let hooks = Hooks { gates: vec![Box::new(wbs_asset_checks::Checks::default())], ..Hooks::default() };
+        Place { desk: Desk::new(allowed, hooks, 0), folder }
     }
 
     fn path(&self, name: &str) -> String {
@@ -140,4 +141,29 @@ fn a_store_that_another_tap_holds_is_told_in_the_job() {
     place.post(import).unwrap();
     place.desk.run_next();
     assert_eq!(place.desk.status()["jobs"][0]["counts"]["imported"], json!(1));
+}
+
+/// A file with a wrong value goes to the quarantine. A person takes it out, and the record says who and why.
+#[test]
+fn a_rejected_file_comes_in_with_an_override() {
+    let place = Place::new();
+    let rate = 47_952u32.to_le_bytes();
+    let mut bytes = wave(1);
+    let at = bytes.windows(4).position(|window| window == 48_000u32.to_le_bytes()).unwrap();
+    bytes[at..at + 4].copy_from_slice(&rate);
+    std::fs::write(place.folder.join("card/slow.wav"), bytes).unwrap();
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    let result = place.desk.status()["jobs"][0]["results"][0].clone();
+    assert_eq!(result["outcome"], json!("quarantined"));
+    assert!(result["reasons"][0].as_str().unwrap().contains("47952 Hz"), "{result}");
+    for (by, why) in [("", "why"), ("Editor", "")] {
+        assert!(place.post(json!({"action": "override", "store": place.path("store"), "file": "slow.wav", "by": by, "why": why})).is_err());
+    }
+    assert!(place.post(json!({"action": "override", "store": "/tmp", "file": "slow.wav", "by": "Editor", "why": "wanted"})).is_err());
+    place.post(json!({"action": "override", "store": place.path("store"), "file": "slow.wav", "by": "Editor", "why": "wanted"})).unwrap();
+    assert!(place.desk.run_next());
+    let result = place.desk.status()["jobs"][0]["results"][0].clone();
+    assert_eq!((&result["outcome"], &result["overrides"][0]["by"], &result["overrides"][0]["why"]), (&json!("imported"), &json!("Editor"), &json!("wanted")));
+    assert!(place.folder.join("store/slow.wav").is_file());
 }
