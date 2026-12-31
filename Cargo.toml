@@ -119,6 +119,8 @@ wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 wbs-is05-writer = { path = "utils/is05-writer" }
 # SCTE 35 splice cues: sections, HLS cue tags, and SCTE 104 requests made into SCTE 35 (tools issue 198)
 wbs-scte35 = { path = "utils/scte35", default-features = false }
+# the loudness and quality control profile of a finished recording (WBSps.ca-Site-building-tools#146)
+wbs-audio-profile = { path = "utils/audio-profile" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)

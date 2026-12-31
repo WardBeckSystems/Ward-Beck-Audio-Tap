@@ -4739,6 +4739,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-audio-profile"
+version = "26.12.30"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "wbs-fault-detectors",
+]
+
+[[package]]
 name = "wbs-bchain"
 version = "26.12.30"
 dependencies = [
