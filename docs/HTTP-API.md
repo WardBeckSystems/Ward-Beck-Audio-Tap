@@ -64,7 +64,7 @@ a press and its release are two; those that came before the journal opened stand
 `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
 the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
 password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
-written.
+written. An address loses its user name, its password and the keys and tokens of its query.
 
 | Route | Method | Gives |
 |---|---|---|
