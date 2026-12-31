@@ -58,7 +58,7 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 
 | Path | Method | What |
 |---|---|---|
-| `/api/import` | GET | `{error, sources, stores: [{store, open, assets}], uploads, jobs}`, the newest job first: `{job, store, state, files, counts, current, results}` |
+| `/api/import` | GET | `{error, sources, stores: [{store, open, assets}], uploads, jobs}`, the newest job first: `{job, store, state, files, counts, current, results}`. `results` has at most 1000 imported files and 1000 others; `counts` has all |
 | `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
 | `/api/import?quarantine=1` | GET | `{quarantine: [{uuid, path, source_name, reasons}], closed}`: every file in the quarantine of the open stores. `closed`: the stores that are not open, whose quarantine is not known |
 | `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |

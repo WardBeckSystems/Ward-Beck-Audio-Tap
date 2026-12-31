@@ -8,8 +8,9 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use wbs_ingest::{Control, Failure, Outcome, State};
 
-/// The most results of good files that one job keeps. Every other result is kept.
-const MOST_GOOD_RESULTS: usize = 1000;
+/// The most results of good files that one job keeps, and the most of all the others. The counts have every file. Why: a card can
+/// have a million files, and the status gives all results each time.
+const MOST_RESULTS: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,7 +70,8 @@ impl Job {
             }
         };
         *count += 1;
-        if self.results.len() < MOST_GOOD_RESULTS || result["outcome"] != json!("imported") {
+        let is_good = |result: &Value| result["outcome"] == json!("imported");
+        if self.results.iter().filter(|kept| is_good(kept) == is_good(&result)).count() < MOST_RESULTS {
             self.results.push(result);
         }
     }

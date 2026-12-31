@@ -190,3 +190,25 @@ fn a_bad_file_goes_to_the_quarantine_with_its_reason_and_all_its_bytes() {
     assert_eq!((store.count(), place.stored()), (0, vec!["Quarantine".to_string()]));
     assert!(matches!(place.import(&store, &place.card().join("cut.wav")), Ok(Outcome::AlreadyThere { state: State::Quarantined, .. })));
 }
+
+/// A file with the name of the quarantine does not stand in the place of the folder.
+#[test]
+fn no_file_takes_the_name_of_the_quarantine() {
+    let place = Place::new();
+    let store = place.store();
+    let good = place.put("quarantine", &riff(&[format(1), chunk(b"data", &audio(1, 300))]));
+    let (record, path) = place.arrive(&store, &good);
+    assert_eq!((record.state, path.file_name().unwrap().to_str()), (State::Imported, Some("quarantine (2)")));
+    let bad = place.put("bad.wav", b"no recording at all");
+    assert_eq!(place.arrive(&store, &bad).0.state, State::Quarantined);
+}
+
+/// The severe findings have a limit, and the first one always counts.
+#[test]
+fn the_findings_of_one_file_have_a_limit() {
+    let mut headers = Headers::default();
+    for kind in [FindingKind::TrailingBytes, FindingKind::NoAudio] {
+        (0..5000).for_each(|number| headers.find(kind, format!("fault {number}")));
+    }
+    assert_eq!((headers.findings.len(), headers.severe().len()), (200, 100));
+}

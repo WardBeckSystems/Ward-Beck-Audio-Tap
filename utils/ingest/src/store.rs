@@ -296,6 +296,10 @@ impl Store {
         for number in 1..=MOST_NAMES {
             record.file = if number == 1 { name.clone() } else { format!("{stem} ({number}){ending}") };
             let path = folder.join(&record.file);
+            // A file with the name of the quarantine would leave no place for the folder. Some disks make no difference between the cases.
+            if record.file.eq_ignore_ascii_case(QUARANTINE_FOLDER) {
+                continue;
+            }
             if path.symlink_metadata().is_ok() || record_path(&path).symlink_metadata().is_ok() {
                 continue;
             }

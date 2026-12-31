@@ -270,3 +270,12 @@ fn a_sound_that_was_kept_outlives_every_memory_of_the_tap() {
     later.open_stores();
     assert_eq!(later.part_of_file(&identifier, 0), Ok(Some(wave(1))));
 }
+
+/// Files that could not be read do not fill the memory, and are counted.
+#[test]
+fn the_results_of_one_job_have_a_limit() {
+    let mut job = crate::job::Job::new(1, PathBuf::from("store"));
+    (0..3000).for_each(|_| job.note("a.wav", &Err(wbs_ingest::Failure::Failed("no such file".into()))));
+    let status = job.json();
+    assert_eq!((status["results"].as_array().unwrap().len(), &status["counts"]["failed"]), (1000, &json!(3000)));
+}

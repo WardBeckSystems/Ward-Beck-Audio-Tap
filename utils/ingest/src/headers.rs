@@ -150,13 +150,13 @@ pub struct Headers {
     pub findings: Vec<Finding>,
 }
 
-/// The most findings that are kept. Why: a file can have a fault in each of its chunks.
+/// The most findings that are kept of the severe ones, and of the others. Why: a file can have a fault in each of its chunks.
 const MOST_FINDINGS: usize = 100;
 
 impl Headers {
     pub(crate) fn find(&mut self, kind: FindingKind, detail: impl Into<String>) {
-        // A severe finding always counts, whatever stands before it.
-        if self.findings.len() < MOST_FINDINGS || kind.is_severe() {
+        // A severe finding always counts, whatever stands before it: they have a number of their own.
+        if self.findings.iter().filter(|finding| finding.kind.is_severe() == kind.is_severe()).count() < MOST_FINDINGS {
             self.findings.push(Finding { kind, detail: detail.into() });
         }
     }
