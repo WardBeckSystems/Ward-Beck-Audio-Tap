@@ -6,6 +6,8 @@
 //! - **Profiling** (#146) and **the catalogue** (#140): a `Follower` is told of each new asset, after the file and its
 //!   record are in the store. It keeps what it makes in its own place, by the UUID (Universally Unique Identifier) or the
 //!   checksum of the audio, so nothing waits for it and the record is written once.
+//! - **Legal holds** (#153): a `Guard` is asked before a file that is in the store or its quarantine is moved. Without one nothing
+//!   is moved.
 //!
 //! The part that makes the `Hooks` (apps/import) takes them in. Each is called on the thread of the import, one at a time.
 
@@ -24,9 +26,17 @@ pub trait Follower: Send + Sync {
     fn arrived(&self, record: &Record, file: &Path);
 }
 
+/// Knows which files are under a legal hold.
+pub trait Guard: Send + Sync {
+    /// Tells whether the file at `path` may be moved. An error is the reason why not; not to know is one too.
+    fn may_move(&self, record: &Record, path: &Path) -> Result<(), String>;
+}
+
 /// The parts that join.
 #[derive(Default)]
 pub struct Hooks {
+    /// None: nobody knows the holds, and every move is refused.
+    pub guard: Option<Box<dyn Guard>>,
     pub gates: Vec<Box<dyn Gate>>,
     pub followers: Vec<Box<dyn Follower>>,
 }

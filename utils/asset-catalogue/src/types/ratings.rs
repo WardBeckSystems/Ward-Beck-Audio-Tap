@@ -12,6 +12,7 @@
 use super::people::Party;
 use super::rights::{check_terms, flag, load_terms, region_to_xml, regions_from_xml, save_terms, TYPE_ATTRIBUTES};
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, PARTY, TERM, TEXT};
 use crate::shared::{check_link, check_optional, check_text, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, elements_at, tell_others, text_of, Element};
 use roxmltree::Node;
@@ -123,8 +124,16 @@ fn one_text(node: Node, name: &'static str, not_read: &mut Vec<String>) -> Optio
 impl Entry for Rating {
     const NAME: &'static str = "ratings";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("values").with(TEXT), descriptive("link"),
+        descriptive("scale").with(&[descriptive("minimum"), descriptive("maximum")]), descriptive("provider").with(PARTY),
+        descriptive("type").with(TERM), descriptive("format").with(TERM), descriptive("system"), descriptive("environment"),
+        descriptive("reason"), descriptive("logo"), descriptive("not_rated"), descriptive("adult_content"),
+        descriptive("regions").with(TERM), descriptive("exclusion_regions").with(TERM),
+    ];
     const ELEMENTS: &'static [&'static str] = &["rating", "audienceRating"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/ratings/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&["score", "audience"]);
 
     fn check(&self) -> Result<(), String> {
         let is_empty = self.values.is_empty() && self.link.is_none();

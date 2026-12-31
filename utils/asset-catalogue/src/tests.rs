@@ -3,9 +3,12 @@
 //! helpers of all of them: a folder that goes away, and WAVE files as SPROCKETS writes them.
 
 mod database;
+pub(crate) mod every_field;
 mod every_type;
 pub(crate) mod exchange;
 mod files;
+mod propagation;
+mod tiers;
 
 use crate::{Edit, Search, Store};
 use serde_json::{json, Value};
@@ -101,4 +104,15 @@ pub(crate) fn operator() -> Edit {
 /// Gives the values of one data type of an asset, as the store gives it.
 pub(crate) fn values_of(asset: &Value, data_type: &str) -> Vec<Value> {
     asset["entries"][data_type].as_array().unwrap().iter().map(|entry| entry["value"].clone()).collect()
+}
+
+/// Gives the edit of a person who asked for a privileged action, with the role that has every tier.
+pub(crate) fn privileged(kind: &str) -> Edit {
+    let privilege = crate::Roles::delivered().privilege("this-computer-with-token", Some("page of the test".into()), "a test").unwrap();
+    Edit { source: crate::Source::of(kind), authority: crate::Authority::Privileged(privilege), revision: None }
+}
+
+/// Says who asks for a hold or another state, and why.
+pub(crate) fn declared(why: &str) -> crate::Declaration {
+    crate::Declaration { by: "A. Person".into(), why: why.into() }
 }

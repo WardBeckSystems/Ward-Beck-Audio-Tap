@@ -13,10 +13,10 @@ use std::sync::atomic::AtomicU64;
 const LONGEST: Duration = Duration::from_secs(120);
 
 /// A folder that goes away at the end of its test, with a folder for recordings and one for the cache.
-struct Place(PathBuf);
+pub(crate) struct Place(pub(crate) PathBuf);
 
 impl Place {
-    fn new() -> Place {
+    pub(crate) fn new() -> Place {
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let folder = std::env::temp_dir().join(format!("wbs-audio-proxies-{}-{}", std::process::id(), NUMBER.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&folder);
@@ -24,20 +24,20 @@ impl Place {
         Place(folder)
     }
 
-    fn take(&self, name: &str) -> PathBuf {
+    pub(crate) fn take(&self, name: &str) -> PathBuf {
         self.0.join("recordings").join(name)
     }
 
-    fn settings(&self) -> Settings {
-        Settings { folder: self.0.join("cache/proxies"), size_limit: 1 << 40, free_space: 0, bit_rate: 64_000 }
+    pub(crate) fn settings(&self) -> Settings {
+        Settings { folder: self.0.join("cache/proxies"), size_limit: 1 << 40, free_space: 0, bit_rate: 64_000, expire_days: Some(365) }
     }
 
-    fn proxies(&self) -> Proxies {
-        Proxies::new(self.settings(), Box::new(|_| Vec::new()))
+    pub(crate) fn proxies(&self) -> Proxies {
+        Proxies::new(self.settings(), Box::new(|_| Vec::new()), all_free())
     }
 
     /// The folder of a recording in the cache.
-    fn cached(&self, identifier: Uuid) -> PathBuf {
+    pub(crate) fn cached(&self, identifier: Uuid) -> PathBuf {
         let entries = std::fs::read_dir(self.settings().folder).unwrap().flatten();
         entries.map(|entry| entry.path()).find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&identifier.to_string())).expect("a folder in the cache")
     }
@@ -49,10 +49,15 @@ impl Drop for Place {
     }
 }
 
-const STEREO: Format = Format { sample: SampleFormat::Integer24, channels: 2, sample_rate: 48_000 };
+/// A guard that knows of no hold.
+pub(crate) fn all_free() -> Guard {
+    Box::new(|identifiers| identifiers.iter().map(|identifier| (*identifier, Ok(()))).collect())
+}
+
+pub(crate) const STEREO: Format = Format { sample: SampleFormat::Integer24, channels: 2, sample_rate: 48_000 };
 
 /// Gives bytes with no pattern, always the same ones for a seed. As floats they are within full scale.
-fn noise(format: Format, frames: usize, mut seed: u32) -> Vec<u8> {
+pub(crate) fn noise(format: Format, frames: usize, mut seed: u32) -> Vec<u8> {
     let mut audio = Vec::with_capacity(frames * format.frame_size());
     for number in 0..frames * format.channels {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -99,7 +104,7 @@ fn wave_file(format: Format, identifier: Uuid, checksum: Option<&str>, audio: &[
 }
 
 /// Writes a finished recording and gives its UUID (Universally Unique Identifier).
-fn record(path: &Path, format: Format, audio: &[u8]) -> Uuid {
+pub(crate) fn record(path: &Path, format: Format, audio: &[u8]) -> Uuid {
     static NUMBER: AtomicU64 = AtomicU64::new(1);
     let identifier = Uuid::from_u64_pair(0x0192_0000_0000_7000, 0x8000_0000_0000_0000 | NUMBER.fetch_add(1, Ordering::Relaxed));
     write_take(path, format, identifier, audio);
@@ -112,7 +117,7 @@ fn write_take(path: &Path, format: Format, identifier: Uuid, audio: &[u8]) {
 }
 
 /// Asks for the proxies of a file and waits for them.
-fn made(proxies: &Proxies, path: &Path) -> Value {
+pub(crate) fn made(proxies: &Proxies, path: &Path) -> Value {
     let Answer::Ready(state) = proxies.make(None, Some(path)) else { panic!("the recording was refused") };
     assert!(proxies.wait(LONGEST));
     proxies.state_of(state["uuid"].as_str().unwrap().parse().unwrap()).unwrap()
@@ -389,7 +394,7 @@ fn a_moved_recording_keeps_its_proxies_and_a_lost_one_has_none() {
     let (path, moved) = (place.take("first.wav"), place.take("second.wav"));
     let identifier = record(&path, STEREO, &noise(STEREO, 3_000, 1));
     made(&place.proxies(), &path);
-    let lookup = |path: PathBuf| Proxies::new(place.settings(), Box::new(move |_| vec![path.clone()]));
+    let lookup = |path: PathBuf| Proxies::new(place.settings(), Box::new(move |_| vec![path.clone()]), all_free());
     // Another start of the Tap: the cache knows where the recording was.
     assert!(matches!(place.proxies().picture(identifier), Answer::Ready(_)));
     std::fs::rename(&path, &moved).unwrap();
@@ -413,7 +418,7 @@ fn the_source_is_only_read_and_the_cache_is_not_beside_it() {
     assert_eq!(made(&place.proxies(), &path)["state"], "ready");
     for folder in [place.0.join("recordings"), place.0.join("recordings/cache"), place.0.clone()] {
         std::fs::create_dir_all(&folder).unwrap();
-        let proxies = Proxies::new(Settings { folder: folder.clone(), ..place.settings() }, Box::new(|_| Vec::new()));
+        let proxies = Proxies::new(Settings { folder: folder.clone(), ..place.settings() }, Box::new(|_| Vec::new()), all_free());
         let state = made(&proxies, &path);
         assert!(state["reason"].as_str().unwrap().contains("choose another folder"), "{}: {state}", folder.display());
         let _ = std::fs::remove_dir(place.0.join("recordings/cache"));
@@ -461,7 +466,7 @@ fn the_size_limit_deletes_what_was_not_used_for_the_longest_time_and_nothing_els
     let place = Place::new();
     // Each takes about 100 kilobytes, and some 170 more must be free before the work.
     let settings = Settings { size_limit: 500_000, ..place.settings() };
-    let proxies = Proxies::new(settings.clone(), Box::new(|_| Vec::new()));
+    let proxies = Proxies::new(settings.clone(), Box::new(|_| Vec::new()), all_free());
     std::fs::create_dir_all(settings.folder.join("my own folder")).unwrap();
     std::fs::write(settings.folder.join("my own folder/song.wav"), "keep").unwrap();
     let mut identifiers = Vec::new();
@@ -479,7 +484,7 @@ fn the_size_limit_deletes_what_was_not_used_for_the_longest_time_and_nothing_els
     assert!(kept.contains(&identifiers[0]) && kept.contains(&identifiers[9]) && !kept.contains(&identifiers[1]), "{kept:?}");
     // One that can never fit is refused, and what is there stays.
     let before = proxies.0.cache.contents().len();
-    let small = Proxies::new(Settings { size_limit: 30_000, ..settings.clone() }, Box::new(|_| Vec::new()));
+    let small = Proxies::new(Settings { size_limit: 30_000, ..settings.clone() }, Box::new(|_| Vec::new()), all_free());
     let path = place.take("large.wav");
     record(&path, STEREO, &noise(STEREO, 1_000, 1));
     assert!(made(&small, &path)["reason"].as_str().unwrap().contains("size limit"));
@@ -492,7 +497,7 @@ fn the_size_limit_deletes_what_was_not_used_for_the_longest_time_and_nothing_els
 #[test]
 fn a_disk_that_is_almost_full_is_left_alone() {
     let place = Place::new();
-    let proxies = Proxies::new(Settings { free_space: u64::MAX / 2, ..place.settings() }, Box::new(|_| Vec::new()));
+    let proxies = Proxies::new(Settings { free_space: u64::MAX / 2, ..place.settings() }, Box::new(|_| Vec::new()), all_free());
     let path = place.take("take.wav");
     record(&path, STEREO, &noise(STEREO, 1_000, 1));
     let state = made(&proxies, &path);
@@ -511,7 +516,7 @@ fn a_disk_that_fills_up_while_the_proxy_is_written_leaves_the_peaks() {
     let folder = place.cached(identifier);
     std::os::unix::fs::symlink("/dev/full", folder.join("listening.opus.unfinished")).unwrap();
     // Another bit rate, so that the listening proxy is made again.
-    let proxies = Proxies::new(Settings { bit_rate: 96_000, ..place.settings() }, Box::new(|_| Vec::new()));
+    let proxies = Proxies::new(Settings { bit_rate: 96_000, ..place.settings() }, Box::new(|_| Vec::new()), all_free());
     let state = made(&proxies, &path);
     assert!(state["reason"].as_str().unwrap().contains("No space left"), "{state}");
     assert!(!folder.join("listening.opus.unfinished").exists());
@@ -527,7 +532,7 @@ fn a_disk_that_fills_up_while_the_proxy_is_written_leaves_the_peaks() {
 fn a_real_full_disk_stops_one_job_and_no_other() {
     let place = Place::new();
     let disk = PathBuf::from(std::env::var("SMALL_DISK").expect("SMALL_DISK is a folder on a small disk"));
-    let proxies = Proxies::new(Settings { folder: disk.join("proxies"), ..place.settings() }, Box::new(|_| Vec::new()));
+    let proxies = Proxies::new(Settings { folder: disk.join("proxies"), ..place.settings() }, Box::new(|_| Vec::new()), all_free());
     let (large, small) = (place.take("large.wav"), place.take("small.wav"));
     record(&large, STEREO, &noise(STEREO, 48_000 * 60 * 5, 1));
     record(&small, STEREO, &noise(STEREO, 4_800, 1));
@@ -556,7 +561,7 @@ fn a_cancelled_job_leaves_nothing_and_is_not_started_by_a_question() {
     // Between two blocks: the job sees it at its first block.
     let progress = Progress::default();
     progress.cancelled.store(true, Ordering::Relaxed);
-    let job = work::Job { cache: &proxies.0.cache, settings: &proxies.0.settings, progress: &progress };
+    let job = work::Job { cache: &proxies.0.cache, settings: &proxies.0.settings, progress: &progress, guard: &proxies.0.guard, is_read: &|_| false };
     assert_eq!(job.run(&path).unwrap_err(), Trouble::Cancelled);
     assert_eq!(std::fs::read_dir(place.settings().folder).unwrap().count(), 0);
     // While it waits for its turn: a job that never ends stands before it.

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -294,12 +294,18 @@ impl Queue {
         self.save();
     }
 
-    fn state_of(&self, recording: &Recording) -> &'static str {
-        if self.running.as_ref() == Some(&recording.path) {
+    /// Gives the paths that wait, and those that failed.
+    fn paths(&self) -> [HashSet<&Path>; 2] {
+        [self.saved.waiting.iter().map(|job| job.path.as_path()).collect(), self.saved.failed.iter().map(|failed| failed.path.as_path()).collect()]
+    }
+
+    fn state_of(&self, recording: &Recording, [waiting, failed]: &[HashSet<&Path>; 2]) -> &'static str {
+        let path = recording.path.as_path();
+        if self.running.as_deref() == Some(path) {
             "measuring"
-        } else if self.waits(&recording.path) {
+        } else if waiting.contains(path) {
             "waiting"
-        } else if self.failure(&recording.path).is_some() {
+        } else if failed.contains(path) {
             "failed"
         } else if recording.is_measured {
             "measured"
@@ -313,8 +319,9 @@ impl Queue {
     /// Gives the state in numbers, with no path in it: every control protocol reads it.
     pub fn status(&self) -> Value {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        let paths = self.paths();
         for recording in self.known.values() {
-            *counts.entry(self.state_of(recording)).or_default() += 1;
+            *counts.entry(self.state_of(recording, &paths)).or_default() += 1;
         }
         let count = |state: &str| counts.get(state).copied().unwrap_or(0);
         let is_running = self.running.is_some();
@@ -344,8 +351,9 @@ impl Queue {
 
     /// Gives each file of the recording `asset`. None: it is in no known folder.
     pub fn files_of(&self, asset: Uuid) -> Option<Value> {
+        let paths = self.paths();
         let of_asset = self.known.values().filter(|recording| recording.asset == Some(asset));
-        let files: Vec<Value> = of_asset.map(|recording| json!({"path": recording.path, "state": self.state_of(recording), "reason": self.failure(&recording.path).map(|failed| &failed.reason)})).collect();
+        let files: Vec<Value> = of_asset.map(|recording| json!({"path": recording.path, "state": self.state_of(recording, &paths), "reason": self.failure(&recording.path).map(|failed| &failed.reason)})).collect();
         (!files.is_empty()).then(|| json!({"files": files}))
     }
 }

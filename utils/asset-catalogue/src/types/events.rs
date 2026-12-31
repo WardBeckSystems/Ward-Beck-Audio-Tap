@@ -7,6 +7,7 @@
 //! (timeline.rs).
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, PARTY, POSITION, TERM, TEXT};
 use crate::shared::{check_link, check_optional, is_date, read_link, LanguageText, Term};
 use crate::timeline::{self, Position};
 use crate::types::people::Party;
@@ -76,6 +77,11 @@ impl Event {
 impl Entry for Event {
     const NAME: &'static str = "events";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("type").with(TERM), descriptive("names").with(TEXT),
+        descriptive("descriptions").with(TEXT), descriptive("identifier"), descriptive("start_date"), descriptive("end_date"),
+        descriptive("note"), descriptive("position").with(POSITION), descriptive("agent").with(PARTY),
+    ];
     /// `part` too: an event at a position is in one.
     const ELEMENTS: &'static [&'static str] = &["event", "action", "part"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/events/1.sql")];

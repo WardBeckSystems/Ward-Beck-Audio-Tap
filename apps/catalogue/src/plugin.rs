@@ -32,9 +32,10 @@ impl Plugin for CataloguePlugin {
         "catalogue"
     }
 
-    /// Starts the thread of the write-back queue.
+    /// Starts the thread of the write-back queue and the one that looks at the held files.
     fn start(&self) {
         wbs_common::spawn_named("catalogue-queue", crate::queue::run);
+        wbs_common::spawn_named("catalogue-holds", crate::holds::run);
     }
 
     /// Answers GET /api/catalogue and the routes below it.

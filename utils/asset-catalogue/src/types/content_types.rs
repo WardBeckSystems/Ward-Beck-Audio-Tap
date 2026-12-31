@@ -10,6 +10,7 @@
 //! is the one place that says so.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{Passing, descriptive, Field, TERM};
 use crate::shared::{check_optional, LanguageText, Term};
 use crate::xml::{attribute_of, is_ebucore, tell_others, Element};
 use roxmltree::Node;
@@ -59,8 +60,13 @@ fn kinds_in<'node, 'input>(parent: Node<'node, 'input>) -> Vec<Node<'node, 'inpu
 impl Entry for ContentType {
     const NAME: &'static str = "types";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("kind"), descriptive("term").with(TERM), descriptive("level"), descriptive("system").with(TERM),
+        descriptive("reason"), descriptive("note").passing(Passing::OwnStays),
+    ];
     const ELEMENTS: &'static [&'static str] = &["type"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/types/1.sql")];
+    const INHERITED: Option<&'static [&'static str]> = Some(&KINDS);
 
     fn check(&self) -> Result<(), String> {
         let kind = self.kind.as_str();

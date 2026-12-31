@@ -59,6 +59,9 @@ data_types! {
     text_lines::TextLine,
     // #193 artefact, costume, food, animal and the stage properties
     equipment::Equipment,
+    // #153 the states of an asset, and the legal holds (not in EBUCore)
+    lifecycle::LifecycleChange,
+    holds::HoldEvent,
     // #151 tempo and key
     music::Music,
     // #194 the Ward-Beck extensions

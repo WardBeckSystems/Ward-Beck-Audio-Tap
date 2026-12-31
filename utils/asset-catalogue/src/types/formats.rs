@@ -9,6 +9,7 @@
 //! types/mod.rs and makes that element; the other two put their part into it.
 
 use crate::entry::{Entry, EntryRow, FileFacts, Tier};
+use crate::fields::{technical, Field, TERM};
 use crate::shared::{check_link, check_optional, check_text, LanguageText, Term};
 use crate::xml::{attribute_of, children_named, is_ebucore, tell_others, text_of, Element};
 use roxmltree::Node;
@@ -318,9 +319,23 @@ fn only_child<'node, 'input: 'node>(node: Node<'node, 'input>, name: &'static st
     first
 }
 
+const ATTRIBUTE: &[Field] = &[technical("name"), technical("value"), technical("unit")];
+const EDIT_UNITS: &[Field] = &[technical("units"), technical("rate")];
+const AUDIO: &[Field] = &[
+    technical("name"), technical("encoding").with(TERM), technical("track_configuration").with(TERM), technical("sampling_rate"), technical("sample_size"),
+    technical("sample_type"), technical("bit_rate"), technical("bit_rate_mode"), technical("channels"), technical("attributes").with(ATTRIBUTE),
+];
+
 impl Entry for TechnicalFormat {
     const NAME: &'static str = "formats";
     const TIER: Tier = Tier::Technical;
+    const FIELDS: &'static [Field] = &[
+        technical("format_id"), technical("name"), technical("type").with(TERM),
+        technical("container").with(&[technical("name"), technical("encoding").with(TERM), technical("attributes").with(ATTRIBUTE)]),
+        technical("audio").with(AUDIO), technical("file_size"), technical("mime_type"),
+        technical("locators").with(&[technical("address"), technical("type").with(TERM)]), technical("start").with(EDIT_UNITS),
+        technical("duration").with(EDIT_UNITS),
+    ];
     const ELEMENTS: &'static [&'static str] = &["format"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/formats/1.sql")];
 

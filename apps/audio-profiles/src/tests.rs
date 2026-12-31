@@ -147,7 +147,7 @@ fn a_finished_recording_is_measured_one_time_and_not_changed() {
     assert_eq!(work(&tap), 1);
     assert_eq!((&status(&tap)["state"], &status(&tap)["measured"]), (&json!("idle"), &json!(1)));
     assert!((std::fs::read(&path).unwrap(), path.metadata().unwrap().modified().unwrap()) == before, "the recording is not changed");
-    // What MATCH of the recording player reads: about -20 LUFS for this tone in both channels.
+    // What MATCH of the recording player reads: about -20 LUFS (Loudness Units relative to Full Scale) for this tone in both channels.
     let levels = read_profile(&place.profiles(), &checksum).unwrap().unwrap().stereo_levels(&checksum).unwrap();
     assert!((levels.loudness + 20.0).abs() < 0.2 && (levels.true_peak + 20.0).abs() < 0.1, "{levels:?}");
 

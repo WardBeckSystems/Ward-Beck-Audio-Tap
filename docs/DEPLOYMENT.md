@@ -366,7 +366,9 @@ receiver from it.
 | `WBS_AVPLAYER_LOOP_BYTES` | `1500000000` | The most bytes of pictures the A/V LOOP PLAYER holds in memory. |
 | `WBS_LIKENESS_TRIAL` | off | `1` turns on the trial of the search by likeness (`/api/catalogue/alike`). Its numbers are in `likeness.jsonl` beside the log; it can be deleted at any time. |
 | `WBS_PROXY_CACHE_DIR` | `~/.cache/ward-beck-audio-tap/proxies` | The cache of peak files, pictures and listening proxies of recordings. It can be deleted at any time. Not in a folder with recordings. |
-| `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. |
+| `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. When it is full, it takes no new proxies, unless `WBS_PROXY_EXPIRE_DAYS` is set. |
+| `WBS_PROXY_EXPIRE_DAYS` | none | Nothing goes out of that cache by itself. A number of days: what was not used for so long goes, and what was not used for the longest time makes room for new proxies. Never what is under a legal hold. |
+| `WBS_HOLD_LIFTED_BY` | none | The names of the persons who may lift a legal hold, with commas between them. Without it nobody may. Everybody may place one. A name is what somebody types, and no proof: the Tap has no users. |
 | `WBS_PROXY_FREE_BYTES` | `2000000000` | The free space it leaves on its disk (not checked on Windows). |
 | `WBS_PROXY_BIT_RATE` | `64000` | The bit rate of the listening proxy (Opus), 6000 to 510000. |
 | `WBS_LOOPS_DIR` | `~/Music/Loops` | The LOOP PLAYER library: the loop files, each with its stems. |

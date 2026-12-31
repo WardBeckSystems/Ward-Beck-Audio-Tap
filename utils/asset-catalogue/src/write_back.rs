@@ -71,10 +71,10 @@ pub(crate) fn queue_all(transaction: &Transaction) -> Result<()> {
 }
 
 /// Checks that this worker still has the job, and that the asset may still be written.
-fn check_claim(transaction: &Transaction, job: &Job) -> Result<()> {
+pub(crate) fn check_claim(transaction: &Transaction, job: &Job) -> Result<()> {
     let sql = "SELECT role FROM write_back JOIN asset_file USING (path) JOIN asset ON uuid = asset_uuid WHERE path = ?1 AND state = 'running' AND claim = ?2";
     match transaction.query_row(sql, (&job.path, &job.claim), |row| row.get::<_, String>(0)).optional()?.as_deref() {
-        Some("export") => Ok(()),
+        Some("export") => crate::holds::check_write(transaction, &job.asset),
         Some(_) => refused("the asset is archived"),
         None => Err(Error::Conflict("the asset changed while the file was written; it is in the queue again".into())),
     }
@@ -242,6 +242,8 @@ impl Store {
 
     /// Makes the new file and puts it in the place of the old one.
     pub(crate) fn write_file(&self, job: &Job) -> Result<()> {
+        // Asked before the copy is made, and again in the transaction of the rename.
+        self.read(|transaction| crate::holds::check_write(transaction, &job.asset))?;
         let path = Path::new(&job.path);
         let before = state_of(path)?;
         let file = check_file(path, &job.asset)?;

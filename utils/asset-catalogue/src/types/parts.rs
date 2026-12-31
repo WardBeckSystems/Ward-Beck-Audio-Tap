@@ -9,6 +9,7 @@
 //! EBUCore lets a part have all that an asset has. Only its titles and the UUID of its clip are kept; an import tells the rest.
 
 use crate::entry::{Entry, EntryRow, Tier};
+use crate::fields::{descriptive, Field, POSITION, TERM, TEXT};
 use crate::shared::{check_optional, LanguageText, Term};
 use crate::timeline::{self, duration_of, Position, Time};
 use crate::types::relations::AssetUuid;
@@ -53,6 +54,11 @@ fn number(node: Node, name: &str) -> Result<Option<i64>, String> {
 impl Entry for Part {
     const NAME: &'static str = "parts";
     const TIER: Tier = Tier::Descriptive;
+    const FIELDS: &'static [Field] = &[
+        descriptive("position").with(POSITION), descriptive("name"), descriptive("definition"), descriptive("type").with(TERM),
+        descriptive("titles").with(TEXT), descriptive("clip"), descriptive("identifier"), descriptive("number"),
+        descriptive("total_number"),
+    ];
     const ELEMENTS: &'static [&'static str] = &["part"];
     const MIGRATIONS: &'static [&'static str] = &[include_str!("../../migrations/parts/1.sql")];
 

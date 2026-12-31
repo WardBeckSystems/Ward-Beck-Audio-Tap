@@ -2,7 +2,7 @@
 //! The tests of the parts (WardBeckSystems/WBSps.ca-Site-building-tools#191).
 
 use super::*;
-use crate::tests::{check_schema, found, operator, Folder, EXPORT, TAKE};
+use crate::tests::{check_schema, found, operator, privileged, Folder, EXPORT, TAKE};
 use serde_json::{json, Value};
 
 const CLIP: &str = "019b7212-0000-7000-8000-000000000031";
@@ -51,16 +51,16 @@ fn every_part_goes_through_a_document() {
     store.register_asset(TAKE).unwrap();
     store.register_asset(EXPORT).unwrap();
     for part in all() {
-        store.add(TAKE, "parts", &part, &operator()).unwrap();
+        store.add(TAKE, "parts", &part, &privileged("operator")).unwrap();
     }
     // An event at a position is in a part of the document, and is no part of the asset.
-    store.add(TAKE, "events", &json!({"kind": "event", "type": {"label": "cue"}, "position": {"sample": 7, "sample_rate": 48_000, "timecode": {"value": "10:00:00:00"}}}), &operator()).unwrap();
+    store.add(TAKE, "events", &json!({"kind": "event", "type": {"label": "cue"}, "position": {"sample": 7, "sample_rate": 48_000, "timecode": {"value": "10:00:00:00"}}}), &privileged("operator")).unwrap();
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);
-    let (imported, asset) = store.import_ebucore(EXPORT, &document, &operator()).unwrap();
+    let (imported, asset) = store.import_ebucore(EXPORT, &document, &privileged("import")).unwrap();
     assert_eq!((parts(&asset), asset["entries"]["events"].as_array().unwrap().len()), (all().to_vec(), 1));
     assert!(imported.not_read.is_empty(), "{imported:?}");
-    assert_eq!(store.import_ebucore(TAKE, &document, &operator()).unwrap().0.added, 0);
+    assert_eq!(store.import_ebucore(TAKE, &document, &privileged("import")).unwrap().0.added, 0);
     for words in ["premiere partie", "marker", "cue 12", "until", CLIP] {
         assert_eq!(found(&store, words).len(), 2, "{words}");
     }
