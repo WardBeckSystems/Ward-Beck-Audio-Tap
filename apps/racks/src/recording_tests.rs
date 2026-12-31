@@ -104,6 +104,11 @@ impl Rack {
         lock(&self.module).insert.dsp.set(settings.as_object().expect("an object")).expect("good settings");
     }
 
+    /// Sets the sidechain equaliser of the module.
+    pub(super) fn set_sidechain(&mut self, sidechain: Value) {
+        lock(&self.module).sidechain.take(&sidechain).expect("a good sidechain");
+    }
+
     /// Moves the clock one step on, and writes each source.
     pub(super) fn feed(&mut self) {
         TestClock::advance(STEP);

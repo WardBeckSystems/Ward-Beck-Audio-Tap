@@ -328,7 +328,7 @@ impl<'done> Worker<'done> {
         let keyed = self.key.as_ref().filter(|key| !key.is_let_go()).map_or(&[][..], |key| key.block());
         let mut locked = lock(&self.module);
         let locked = &mut *locked;
-        let keyed = level_key(locked, keyed, channels, key_buffer);
+        let keyed = level_key(locked, frames.rate, keyed, channels, key_buffer);
         if self.key.is_some() || self.opener.source(KEY).is_empty() {
             locked.error.clear();
         }
@@ -352,8 +352,15 @@ impl<'done> Worker<'done> {
 }
 
 /// The KEY level makes the key louder or softer. When the module keys from itself, the key is a copy of the program.
-fn level_key<'key>(module: &crate::Module, keyed: &'key [Vec<f32>], program: &[Vec<f32>], buffer: &'key mut Buffers<f32>) -> &'key [Vec<f32>] {
-    if module.key_decibels == 0.0 || !module.insert.dsp.keyed() {
+/// With the sidechain equaliser IN, the key also goes through its bands (sidechain.rs).
+fn level_key<'key>(module: &mut crate::Module, rate: u32, keyed: &'key [Vec<f32>], program: &[Vec<f32>], buffer: &'key mut Buffers<f32>) -> &'key [Vec<f32>] {
+    if !module.insert.dsp.keyed() {
+        return keyed;
+    }
+    if module.sidechain.setting.on {
+        return module.sidechain.feed(rate, module.key_decibels, keyed, program, buffer);
+    }
+    if module.key_decibels == 0.0 {
         return keyed;
     }
     let gain = 10f32.powf(module.key_decibels / 20.0);

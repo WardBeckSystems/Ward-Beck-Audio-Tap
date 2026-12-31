@@ -19,6 +19,7 @@ fn answer_under_the_lock(module: &Module, id: &str) -> Value {
     json!({
         "id": id, "module": module.insert.module, "video": module.video, "on": module.insert.on, "source": module.source, "source_label": module.source_label,
         "keyed": module.insert.dsp.keyed(), "key": module.key, "key_label": module.key_label, "key_dbfs": decibels_of(&module.key_peak), "key_db": module.key_decibels,
+        "sidechain": module.insert.dsp.keyed().then_some(module.sidechain.setting),
         "channels": module.channels, "rate": module.rate, "settings": module.insert.dsp.settings(), "meters": meters,
         "out_flow": module.out.as_ref().map(|flow| flow.flow_id.clone()), "out_label": module.out.as_ref().map(|flow| flow.label.clone()),
         "in_dbfs": decibels_of(&module.in_peak), "out_dbfs": decibels_of(&module.out_peak), "error": module.error,

@@ -28,6 +28,7 @@
 //! This file holds the modules' state and the API (Application Programming Interface). Other files:
 //! - worker.rs: the audio thread of each module.
 //! - store.rs: the settings in racks.json.
+//! - sidechain.rs: the two filter bands before the detector of a keyed module.
 //! - gang.rs: the GANGED DELAY's controller.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //! - path.rs: the signal-path step of a module's output (for the SDP (Session Description Protocol)).
@@ -44,6 +45,8 @@
 //! - POST /api/racks {id, settings: {...}}: change its controls.
 //! - POST /api/racks {id, key: "<flow id>"|""}: the KEY input of a keyed module (the M467). Empty: the module keys
 //!   from itself. This is the default (user, 2026-12-04: "default is itself").
+//! - POST /api/racks {id, sidechain: {on, bands: [{shape, frequency_hz, gain_db, q}, {…}]}}: the sidechain equaliser
+//!   of a keyed module (shape: off, low_cut, low_shelf, bell, high_shelf, high_cut). The detector only.
 //! - POST /api/racks {id, video: {source, cover}}: the picture the M423 delays with its sound (video.rs).
 //!
 //! A rack id is the XTM's: the model, then .2, .3 … for more copies of one model (M466, M466.2 …).
@@ -54,6 +57,7 @@ mod gang;
 mod params;
 mod path;
 mod plugin;
+mod sidechain;
 mod store;
 mod video;
 mod worker;
@@ -160,6 +164,7 @@ struct Module {
     /// The KEY level in decibels: the key (its own program, or the KEY flow) goes up or down by this level before the gate
     /// hears it.
     key_decibels: f32,
+    sidechain: sidechain::Sidechain,
     channels: usize,
     rate: u32,
     out: Option<Arc<MxlFlow>>,
@@ -183,6 +188,7 @@ impl Module {
             key_label: String::new(),
             key_peak: Vec::with_capacity(MAXIMUM_CHANNELS),
             key_decibels: 0.0,
+            sidechain: sidechain::Sidechain::default(),
             channels: 0,
             rate: 0,
             out: None,
@@ -212,6 +218,7 @@ impl Module {
             key_label: self.key_label.clone(),
             key_peak: self.key_peak.clone(),
             key_decibels: self.key_decibels,
+            sidechain: self.sidechain.setting,
             channels: self.channels,
             rate: self.rate,
             out: self.out.as_ref().map(|flow| (flow.flow_id.clone(), flow.label.clone())),
@@ -237,6 +244,7 @@ struct Snapshot {
     key_label: String,
     key_peak: Vec<f32>,
     key_decibels: f32,
+    sidechain: sidechain::Setting,
     channels: usize,
     rate: u32,
     /// The id and the label of the output flow. Why not the flow: the last holder of a flow closes its files.
@@ -265,6 +273,7 @@ impl Snapshot {
         json!({
             "id": id, "module": self.module, "video": self.video, "on": self.on, "source": self.source, "source_label": self.source_label,
             "keyed": self.is_keyed, "key": self.key, "key_label": self.key_label, "key_dbfs": decibels_of(&self.key_peak), "key_db": self.key_decibels,
+            "sidechain": self.is_keyed.then_some(self.sidechain),
             "channels": self.channels, "rate": self.rate, "settings": self.settings, "meters": meters,
             "out_flow": out_flow, "out_label": out_label,
             "in_dbfs": decibels_of(&self.in_peak), "out_dbfs": decibels_of(&self.out_peak), "error": error,
@@ -474,6 +483,7 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         let mut locked = lock(&module);
         locked.insert.dsp.set(settings).map_err(|error| format!("{id}: {error}"))?;
     }
+    sidechain::post(&mut lock(&module), &id, fields)?;
     if let Some(requested) = fields.get("key_db") {
         // The KEY level (user, 2026-12-04: "a KEY level above the ATTEN"): -20 … +20 decibels.
         let level = requested.as_f64().ok_or("key_db must be a number (-20 … +20 dB)")? as f32;
