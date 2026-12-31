@@ -188,7 +188,7 @@ right sample of every file that was made from the recording ([utils/asset-catalo
 | `{"action": "change", "uuid", "note", "text"?, "state"?, "revision"}` | Changes the text or the state |
 | `{"action": "clip", "clip"}` | Gives the notes in a virtual clip, from its record; it keeps nothing |
 
-The caller makes each `identifier`. A note or an answer that is there already is not added again (`known: true`), so it can be sent
+The first three answer `{asset, entry_id, revision, revision_before?, note, known}`. The caller makes each `identifier`. A note or an answer that is there already is not added again (`known: true`), so it can be sent
 again after a lost connection. 409: somebody changed or answered the note since `revision`. 404: no such asset or note. `agent`
 is `{who: "person", names: [{text}], agreed?: true}`: without `agreed` the name goes into no document and no file. The log has no
 text and no name.

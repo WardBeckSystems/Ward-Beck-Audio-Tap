@@ -68,8 +68,11 @@ impl Store {
             let Some(note) = work(transaction, kept.1, kept.2.clone())? else { return Ok(answer(&uuid, &kept, true)) };
             write_again(transaction, &uuid, kept.0, &note)?;
             queue_descendants(transaction, &uuid)?;
-            let kept = find(transaction, &uuid, identifier)?.ok_or_else(|| Error::Storage(format!("{identifier}: the note is gone")))?;
-            Ok(answer(&uuid, &kept, false))
+            let after = find(transaction, &uuid, identifier)?.ok_or_else(|| Error::Storage(format!("{identifier}: the note is gone")))?;
+            let mut given = answer(&uuid, &after, false);
+            // The writer sees that nothing came between, so an edit that they made after this one still holds.
+            given["revision_before"] = json!(kept.1);
+            Ok(given)
         })
     }
 

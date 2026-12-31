@@ -11,6 +11,7 @@
 //!                           {"action": "change", uuid, note: <identifier>, text?, state?, revision}
 //!                           {"action": "clip",   clip}   the notes in a virtual clip, from its record; nothing is kept
 //! ```
+//! Each gives {asset, entry_id, revision, revision_before?, note, known}.
 //! A note or an answer that is there already (the same identifier) is not added again: the answer has `known: true`. 409: somebody
 //! changed the note since `revision`.
 //!
@@ -69,14 +70,18 @@ pub fn check() {
     let act = |body: Value| read(wbs_plugin::route_post(PATH, &body.to_string()));
     let get = |query: &str| read(wbs_plugin::route_get(PATH, query));
 
-    let note = json!({"identifier": "one", "text": "Too loud", "position": {"sample": 48, "sample_rate": 48_000}});
+    // The forms that the page sends (AudioAutomation, web/review-notes.ts).
+    let signed = |identifier: &str, text: &str| json!({"identifier": identifier, "text": text, "written_at": "2026-12-31T08:00:00Z", "agent": {"who": "person", "names": [{"text": "A. Person"}]}});
+    let mut note = signed("one", "Too loud");
+    note["position"] = json!({"sample": 48, "sample_rate": 48_000, "duration_samples": 24});
     assert_eq!(get(&format!("uuid={ASSET}")).0, 404);
     assert_eq!(act(json!({"action": "add", "uuid": ASSET, "note": note})).0, 404);
     crate::store().unwrap().register_asset(ASSET).unwrap();
     let (status, added) = act(json!({"action": "add", "uuid": ASSET, "note": note}));
     assert_eq!((status, &added["known"], &added["note"]["state"]), (200, &json!(false), &json!("open")));
     assert_eq!(act(json!({"action": "add", "uuid": ASSET, "note": note})).1["known"], true);
-    assert_eq!(act(json!({"action": "answer", "uuid": ASSET, "note": "one", "answer": {"identifier": "a", "text": "Lower now"}})).0, 200);
+    let (status, replied) = act(json!({"action": "answer", "uuid": ASSET, "note": "one", "answer": signed("a", "Lower now")}));
+    assert_eq!((status, &replied["revision_before"]), (200, &added["revision"]));
     let close = |revision: &Value| act(json!({"action": "change", "uuid": ASSET, "note": "one", "state": "done", "revision": revision}));
     assert_eq!(close(&added["revision"]).0, 409);
     let (_, notes) = get(&format!("uuid={ASSET}"));
