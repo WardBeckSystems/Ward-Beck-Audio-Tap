@@ -32,11 +32,13 @@ impl Plugin for CataloguePlugin {
         "catalogue"
     }
 
-    /// Starts the threads: the write-back queue, the look at the held files, and the moves between the storage tiers.
+    /// Starts the threads: the write-back queue, the look at the held files, the moves between the storage tiers, and the one
+    /// reading of the classification schemes.
     fn start(&self) {
         wbs_common::spawn_named("catalogue-queue", crate::queue::run);
         wbs_common::spawn_named("catalogue-holds", crate::holds::run);
         wbs_common::spawn_named("catalogue-tiers", crate::tiers::run);
+        wbs_common::spawn_named("catalogue-terms", crate::terms::run);
     }
 
     /// Answers GET /api/catalogue and the routes below it.
@@ -52,6 +54,7 @@ impl Plugin for CataloguePlugin {
             "/api/catalogue/alike" => Some(reply(crate::listener::alike(query))),
             "/api/catalogue/notes" => Some(reply(crate::notes::read(query))),
             "/api/catalogue/adm" => Some(reply(crate::audio_definition_model::read(query))),
+            "/api/catalogue/terms" => Some(reply(crate::terms::read(query))),
             "/api/catalogue/ebucore" => Some(Ok(match crate::ebucore(query) {
                 Ok(document) => Reply::Raw(200, vec![("Content-Type".into(), "application/xml; charset=utf-8".into())], document.into_bytes()),
                 Err(error) => failure(&error),

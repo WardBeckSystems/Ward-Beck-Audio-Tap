@@ -5,6 +5,11 @@ use super::*;
 use wbs_common::guard::Caller;
 use wbs_plugin::reply::Reply;
 
+#[path = "groups_tests.rs"]
+mod groups;
+#[path = "measured_tests.rs"]
+mod measured;
+
 pub(crate) const ASSET: &str = "019b7212-0000-7000-8000-00000000000a";
 
 /// Sends a request to the plugin. Gives the status and the body.
@@ -373,4 +378,8 @@ fn the_routes_register_edit_search_and_export() {
     crate::listener::tests::a_take_is_listened_to_found_and_compared();
     crate::unregistered::tests::what_nobody_registered_is_listed_and_kept();
     crate::trail::tests::every_registration_change_read_and_deletion_is_in_the_ledger();
+    // The last two: the lists are one value for the whole program, and the groups add many entries to the ledger.
+    crate::terms::check();
+    groups::check();
+    measured::check();
 }

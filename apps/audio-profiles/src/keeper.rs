@@ -125,7 +125,12 @@ impl Keeper {
             _ => self.measure(&job.path, stamp, on_record.as_deref(), next),
         };
         let after = if outcome == Outcome::NotStored { After::Trouble } else { After::Next };
+        let measured = job.uuid.filter(|_| matches!(outcome, Outcome::Stored(_)));
         self.queue().finish(&job, stamp, on_record, outcome);
+        // After the lock of the queue is let go: the catalogue can take its time.
+        if let Some(asset) = measured {
+            crate::finished::tell_measured(asset);
+        }
         after
     }
 
