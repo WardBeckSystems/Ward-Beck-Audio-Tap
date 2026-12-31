@@ -4630,6 +4630,7 @@ dependencies = [
  "wbs-transport-stream-sender",
  "wbs-values",
  "wbs-venues",
+ "wbs-virtual-clips",
  "wbs-watermark-app",
  "wbs-webrtc",
  "wbs-x-blackmagic",
@@ -4983,6 +4984,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-music-analysis",
  "wbs-plugin",
  "wbs-plugin-build",
 ]
@@ -5079,10 +5081,9 @@ dependencies = [
  "wbs-common",
  "wbs-hold-gate",
  "wbs-log",
- "wbs-mos",
+ "wbs-music-analysis",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-virtual-clips",
 ]
 
 [[package]]
@@ -5836,6 +5837,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-music-analysis"
+version = "26.12.30"
+dependencies = [
+ "rustfft",
+ "wbs-audio-profile",
+]
+
+[[package]]
 name = "wbs-mxl"
 version = "26.12.22"
 dependencies = [
@@ -5855,6 +5864,7 @@ version = "26.12.30"
 dependencies = [
  "libc",
  "memmap2",
+ "mxl",
  "serde_json",
  "wbs-common",
  "wbs-generators",
@@ -5888,6 +5898,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

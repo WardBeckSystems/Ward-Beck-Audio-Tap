@@ -18,14 +18,22 @@ fn send(method: &str, path: &str, text: &str) -> (u16, String) {
     }
 }
 
-pub(crate) fn get(query: &str) -> (u16, Value) {
-    let (status, body) = send("GET", "/api/catalogue", query);
+pub(crate) fn get_at(path: &str, query: &str) -> (u16, Value) {
+    let (status, body) = send("GET", path, query);
     (status, serde_json::from_str(&body).unwrap())
 }
 
-pub(crate) fn act(body: Value) -> (u16, Value) {
-    let (status, body) = send("POST", "/api/catalogue", &body.to_string());
+pub(crate) fn post_at(path: &str, body: Value) -> (u16, Value) {
+    let (status, body) = send("POST", path, &body.to_string());
     (status, serde_json::from_str(&body).unwrap())
+}
+
+pub(crate) fn get(query: &str) -> (u16, Value) {
+    get_at("/api/catalogue", query)
+}
+
+pub(crate) fn act(body: Value) -> (u16, Value) {
+    post_at("/api/catalogue", body)
 }
 
 /// Checks the plan of the asset, which has no history yet.
@@ -232,4 +240,5 @@ fn the_routes_register_edit_search_and_export() {
     assert!(wbs_plugin::quiet_post("/api/catalogue", "{}"), "the body does not go into the log");
     let log = std::fs::read_to_string(wbs_log::log_path()).unwrap_or_default();
     assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa"), "{log}");
+    crate::listener::tests::a_take_is_listened_to_found_and_compared();
 }

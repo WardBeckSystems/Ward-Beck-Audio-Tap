@@ -309,6 +309,32 @@ What a page needs: the state with a button for each of `may_become`; a sign on e
 `reason`; a form with who and why for each change; the list of holds, with a warning when `files.files`, `files.without_file` or `lost` is not empty;
 the purge list, with the held ones marked and no button that deletes; and for the proxies the dry run before the button that expires.
 
+### Find takes: `/api/catalogue/takes`, `/categories`, `/music`, `/alike`
+
+One question with words, category, tempo, key, code and dates (WBSps.ca-Site-building-tools #151). Each part that is given has
+to fit. The best take is first.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue/takes?words=&category=&tempo=&key=&code=&first_day=&last_day=` | `{count, takes: [{uuid, grade, title, reasons, audition}]}`. `reasons: [{part, grade, text, data_type, entry_id, confidence}]` says why; `text` is `null` when it is private, and `confidence` is a number only for a tempo or a key that was heard in the file. `audition: {uuid, first_sample, last_sample, sample_rate, is_part}` is what to play, the last sample too; `is_part` true: the place on the timeline that has the text. `last_sample` `null`: the length is not known. Also `&tempo_tolerance=<percent>` (3), `&date_kind=created`, `&limit=` (50, at most 200), `&offset=`. An unknown name is refused |
+| `/api/catalogue/categories` | The picker: `{list: {system, version, source, count, languages}, top: [{category, name, count}]}`. `list` is `null` until a list is imported. `&language=fr` |
+| `/api/catalogue/categories?category=<name>` or `?words=<words>` | `{categories: [{code, name, category, subcategory, explanation, value}]}`. Post `value` with `{"action": "add", "data_type": "subjects"}` to give it to an asset |
+| `/api/catalogue/music` | The thread that listens: `{running, waiting, done, failed, last_failure}` |
+| `/api/catalogue/music?uuid=<uuid>` | `{heard: {tempo, key, seconds, is_whole, version, heard_at, failure}}`, or `{heard: null}`. `tempo` is `{beats_per_minute, confidence}` and `key` is `{name, tonic, mode, confidence}`; each is `{unknown: <reason>}` when it is not sure |
+| `/api/catalogue/alike?uuid=<uuid>` | **A trial, off** (404) unless the Tap starts with `WBS_LIKENESS_TRIAL=1`: `{alike: [{uuid, likeness, alike_in, differ_in, audition}]}` |
+
+| POST | Does |
+|---|---|
+| `/api/catalogue/categories` `{"list", "version"?}` | Imports the list of UCS (Universal Category System). `list` is the text of `Soundminer/_categorylist.csv` in the download from https://universalcategorysystem.com/. The list is not in this repository: it names no licence. `{"remove": true}` removes it |
+| `/api/catalogue/music` `{"listen": <uuid>}`, `{"listen_all": true}` or `{"stop": true}` | Listens to a recording, or to all that were not listened to: the first 10 minutes of each, one at a time, at the lowest priority. Nothing is listened to until somebody asks |
+| `/api/catalogue/alike` `{"listen": <uuid>}` or `{"listen_all": true}` | The same for the trial |
+
+- **`words`**: the starts of words. They can be in different texts of the take.
+- **`category`**: a code (`AIRBlow`), a name, or a link. A link finds the terms below it too, and so does a top category of UCS.
+- **`key`**: `F# minor`, `Gbm`, or `F#` for both modes. **`code`**: an identifier or its start; spaces and hyphens do not count.
+- A person declares a tempo or a key with `{"action": "add", "data_type": "music", "value": {"tempo": 120, "key": {"tonic": "F#", "mode": "minor"}}}`.
+  What the Tap heard never replaces it, and the search uses what was heard only where nobody declared a value.
+
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 
 A finished SPROCKETS recording is read-only on the disk, and nothing in the Tap writes to it again (WBSps.ca-Site-building-tools

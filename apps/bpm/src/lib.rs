@@ -18,14 +18,13 @@
 //!
 //! Files:
 //! - lib.rs: the watches, their threads and the snapshot (this file).
-//! - detector.rs: the tempo detector.
+//! - The tempo detector is utils/music-analysis/src/detector.rs: the tempo of a finished file uses it too.
 //! - plugin.rs: the host plugin and /api/bpm.
 
 pub mod plugin;
 pub use plugin::plug;
 
-mod detector;
-pub use detector::{Detector, Reading, WINDOW_SECONDS};
+pub use wbs_music_analysis::detector::{Detector, Reading, WINDOW_SECONDS};
 
 use serde_json::{json, Value};
 use std::collections::VecDeque;

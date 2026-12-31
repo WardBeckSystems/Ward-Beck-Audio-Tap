@@ -57,6 +57,7 @@
 //! - store.rs: router.json.
 //! - loop_tests.rs: the refusal of a loop through a module.
 //! - pass_tests.rs: one pass of the audio loop at a given time: a stalled input, a width change, a restart.
+//! - discovery_tests.rs: what the discovery does with a late answer, a route that is gone and a flow it cannot take.
 //! - stall_tests.rs: the worker thread in real time, with an input that stops.
 //! - plugin.rs: the host plugin, /api/router and the signal-path step.
 //!
@@ -72,13 +73,13 @@ mod discovery;
 mod store;
 mod worker;
 #[cfg(test)]
-mod discovery_tests;
-#[cfg(test)]
 mod stall_tests;
 #[cfg(test)]
 mod loop_tests;
 #[cfg(test)]
 mod pass_tests;
+#[cfg(test)]
+mod discovery_tests;
 #[cfg(test)]
 mod allocation_tests;
 

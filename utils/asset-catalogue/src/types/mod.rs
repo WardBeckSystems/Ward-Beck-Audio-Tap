@@ -62,5 +62,7 @@ data_types! {
     // #153 the states of an asset, and the legal holds (not in EBUCore)
     lifecycle::LifecycleChange,
     holds::HoldEvent,
+    // #151 tempo and key
+    music::Music,
     // #194 the Ward-Beck extensions
 }

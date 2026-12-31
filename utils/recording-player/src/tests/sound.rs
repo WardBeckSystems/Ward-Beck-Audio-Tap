@@ -191,6 +191,27 @@ fn a_stall_of_the_audio_thread_loses_no_sample_of_the_recording() {
     assert_eq!((rig.bank.status().stalls, rig.player(1).late_samples), (2, 0));
 }
 
+/// Each block ends at the present, however long the thread was held up: a ring moves a block that ends long before it.
+#[test]
+fn every_block_ends_at_the_present() {
+    let (_, identifier) = record(2, 200_000);
+    let mut rig = Rig::new();
+    rig.load(1, &Request::recording(identifier));
+    rig.bank.play(&[1]).unwrap();
+    rig.run(10_000);
+    for (held_up, stalls) in [(4_800, 0), (4_801, 1), (9_600, 2), (19_200, 3), (4_000, 3)] {
+        NOW.set(NOW.get() + held_up);
+        rig.audio.pass(NOW.get(), &mut rig.heard);
+        assert!(rig.heard.next.iter().all(|end| *end == NOW.get()), "after {held_up}");
+        assert_eq!(rig.bank.status().stalls, stalls, "after {held_up}");
+        rig.run(3_000);
+    }
+    let heard = rig.take(0);
+    let heard = sounding(&heard);
+    assert_same(heard, &stereo(0..heard.len() as u64));
+    assert_eq!(rig.player(1).late_samples, 0);
+}
+
 #[test]
 fn a_new_load_and_an_unload_end_the_old_sound() {
     let (_, first) = record(2, 100_000);

@@ -364,6 +364,7 @@ receiver from it.
 | `WBS_CARTS_DIR` | `~/Music/Carts` | The cart files. |
 | `WBS_AVPLAYER_DIR` | `~/Videos/Playout` | The media folder of the A/V PLAYER (PLAYOUT). |
 | `WBS_AVPLAYER_LOOP_BYTES` | `1500000000` | The most bytes of pictures the A/V LOOP PLAYER holds in memory. |
+| `WBS_LIKENESS_TRIAL` | off | `1` turns on the trial of the search by likeness (`/api/catalogue/alike`). Its numbers are in `likeness.jsonl` beside the log; it can be deleted at any time. |
 | `WBS_PROXY_CACHE_DIR` | `~/.cache/ward-beck-audio-tap/proxies` | The cache of peak files, pictures and listening proxies of recordings. It can be deleted at any time. Not in a folder with recordings. |
 | `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. When it is full, it takes no new proxies, unless `WBS_PROXY_EXPIRE_DAYS` is set. |
 | `WBS_PROXY_EXPIRE_DAYS` | none | Nothing goes out of that cache by itself. A number of days: what was not used for so long goes, and what was not used for the longest time makes room for new proxies. Never what is under a legal hold. |

@@ -43,6 +43,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("SUB MODULE - core/utils/sdp/src/files.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/aes67/src/remembered.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/as-run/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("apps/catalogue/src/takes.rs", NoRecording, "the imported list of sound categories"),
     ("apps/cbc/src/domain.rs", NoRecording, "a fetched test stream and its flows"),
     ("apps/cbc/src/stack.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/ledger/src/settings.rs", NoRecording, "settings or state of the program: written beside, then renamed"),

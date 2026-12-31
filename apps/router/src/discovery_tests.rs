@@ -1,171 +1,167 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The answers of the discovery that no other test reaches: an input that the router refuses, and an answer that comes after
-//! its question is gone, because the route was taken away or the audio loop let the input go meanwhile
-//! (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+//! The tests of the discovery: an answer that comes late, a route that is taken away, and a flow that the router cannot
+//! take (WardBeckSystems/WBSps.ca-Site-building-tools#132).
 //!
-//! Why a separate file: a late answer needs something to happen while the discovery looks for a flow. The finder of these
-//! tests does it. It finds the registered flows, as the home domain does without a finder, so the other tests of this
-//! program do not notice it.
+//! Why a separate file: they drive the two halves of one look (`questions`, `deliver`) with a change between them. On
+//! the real threads that moment is too short to hit.
 
-use crate::discovery::{Discovery, Wanted, TRY_AGAIN};
+use crate::discovery::{open_input, Discovery, Wanted, TRY_AGAIN};
 use crate::worker::Worker;
-use crate::{Output, Router, DESTINATIONS, SAMPLE_RATE};
-use std::cell::RefCell;
+use crate::{Output, Router, DESTINATIONS, OUTPUTS, SAMPLE_RATE};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use wbs_mxl::{engine, media_now, registered_flows, ExternalFlow, Locate, MxlFlow, ENGINE_DOMAIN_ID};
+use std::time::Instant;
+use wbs_mxl::{engine, media_now, MxlFlow};
 use wbs_rackio::{lock, Reader, MAXIMUM_CHANNELS};
 
-thread_local! {
-    /// What happens at the next look for a flow on this thread.
-    static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
-}
-
-struct Finder;
-
-impl Locate for Finder {
-    fn shared_memory_base_folder(&self) -> String {
-        wbs_common::shared_memory_base()
-    }
-    fn domain_id(&self) -> String {
-        ENGINE_DOMAIN_ID.to_string()
-    }
-    fn flow(&self, flow_id: &str) -> Option<Arc<MxlFlow>> {
-        let found = registered_flows().into_iter().find(|flow| flow.flow_id == flow_id);
-        let meanwhile = MEANWHILE.with(|meanwhile| meanwhile.borrow_mut().take());
-        if let Some(meanwhile) = meanwhile {
-            meanwhile();
-        }
-        found
-    }
-    fn external_flow(&self, _flow_id: &str) -> Option<ExternalFlow> {
-        None
-    }
-    fn scan_all_domains(&self) -> serde_json::Value {
-        serde_json::Value::Null
-    }
-    fn flow_ids(&self) -> Vec<String> {
-        registered_flows().iter().map(|flow| flow.flow_id.clone()).collect()
-    }
-}
-
-/// Makes and lists a flow, in the private folder of this test program.
+/// Makes and registers a flow of this process. It takes the place of one with the same id.
 fn source(flow_id: &str, sample_rate: u32, channel_count: usize) -> Arc<MxlFlow> {
-    let home = engine();
-    assert!(std::path::Path::new(&home.shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
-    let flow = Arc::new(MxlFlow::new(&home.shared_memory_base_folder(), &home.domain_id(), flow_id, flow_id, sample_rate, channel_count, 4800, 256, "generator"));
+    let mxl_engine = engine();
+    assert!(std::path::Path::new(&mxl_engine.shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
+    let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), flow_id, flow_id, sample_rate, channel_count, sample_rate as usize, 256, "generator"));
+    flow.birth();
     wbs_mxl::register_flow(flow.clone());
     flow
 }
 
-/// A discovery that is asked for `flow_id`.
-fn asked_for(flow_id: &str) -> Arc<Discovery> {
-    wbs_mxl::provide_home(Box::new(Finder));
-    let discovery = Arc::new(Discovery::new());
-    lock(&discovery.mail).wanted.push(Wanted { flow_id: flow_id.to_string(), ..Wanted::default() });
+/// A discovery that wants `flow_id`.
+fn wanting(flow_id: &str) -> Discovery {
+    let discovery = Discovery::new();
+    lock(&discovery.mail).wanted.push(Wanted { flow_id: flow_id.into(), ..Wanted::default() });
     discovery
 }
 
-/// Does one look, with `meanwhile` while it looks for the flow. Gives the inputs that it answers (true: opened, false: let
-/// go) and the reasons that it tells, and takes them out of the mailbox.
-fn look(discovery: &Arc<Discovery>, now: Instant, meanwhile: Option<fn(&Discovery)>) -> (Vec<bool>, Vec<String>) {
-    let other = discovery.clone();
-    MEANWHILE.set(meanwhile.map(|meanwhile| Box::new(move || meanwhile(&other)) as Box<dyn FnOnce()>));
-    discovery.look(now, &mut Vec::new());
-    MEANWHILE.set(None);
-    let mut mail = lock(&discovery.mail);
-    let opened = mail.opened.drain(..).map(|(_, reader)| reader.is_some()).collect();
-    (opened, mail.failed.drain(..).map(|(_, why)| why).collect())
+/// Does the first half of a look, then `meanwhile`, then the second half.
+fn look_with(discovery: &Discovery, now: Instant, meanwhile: impl FnOnce(&Discovery)) {
+    let answers = discovery
+        .questions(now, &mut Vec::new())
+        .into_iter()
+        .map(|question| {
+            let answer = open_input(&question.0);
+            (question, answer)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(answers.len(), 1, "one input is due");
+    meanwhile(discovery);
+    discovery.deliver(answers, now);
+}
+
+/// Gives the numbers of (opened, failed) entries in the mailbox.
+fn waiting(discovery: &Discovery) -> (usize, usize) {
+    let mail = lock(&discovery.mail);
+    (mail.opened.len(), mail.failed.len())
 }
 
 #[test]
-fn an_input_of_another_rate_or_too_wide_is_refused_and_told_one_time() {
-    let flow_id = "wbs-discovery-refused";
-    let discovery = asked_for(flow_id);
-    let started = Instant::now();
-    assert_eq!(look(&discovery, started, None), (vec![], vec![format!("{flow_id} not found")]));
-    source(flow_id, 44_100, 2);
-    let refused = (vec![], vec![format!("{flow_id}: 44100 Hz (the router runs at 48 kHz)")]);
-    assert_eq!(look(&discovery, started + TRY_AGAIN / 2, None), (vec![], vec![]), "not due yet");
-    assert_eq!(look(&discovery, started + TRY_AGAIN, None), refused);
-    assert_eq!(look(&discovery, started + 2 * TRY_AGAIN, None), (vec![], vec![]), "the same reason is not told again");
-    source(flow_id, SAMPLE_RATE, MAXIMUM_CHANNELS + 1);
-    assert_eq!(look(&discovery, started + 3 * TRY_AGAIN, None), (vec![], vec![format!("{flow_id}: {} channels", MAXIMUM_CHANNELS + 1)]));
-    assert!(!lock(&discovery.mail).wanted[0].held);
-    source(flow_id, SAMPLE_RATE, MAXIMUM_CHANNELS);
-    assert_eq!(look(&discovery, started + 4 * TRY_AGAIN, None), (vec![true], vec![]));
-    wbs_mxl::unregister_flow(flow_id);
+fn an_answer_for_a_route_that_is_gone_is_dropped() {
+    let _flow = source("wbs-test-discovery-gone", SAMPLE_RATE, 1);
+    for flow_id in ["wbs-test-discovery-gone", "wbs-test-discovery-absent"] {
+        let discovery = wanting(flow_id);
+        look_with(&discovery, Instant::now(), |discovery| lock(&discovery.mail).wanted.clear());
+        assert_eq!(waiting(&discovery), (0, 0), "{flow_id}: no reader and no reason for a route that is gone");
+    }
+    let discovery = wanting("wbs-test-discovery-gone");
+    look_with(&discovery, Instant::now(), |_| {});
+    assert_eq!(waiting(&discovery), (1, 0), "the same answer in time is taken");
 }
 
 #[test]
-fn an_answer_for_a_route_that_was_taken_away_is_dropped() {
-    let flow_id = "wbs-discovery-unrouted";
+fn a_late_answer_does_not_replace_what_the_loop_holds_now() {
+    let flow_id = "wbs-test-discovery-late";
+    let first = source(flow_id, SAMPLE_RATE, 1);
+    // Not held when asked, held when answered.
+    let discovery = wanting(flow_id);
+    look_with(&discovery, Instant::now(), |discovery| lock(&discovery.mail).wanted[0].held = true);
+    assert_eq!(waiting(&discovery), (0, 0), "the loop has a reader already");
+
+    // Held and stalled when asked. The loop lets it go, or holds a newer flow, before the answer.
+    let second = source(flow_id, SAMPLE_RATE, 2);
+    for now_held in [None, Some(second)] {
+        let discovery = wanting(flow_id);
+        {
+            let mut mail = lock(&discovery.mail);
+            let wanted = &mut mail.wanted[0];
+            (wanted.held, wanted.stalled, wanted.own) = (true, true, Some(first.clone()));
+        }
+        look_with(&discovery, Instant::now(), |discovery| {
+            let mut mail = lock(&discovery.mail);
+            let wanted = &mut mail.wanted[0];
+            (wanted.held, wanted.own) = (now_held.is_some(), now_held.clone());
+        });
+        assert_eq!(waiting(&discovery), (0, 0), "an answer about another flow object");
+    }
+}
+
+/// A flow at another rate, or with more channels than a reader takes, is refused with its reason, told one time.
+#[test]
+fn an_input_that_the_router_cannot_take_is_refused_with_the_reason() {
+    let _flows = (source("wbs-test-discovery-rate", 44_100, 2), source("wbs-test-discovery-wide", SAMPLE_RATE, MAXIMUM_CHANNELS + 1));
+    for (flow_id, reason) in [
+        ("wbs-test-discovery-rate", "wbs-test-discovery-rate: 44100 Hz (the router runs at 48 kHz)".to_string()),
+        ("wbs-test-discovery-wide", format!("wbs-test-discovery-wide: {} channels", MAXIMUM_CHANNELS + 1)),
+    ] {
+        let discovery = wanting(flow_id);
+        let start = Instant::now();
+        assert_eq!(discovery.look(start, &mut Vec::new()), Some(TRY_AGAIN));
+        assert_eq!(lock(&discovery.mail).failed, [(flow_id.to_string(), reason)]);
+        assert!(lock(&discovery.mail).opened.is_empty() && !lock(&discovery.mail).wanted[0].held);
+        discovery.look(start + TRY_AGAIN, &mut Vec::new());
+        assert_eq!(waiting(&discovery), (0, 1), "the same reason is told one time");
+    }
+}
+
+/// A stalled input whose writer makes it again at a rate that the router cannot take is let go, with the reason.
+#[test]
+fn an_input_made_again_at_another_rate_is_let_go() {
+    let flow_id = "wbs-test-discovery-again";
+    let first = source(flow_id, SAMPLE_RATE, 1);
+    let _again = source(flow_id, 96_000, 1);
+    let discovery = wanting(flow_id);
+    {
+        let mut mail = lock(&discovery.mail);
+        let wanted = &mut mail.wanted[0];
+        (wanted.held, wanted.stalled, wanted.own) = (true, true, Some(first));
+    }
+    discovery.look(Instant::now(), &mut Vec::new());
+    let mail = lock(&discovery.mail);
+    assert!(matches!(mail.opened.as_slice(), [(opened, None)] if opened == flow_id), "the loop is told to let it go");
+    assert_eq!(mail.failed.len(), 1);
+    assert!(!mail.wanted[0].held && mail.wanted[0].own.is_none());
+}
+
+/// A reader that arrives after its route is gone, and a reader of a route that is taken away, both go back to the
+/// discovery, which closes them.
+#[test]
+fn the_reader_of_a_removed_route_is_closed_by_the_discovery() {
+    let flow_id = "wbs-test-discovery-removed";
     let flow = source(flow_id, SAMPLE_RATE, 1);
-    let holders = Arc::strong_count(&flow);
-    let discovery = asked_for(flow_id);
-    let unroute = |discovery: &Discovery| lock(&discovery.mail).wanted.clear();
-    assert_eq!(look(&discovery, Instant::now(), Some(unroute)), (vec![], vec![]));
-    assert_eq!(Arc::strong_count(&flow), holders, "the opened reader is closed");
-    // The same for a flow that is not there.
-    let missing = asked_for("wbs-discovery-nowhere");
-    assert_eq!(look(&missing, Instant::now(), Some(unroute)), (vec![], vec![]));
-    wbs_mxl::unregister_flow(flow_id);
-}
-
-/// The audio loop holds the old flow, which its writer made again; while the discovery looks, the loop lets it go. The answer
-/// was for the old question, so it is dropped, and the next look opens the new flow.
-#[test]
-fn an_answer_that_comes_after_the_loop_let_the_input_go_is_dropped() {
-    let flow_id = "wbs-discovery-late";
-    let old = source(flow_id, SAMPLE_RATE, 1);
-    let discovery = asked_for(flow_id);
-    let started = Instant::now();
-    assert_eq!(look(&discovery, started, None), (vec![true], vec![]));
-    lock(&discovery.mail).wanted[0].stalled = true;
-    assert_eq!(look(&discovery, started + TRY_AGAIN, None), (vec![], vec![]), "the flow is still the one that is held");
-    let new = source(flow_id, SAMPLE_RATE, 1);
-    let holders = Arc::strong_count(&new);
-    let let_go = |discovery: &Discovery| {
-        let wanted = &mut lock(&discovery.mail).wanted[0];
-        (wanted.held, wanted.own, wanted.tried) = (false, None, None);
-    };
-    assert_eq!(look(&discovery, started + 2 * TRY_AGAIN, Some(let_go)), (vec![], vec![]));
-    assert_eq!(Arc::strong_count(&new), holders, "the late reader is closed");
-    assert_eq!(look(&discovery, started + 2 * TRY_AGAIN, None), (vec![true], vec![]));
-    assert!(lock(&discovery.mail).wanted[0].own.as_ref().is_some_and(|own| Arc::ptr_eq(own, &new) && !Arc::ptr_eq(own, &old)));
-    // Made again at a rate that the router does not take: the loop is told to let the old one go.
-    lock(&discovery.mail).wanted[0].stalled = true;
-    source(flow_id, 44_100, 1);
-    let (answers, reasons) = look(&discovery, started + 3 * TRY_AGAIN, None);
-    assert_eq!((answers, reasons.len()), (vec![false], 1));
-    wbs_mxl::unregister_flow(flow_id);
-}
-
-/// A reader that the discovery opened just before its route was taken away is not taken by the audio loop: it goes back, and
-/// the discovery closes it.
-#[test]
-fn the_loop_gives_back_a_reader_that_no_route_wants() {
-    wbs_mxl::provide_home(Box::new(Finder));
-    let flow_id = "wbs-discovery-given-back";
-    let flow = source(flow_id, SAMPLE_RATE, 1);
-    let holders = Arc::strong_count(&flow);
     let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
-    lock(table).outputs[DESTINATIONS - 1].inputs = vec![flow_id.to_string()];
+    let route = |on: bool| lock(table).outputs[OUTPUTS + 119].inputs = if on { vec![flow_id.to_string()] } else { Vec::new() };
     let mut worker = Worker::new(table, wbs_rackio::dropouts::counter("router-discovery-test"));
     let discovery = worker.discovery();
-    let started = Instant::now();
-    let mut pass = |revision: u64, milliseconds: u64| {
-        worker.pass(revision, media_now(SAMPLE_RATE), started + Duration::from_millis(milliseconds));
-    };
-    pass(1, 0);
-    discovery.look(started, &mut Vec::new());
-    assert!(matches!(&lock(&discovery.mail).opened[..], [(opened, Some(Reader::Own(_)))] if opened == flow_id));
-    assert!(Arc::strong_count(&flow) > holders);
-    lock(table).outputs[DESTINATIONS - 1].inputs.clear();
-    pass(2, 1);
-    pass(2, 2);
-    assert!(lock(&discovery.mail).opened.is_empty() && lock(&discovery.mail).wanted.is_empty());
-    discovery.look(started + Duration::from_millis(3), &mut Vec::new());
-    assert_eq!(Arc::strong_count(&flow), holders, "closed by the discovery");
-    wbs_mxl::unregister_flow(flow_id);
+    let (time, now) = (media_now(SAMPLE_RATE), Instant::now());
+    let mut closing: Vec<Reader> = Vec::new();
+    let holders = Arc::strong_count(&flow);
+
+    // Taken by the loop, then the route goes.
+    route(true);
+    worker.pass(1, time, now);
+    discovery.look(now, &mut closing);
+    worker.pass(1, time, now);
+    assert!(Arc::strong_count(&flow) > holders, "the loop reads the flow");
+    route(false);
+    worker.pass(2, time, now);
+    assert_eq!(lock(&discovery.mail).retired.len(), 1, "the loop closes nothing itself");
+    discovery.look(now, &mut closing);
+    assert_eq!(Arc::strong_count(&flow), holders, "closed");
+
+    // Opened, and the route goes before the loop takes the reader.
+    route(true);
+    worker.pass(3, time, now);
+    discovery.look(now, &mut closing);
+    assert_eq!(waiting(&discovery), (1, 0));
+    route(false);
+    worker.pass(4, time, now);
+    assert_eq!(lock(&discovery.mail).retired.len(), 1);
+    discovery.look(now, &mut closing);
+    assert_eq!(Arc::strong_count(&flow), holders, "closed");
 }
