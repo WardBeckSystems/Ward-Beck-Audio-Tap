@@ -492,7 +492,7 @@ fn run_post(request: &mut Request, path: &str, query: &str) -> RouteResult {
         Ok(body) if wbs_plugin::quiet_post(path, &body) => do_post(path, &body, request),
         Ok(body) => {
             // Each POST changes something. The Tap always logs it, with the caller.
-            wbs_log::information("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
+            wbs_log::information("http", &format!("POST {path} from {ip} {origin} {}", for_the_log(&body)));
             do_post(path, &body, request)
         }
         Err(read_error) => Err(read_error),
@@ -711,9 +711,35 @@ fn client_of(request: &Request) -> String {
     }
 }
 
+/// Gives the start of the body of a POST for the log, with no password in it.
+///
+/// Why: every caller of the Tap can read the log, and it goes into the diagnostics file that a user sends to somebody.
+fn for_the_log(body: &str) -> String {
+    // a body too large to read again is a file or a picture, not a setting
+    if body.len() > 65_536 {
+        return format!("({} bytes)", body.len());
+    }
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(mut value) => {
+            crate::journal::redact(&mut value);
+            value.to_string().chars().take(160).collect()
+        }
+        Err(_) => format!("({} bytes, not JSON)", body.len()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_shows_no_password() {
+        let line = for_the_log(r#"{"camera": 1, "password": "hunter2", "deep": [{"path": "x/stream_token", "value": "abc123"}], "url": "http://desk:letmein@radio.example/live"}"#);
+        assert!(line.contains("\"camera\":1") && line.contains("radio.example/live"), "{line}");
+        assert!(!["hunter2", "abc123", "letmein", "desk"].iter().any(|secret| line.contains(secret)), "{line}");
+        assert_eq!(for_the_log("password=hunter2"), "(16 bytes, not JSON)");
+        assert_eq!(for_the_log(&"x".repeat(70_000)), "(70000 bytes)");
+    }
 
     #[test]
     fn tap_page_at_tap() {

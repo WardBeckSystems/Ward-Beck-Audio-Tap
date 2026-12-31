@@ -105,9 +105,18 @@ fn secret(name: &str) -> bool {
     SECRET_NAMES.iter().any(|word| name.contains(word))
 }
 
-/// Replaces every secret in `value`: a field named like one, and the `value` beside a `path` or `key` that names one
-/// (the form of POST /api/params).
-fn redact(value: &mut Value) {
+/// Gives a text without the user and the password of a link in it (`scheme://user:password@host`).
+fn without_login(text: &str) -> String {
+    let Some((scheme, rest)) = text.split_once("://") else { return text.to_string() };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    authority.rfind('@').map_or_else(|| text.to_string(), |at| format!("{scheme}://[redacted]@{}", &rest[at + 1..]))
+}
+
+/// Replaces every secret in `value`: a field named like one, the `value` beside a `path` or `key` that names one
+/// (the form of POST /api/params), and the login in a link.
+///
+/// Why: a take's journal goes with its audio, and the log line of a POST (http.rs) is open to every caller of the Tap.
+pub fn redact(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             let names_a_secret = ["path", "key"].iter().any(|field| fields.get(*field).and_then(Value::as_str).is_some_and(secret));
@@ -120,6 +129,7 @@ fn redact(value: &mut Value) {
             }
         }
         Value::Array(items) => items.iter_mut().for_each(redact),
+        Value::String(text) => *text = without_login(text),
         _ => {}
     }
 }
