@@ -4887,6 +4887,7 @@ name = "wbs-asset-checks"
 version = "26.12.31"
 dependencies = [
  "serde_json",
+ "wbs-generators",
  "wbs-ingest",
 ]
 
@@ -5506,6 +5507,7 @@ dependencies = [
  "serde_json",
  "uuid",
  "wbs-asset-checks",
+ "wbs-asset-ledger",
  "wbs-common",
  "wbs-hold-gate",
  "wbs-ingest",

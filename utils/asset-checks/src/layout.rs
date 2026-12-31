@@ -56,6 +56,6 @@ fn tracks_of(headers: &Headers, ixml: &Ixml, channels: usize, faults: &mut Vec<S
 }
 
 /// Gives the channel of a track, from 1. Without an index the tracks stand in the order of the channels.
-fn channel_of(track: &Track, place: usize) -> Option<usize> {
+pub(crate) fn channel_of(track: &Track, place: usize) -> Option<usize> {
     track.interleave.as_ref().map_or(Some(place + 1), |index| index.parse().ok())
 }

@@ -55,7 +55,7 @@ impl Job {
             Ok(Outcome::Arrived(record, path)) => {
                 let is_good = record.state == State::Imported;
                 let count = if is_good { &mut self.counts.imported } else { &mut self.counts.quarantined };
-                (count, json!({"source": source, "outcome": record.state, "uuid": record.asset.uuid, "file": path.to_string_lossy(), "reasons": record.reasons, "overrides": record.overrides, "findings": record.headers.findings}))
+                (count, json!({"source": source, "outcome": record.state, "uuid": record.asset.uuid, "file": path.to_string_lossy(), "reasons": record.reasons, "warnings": record.warnings, "overrides": record.overrides, "findings": record.headers.findings}))
             }
             Ok(Outcome::AlreadyThere { uuid, file, state, headers_differ }) => {
                 (&mut self.counts.already_there, json!({"source": source, "outcome": "already_there", "uuid": uuid, "file": file, "state": state, "headers_differ": headers_differ}))
@@ -83,6 +83,12 @@ impl Job {
             json!({"source": file, "bytes": bytes, "bytes_done": self.control.bytes_done.load(Ordering::Relaxed) / 2})
         });
         json!({"job": self.number, "store": path_text(&self.store), "state": self.phase, "files": self.files, "counts": self.counts, "current": current, "results": self.results})
+    }
+
+    /// Gives the outcome and the error of each file that has a result, by its source.
+    pub fn outcomes(&self) -> std::collections::HashMap<String, (String, String)> {
+        let text = |result: &Value, name: &str| result[name].as_str().unwrap_or_default().to_string();
+        self.results.iter().map(|result| (text(result, "source"), (text(result, "outcome"), text(result, "error")))).collect()
     }
 
     pub fn is_stopped(&self) -> bool {

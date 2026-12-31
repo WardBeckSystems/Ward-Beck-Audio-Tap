@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use wbs_ingest::{Allowed, Control, Guard, Hooks, Outcome, Permission, Record, Source, State, Store};
 
 /// A folder with a card and a store. It goes away with this value.
-struct Place(PathBuf);
+pub(crate) struct Place(pub(crate) PathBuf);
 
 impl Place {
-    fn new() -> Place {
+    pub(crate) fn new() -> Place {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("wbs-asset-checks-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
         for part in ["card", "store"] {
@@ -23,11 +23,11 @@ impl Place {
         Allowed::new(vec![self.0.join("card")], vec![self.0.join("store")]).unwrap()
     }
 
-    fn store(&self) -> Store {
+    pub(crate) fn store(&self) -> Store {
         Store::open(&self.allowed(), &self.0.join("store"), 0).unwrap()
     }
 
-    fn import(&self, store: &Store, bytes: &[u8], limits: Limits) -> Record {
+    pub(crate) fn import(&self, store: &Store, bytes: &[u8], limits: Limits) -> Record {
         let path = self.0.join("card/take.wav");
         std::fs::write(&path, bytes).unwrap();
         let hooks = Hooks { gates: vec![Box::new(Checks(limits))], ..Hooks::default() };
@@ -47,7 +47,7 @@ impl Drop for Place {
     }
 }
 
-fn chunk(name: &[u8; 4], content: &[u8]) -> Vec<u8> {
+pub(crate) fn chunk(name: &[u8; 4], content: &[u8]) -> Vec<u8> {
     let padding = vec![0; content.len() % 2];
     [name.as_slice(), &(content.len() as u32).to_le_bytes(), content, &padding].concat()
 }
@@ -132,7 +132,6 @@ fn each_fault_sends_its_file_to_the_quarantine_with_the_reason() {
         (File::with("25/1", "25/0"), "no known frame rate: 25/0"),
         (File::with("NDF", "DF"), "drops frame numbers at 25/1"),
         // the clock
-        (File::clock("{\"synchronized\":false}", "[]"), "did not follow the network time when the take started"),
         (File::clock("{\"synchronized\":true}", "[{\"sample\":9,\"what\":\"room\",\"now\":\"B\"},{\"sample\":96000,\"what\":\"clock/synchronized\",\"now\":false}]"), "lost the network time during the take, about 96000 samples"),
         (File::clock("{\"synchronized\":true,\"offset\":\"-21.5ms\"}", "[]"), "-21.5ms off the network time"),
         // the channel layout
@@ -191,14 +190,49 @@ fn a_sprockets_take_goes_in() {
 
 #[test]
 fn the_limits_can_be_other_ones() {
-    let any = Limits { sample_rates: vec![], clock_offset_seconds: 1.0, needs_synchronized_clock: false, channels_without_layout: 8 };
+    let any = Limits { sample_rates: vec![], clock_offset_seconds: 1.0, needs_synchronized_clock: false, channels_without_layout: 8, reads_recorded_timecode: false };
     let place = Place::new();
     let store = place.store();
     let mut file = File::clock("{\"synchronized\":false,\"offset\":\"0.5 s\"}", "[]");
     (file.rate, file.channels, file.ixml) = (22_050, 8, file.ixml.replace(SPEED, ""));
     assert_eq!(place.import(&store, &file.bytes(), any).state, State::Imported);
     let other = Place::new();
-    assert_eq!(other.import(&other.store(), &file.bytes(), Limits::default()).reasons.len(), 4);
+    let record = other.import(&other.store(), &file.bytes(), Limits::default());
+    assert_eq!((record.reasons.len(), record.warnings.len()), (2, 2), "the rate and the layout reject; the clock that follows nothing warns: {record:?}");
+}
+
+/// The decision of 2026-12-31: a recorder that had no network time at all is no reason to reject its takes. They go in with a
+/// warning. A clock that was wrong while the network time was there is rejected (the cases above).
+#[test]
+fn a_recorder_with_no_network_time_only_warns() {
+    let takes = [
+        (File::clock("{\"synchronized\":false}", "[]"), vec!["followed no network time when the take started"]),
+        (File::clock("{\"synchronized\":false,\"offset\":\"0.5 s\"}", "[]"), vec!["followed no network time", "0.5 s off the network time"]),
+        // It found the network time during the take: still no fault.
+        (File::clock("{\"synchronized\":false}", "[{\"sample\":96000,\"what\":\"clock/synchronized\",\"now\":true}]"), vec!["followed no network time"]),
+    ];
+    for (file, warnings) in takes {
+        let place = Place::new();
+        let record = place.import(&place.store(), &file.bytes(), Limits::default());
+        assert_eq!((record.state, &record.reasons, record.warnings.len()), (State::Imported, &vec![], warnings.len()), "{:?}", record.warnings);
+        assert!(warnings.iter().zip(&record.warnings).all(|(wanted, warning)| warning.contains(wanted)), "{:?}", record.warnings);
+        assert!(place.0.join("store/take.wav").is_file(), "it is in the store, not in the quarantine");
+        assert_eq!(wbs_ingest_record(&place).warnings, record.warnings, "the record beside the file has the warning");
+    }
+    // It had the network time and lost it, after a start without it: the take has a time that changed under it.
+    let lost = File::clock("{\"synchronized\":false}", "[{\"sample\":9,\"what\":\"clock/synchronized\",\"now\":true},{\"sample\":96000,\"what\":\"clock/synchronized\",\"now\":false}]");
+    let place = Place::new();
+    let record = place.import(&place.store(), &lost.bytes(), Limits::default());
+    assert_eq!((record.state, record.reasons.len(), record.warnings.len()), (State::Quarantined, 1, 1));
+    // A station that does not look at the clock gets no warning.
+    let place = Place::new();
+    let quiet = Limits { needs_synchronized_clock: false, ..Limits::default() };
+    assert_eq!(place.import(&place.store(), &File::clock("{\"synchronized\":false}", "[]").bytes(), quiet).warnings, Vec::<String>::new());
+}
+
+/// Reads the record that the import wrote beside the file.
+fn wbs_ingest_record(place: &Place) -> Record {
+    serde_json::from_slice(&std::fs::read(place.0.join("store/take.wav.json")).unwrap()).unwrap()
 }
 
 /// Knows of no legal hold.

@@ -8,4 +8,6 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+# the reader of linear timecode that the timecode readers of the Tap use: one copy for all
+wbs-generators.workspace = true
 wbs-ingest.workspace = true

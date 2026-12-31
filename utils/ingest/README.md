@@ -48,7 +48,8 @@ damage stays in the quarantine.
 
 ## Where the next parts join
 
-`Hooks` (`src/hooks.rs`) has gates (the checks of #145, [utils/asset-checks](../asset-checks/README.md)) and followers (the profiling of #146, the catalogue of #140).
+`Hooks` (`src/hooks.rs`) has gates (the checks of #145, [utils/asset-checks](../asset-checks/README.md)) and followers (`apps/import/src/follow.rs`: the catalogue of #140, the proxies of #147 and the ledger of #154).
+A gate can also give warnings: they stand in `warnings` of the record of a file that goes in.
 `apps/import/src/desk.rs`, `Desk::from_environment`, puts them in. The record has `asset.uuid` and `asset.audio_sha256` in the
 same places as the sidecar of a SPROCKETS take.
 

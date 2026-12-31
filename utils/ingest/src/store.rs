@@ -220,6 +220,7 @@ impl Store {
         let mut record = self.record_of(headers, checksums, origin);
         let against: Vec<String> = hooks.gates.iter().flat_map(|gate| gate.reasons(&record, &partial.path)).collect();
         record.reasons.extend(against);
+        record.warnings = hooks.gates.iter().flat_map(|gate| gate.warnings(&record, &partial.path)).collect();
         if !record.reasons.is_empty() {
             record.state = State::Quarantined;
         }
@@ -264,6 +265,7 @@ impl Store {
             schema: SCHEMA.into(),
             state: State::Imported,
             reasons: headers.severe(),
+            warnings: Vec::new(),
             overrides: Vec::new(),
             file: String::new(),
             asset: Asset {
