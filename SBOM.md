@@ -2,23 +2,23 @@
 
 - **Version:** `26.12.31`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T21:09:25Z`
+- **Generated (UTC):** `2026-12-31T22:06:02Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
-- **Total Components:** `772`
+- **Total Components:** `774`
 
 ## Ecosystem Breakdown
 
 | Ecosystem | Components |
 | --- | ---: |
-| `cargo` | 700 |
+| `cargo` | 702 |
 | `git-submodule` | 72 |
 
 ## License Summary
 
 | License | Components |
 | --- | ---: |
-| `MIT OR Apache-2.0` | 239 |
-| `UNSPECIFIED` | 183 |
+| `MIT OR Apache-2.0` | 240 |
+| `UNSPECIFIED` | 184 |
 | `Apache-2.0` | 95 |
 | `MIT` | 77 |
 | `Apache-2.0 OR MIT` | 52 |
@@ -44,7 +44,7 @@
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 |
 | *(+12 other licenses)* | |
 
-## Rust Cargo Crates (700)
+## Rust Cargo Crates (702)
 
 | Component | Version | License |
 | --- | --- | --- |
@@ -248,7 +248,7 @@
 | `ident_case` | `1.0.1` | `MIT/Apache-2.0` |
 | `idna` | `1.1.0` | `MIT OR Apache-2.0` |
 | `idna_adapter` | `1.2.2` | `Apache-2.0 OR MIT` |
-| *(500 more in `sbom.cdx.json`)* | | |
+| *(502 more in `sbom.cdx.json`)* | | |
 
 ## Git Submodules (72)
 
@@ -257,7 +257,7 @@
 | `SUB MODULE - A566.WBSps.ca` | `e73361742ae5` | `UNSPECIFIED` |
 | `SUB MODULE - AES70.WBSps.ca` | `b51868b16f76` | `UNSPECIFIED` |
 | `SUB MODULE - Ambient-Compensator.WBSps.ca` | `66a8ff1ce9b1` | `UNSPECIFIED` |
-| `SUB MODULE - ANC.WBSps.ca` | `5a4e61a05395` | `UNSPECIFIED` |
+| `SUB MODULE - ANC.WBSps.ca` | `aba88e164496` | `UNSPECIFIED` |
 | `SUB MODULE - B-Chain-EQ.WBSps.ca` | `e73b0ffb1c62` | `UNSPECIFIED` |
 | `SUB MODULE - Browser.WBSps.ca` | `d1653689bece` | `UNSPECIFIED` |
 | `SUB MODULE - Captioner.WBSps.ca` | `d9941134feff` | `UNSPECIFIED` |
@@ -282,7 +282,7 @@
 | `SUB MODULE - Generators` | `c01c6645b339` | `UNSPECIFIED` |
 | `SUB MODULE - Graphic-EQ.WBSps.ca` | `ddbe21cb3e7b` | `UNSPECIFIED` |
 | `SUB MODULE - Leveler.WBSps.ca` | `7e43f4742566` | `UNSPECIFIED` |
-| `SUB MODULE - Long-Delay.WBSps.ca` | `07045add2ad0` | `UNSPECIFIED` |
+| `SUB MODULE - Long-Delay.WBSps.ca` | `b453f8bcef3d` | `UNSPECIFIED` |
 | `SUB MODULE - Loop-Player.WBSps.ca` | `206012ade7ac` | `UNSPECIFIED` |
 | `SUB MODULE - Loudness.WBSps.ca` | `c19d62678f5f` | `UNSPECIFIED` |
 | `SUB MODULE - LTC.WBSps.ca` | `42da01c96f5e` | `UNSPECIFIED` |
@@ -315,7 +315,7 @@
 | `SUB MODULE - Signal-Presence.WBSps.ca` | `8463c24039ad` | `UNSPECIFIED` |
 | `SUB MODULE - SMPTE-ST2138.WBSps.ca` | `1b8610043ac5` | `UNSPECIFIED` |
 | `SUB MODULE - SNMP.WBSps.ca` | `d12be51b5a64` | `UNSPECIFIED` |
-| `SUB MODULE - Sprockets.WBSps.ca` | `c52d6e480d2b` | `UNSPECIFIED` |
+| `SUB MODULE - Sprockets.WBSps.ca` | `651758399ebd` | `UNSPECIFIED` |
 | `SUB MODULE - Statebase.WBSps.ca` | `6ad9602ee3dc` | `UNSPECIFIED` |
 | `SUB MODULE - Stream-Deck.WBSps.ca` | `645a987fc86c` | `UNSPECIFIED` |
 | `SUB MODULE - Studio-Clock.WBSps.ca` | `cfbf757d5d00` | `UNSPECIFIED` |

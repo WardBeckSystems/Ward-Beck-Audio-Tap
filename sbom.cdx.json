@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:1f2d4710-f41f-58ce-aad1-7ca58bac44d4",
+  "serialNumber": "urn:uuid:acab79d6-a5d2-529f-a540-3e09d66d3afd",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T21:09:25Z",
+    "timestamp": "2026-12-31T22:06:02Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@27f07ff3fc6d420868faf2500a3e6ee59e1bd1ef",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@62ba17e30658b6502f43a9f0c11ba478c4de6340",
       "properties": [
         {
           "name": "git:commit",
-          "value": "27f07ff3fc6d420868faf2500a3e6ee59e1bd1ef"
+          "value": "62ba17e30658b6502f43a9f0c11ba478c4de6340"
         }
       ]
     }
@@ -15031,6 +15031,42 @@
       ]
     },
     {
+      "bom-ref": "pkg:cargo/tokio-rustls@0.26.6",
+      "type": "library",
+      "name": "tokio-rustls",
+      "version": "0.26.6",
+      "purl": "pkg:cargo/tokio-rustls@0.26.6",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "wbs:ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "cargo:origin",
+          "value": "registry"
+        }
+      ],
+      "description": "Asynchronous TLS/SSL streams for Tokio using Rustls.",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/rustls/tokio-rustls"
+        }
+      ]
+    },
+    {
       "bom-ref": "pkg:cargo/tokio-util@0.7.20",
       "type": "library",
       "name": "tokio-util",
@@ -17067,6 +17103,25 @@
         }
       ],
       "description": "Softube Console 1 and Console 1 Fader (Mk I / II) as a control surface: the MIDI Control Change map and its feedback"
+    },
+    {
+      "bom-ref": "pkg:cargo/wbs-controlled-vocabularies@26.12.31",
+      "type": "library",
+      "name": "wbs-controlled-vocabularies",
+      "version": "26.12.31",
+      "purl": "pkg:cargo/wbs-controlled-vocabularies@26.12.31",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "wbs:ecosystem",
+          "value": "cargo"
+        },
+        {
+          "name": "cargo:origin",
+          "value": "workspace"
+        }
+      ],
+      "description": "Controlled vocabularies: the EBU (European Broadcasting Union) classification schemes read from a folder that the operator names, a term by its identifier, its label in a language, its link, a search, and local extension schemes marked as local"
     },
     {
       "bom-ref": "pkg:cargo/wbs-crossover@26.12.13",
@@ -22404,10 +22459,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@5a4e61a05395e2a48103aaa97ef39c1cec3de766",
+      "bom-ref": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@aba88e16449683696b1710b561f87f48f34457fc",
       "type": "library",
       "name": "SUB MODULE - ANC.WBSps.ca",
-      "version": "5a4e61a05395",
+      "version": "aba88e164496",
       "scope": "required",
       "properties": [
         {
@@ -22420,10 +22475,10 @@
         },
         {
           "name": "git:commit",
-          "value": "5a4e61a05395e2a48103aaa97ef39c1cec3de766"
+          "value": "aba88e16449683696b1710b561f87f48f34457fc"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@5a4e61a05395e2a48103aaa97ef39c1cec3de766",
+      "purl": "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@aba88e16449683696b1710b561f87f48f34457fc",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23104,10 +23159,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@07045add2ad065ab93fde0117eafce6469d06183",
+      "bom-ref": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@b453f8bcef3d16c56b7adc690f56301d6e933c35",
       "type": "library",
       "name": "SUB MODULE - Long-Delay.WBSps.ca",
-      "version": "07045add2ad0",
+      "version": "b453f8bcef3d",
       "scope": "required",
       "properties": [
         {
@@ -23120,10 +23175,10 @@
         },
         {
           "name": "git:commit",
-          "value": "07045add2ad065ab93fde0117eafce6469d06183"
+          "value": "b453f8bcef3d16c56b7adc690f56301d6e933c35"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@07045add2ad065ab93fde0117eafce6469d06183",
+      "purl": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@b453f8bcef3d16c56b7adc690f56301d6e933c35",
       "externalReferences": [
         {
           "type": "vcs",
@@ -24028,10 +24083,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@c52d6e480d2be7be3cb78d994386ed3b93bcd55c",
+      "bom-ref": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@651758399ebdc57c6f74d6e55e399c4ea7958a10",
       "type": "library",
       "name": "SUB MODULE - Sprockets.WBSps.ca",
-      "version": "c52d6e480d2b",
+      "version": "651758399ebd",
       "scope": "required",
       "properties": [
         {
@@ -24044,10 +24099,10 @@
         },
         {
           "name": "git:commit",
-          "value": "c52d6e480d2be7be3cb78d994386ed3b93bcd55c"
+          "value": "651758399ebdc57c6f74d6e55e399c4ea7958a10"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@c52d6e480d2be7be3cb78d994386ed3b93bcd55c",
+      "purl": "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@651758399ebdc57c6f74d6e55e399c4ea7958a10",
       "externalReferences": [
         {
           "type": "vcs",
@@ -26732,9 +26787,12 @@
         "pkg:cargo/memchr@2.8.3",
         "pkg:cargo/parking_lot@0.12.5",
         "pkg:cargo/rand@0.10.5",
+        "pkg:cargo/rustls-pki-types@1.16.0",
+        "pkg:cargo/rustls@0.23.46",
         "pkg:cargo/sha2@0.11.3",
         "pkg:cargo/socket2@0.6.5",
         "pkg:cargo/thiserror@2.0.21",
+        "pkg:cargo/tokio-rustls@0.26.6",
         "pkg:cargo/tokio-util@0.7.20",
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/tracing@0.1.44"
@@ -27460,6 +27518,13 @@
       ]
     },
     {
+      "ref": "pkg:cargo/tokio-rustls@0.26.6",
+      "dependsOn": [
+        "pkg:cargo/rustls@0.23.46",
+        "pkg:cargo/tokio@1.55.0"
+      ]
+    },
+    {
       "ref": "pkg:cargo/tokio-util@0.7.20",
       "dependsOn": [
         "pkg:cargo/bytes@1.12.2",
@@ -27981,6 +28046,8 @@
         "pkg:cargo/sha2@0.10.9",
         "pkg:cargo/uuid@1.29.3",
         "pkg:cargo/wbs-asset-address@26.12.22",
+        "pkg:cargo/wbs-audio-definition-model@26.12.31",
+        "pkg:cargo/wbs-controlled-vocabularies@26.12.31",
         "pkg:cargo/wbs-virtual-clips@26.12.31"
       ]
     },
@@ -28184,7 +28251,10 @@
         "pkg:cargo/wbs-asset-address@26.12.22",
         "pkg:cargo/wbs-asset-catalogue@26.12.31",
         "pkg:cargo/wbs-asset-ledger@26.12.31",
+        "pkg:cargo/wbs-audio-definition-model@26.12.31",
+        "pkg:cargo/wbs-audio-profile@26.12.31",
         "pkg:cargo/wbs-common@26.12.22",
+        "pkg:cargo/wbs-controlled-vocabularies@26.12.31",
         "pkg:cargo/wbs-hold-gate@26.12.31",
         "pkg:cargo/wbs-ingest@26.12.31",
         "pkg:cargo/wbs-log@26.12.22",
@@ -28330,6 +28400,13 @@
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
         "pkg:cargo/wbs-plugin@26.12.22"
+      ]
+    },
+    {
+      "ref": "pkg:cargo/wbs-controlled-vocabularies@26.12.31",
+      "dependsOn": [
+        "pkg:cargo/roxmltree@0.21.3",
+        "pkg:cargo/serde_json@1.0.157"
       ]
     },
     {
@@ -29538,11 +29615,18 @@
     {
       "ref": "pkg:cargo/wbs-telephone@26.12.22",
       "dependsOn": [
+        "pkg:cargo/aes@0.9.4",
         "pkg:cargo/audio-codec@0.4.14",
+        "pkg:cargo/base64@0.22.1",
+        "pkg:cargo/getrandom@0.4.4",
+        "pkg:cargo/hmac@0.13.0",
         "pkg:cargo/opus-codec@0.2.0",
         "pkg:cargo/rsipstack@0.8.13",
+        "pkg:cargo/rustls@0.23.46",
+        "pkg:cargo/sha1@0.11.0",
         "pkg:cargo/tokio-util@0.7.20",
-        "pkg:cargo/tokio@1.55.0"
+        "pkg:cargo/tokio@1.55.0",
+        "pkg:cargo/webpki-roots@1.0.12"
       ]
     },
     {
@@ -29776,6 +29860,7 @@
       "ref": "pkg:cargo/wbs-x-control-protocols@26.12.31",
       "dependsOn": [
         "pkg:cargo/serde_json@1.0.157",
+        "pkg:cargo/tiny_http@0.12.2",
         "pkg:cargo/wbs-a566@26.12.31",
         "pkg:cargo/wbs-aes70@26.12.31",
         "pkg:cargo/wbs-ember@26.12.31",
@@ -29823,7 +29908,8 @@
         "pkg:cargo/wbs-common@26.12.22",
         "pkg:cargo/wbs-log@26.12.22",
         "pkg:cargo/wbs-plugin-build@26.12.22",
-        "pkg:cargo/wbs-plugin@26.12.22"
+        "pkg:cargo/wbs-plugin@26.12.22",
+        "pkg:cargo/wbs-sprockets@26.12.31"
       ]
     },
     {
@@ -30803,6 +30889,7 @@
         "pkg:cargo/tokenizers@0.22.2",
         "pkg:cargo/tokenizers@0.23.2",
         "pkg:cargo/tokio-macros@2.7.2",
+        "pkg:cargo/tokio-rustls@0.26.6",
         "pkg:cargo/tokio-util@0.7.20",
         "pkg:cargo/tokio@1.55.0",
         "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0",
@@ -30877,6 +30964,7 @@
         "pkg:cargo/wbs-computer@26.12.31",
         "pkg:cargo/wbs-coms@26.12.31",
         "pkg:cargo/wbs-console1@26.12.31",
+        "pkg:cargo/wbs-controlled-vocabularies@26.12.31",
         "pkg:cargo/wbs-crossover@26.12.13",
         "pkg:cargo/wbs-cue-markers@26.12.31",
         "pkg:cargo/wbs-daw@26.12.31",
@@ -31099,12 +31187,12 @@
         "pkg:github/WardBeckSystems/M402G-Graphic-EQ.WBSps.ca@ddbe21cb3e7bb40595a947abb07be476d89fc3c6",
         "pkg:github/WardBeckSystems/M404F-FIR-Filter.WBSps.ca@97eed942a351b6a3b3d0ff6885bb8fd4fbc89bcf",
         "pkg:github/WardBeckSystems/M406L-Leveler.WBSps.ca@7e43f4742566542a17642c488a26c24455275584",
-        "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@c52d6e480d2be7be3cb78d994386ed3b93bcd55c",
+        "pkg:github/WardBeckSystems/M411-Sprockets.WBSps.ca@651758399ebdc57c6f74d6e55e399c4ea7958a10",
         "pkg:github/WardBeckSystems/M417-Ambient-Compensator.WBSps.ca@66a8ff1ce9b1b56630aa83279fb9024d52b6cfbb",
         "pkg:github/WardBeckSystems/M418-Crossover.WBSps.ca@689d89cd2e190c7edaf97498631f38d330b89ba9",
         "pkg:github/WardBeckSystems/M419-Cinema-Processor.WBSps.ca@212124967ac4e0a46385fe8967e02077a43f76c4",
         "pkg:github/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca@e73b0ffb1c6213fc5f7968ba4853f3343c39dc95",
-        "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@07045add2ad065ab93fde0117eafce6469d06183",
+        "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@b453f8bcef3d16c56b7adc690f56301d6e933c35",
         "pkg:github/WardBeckSystems/M423C-CLD.WBSps.ca@783298eaa3908fc69901b7e99c25bfd9356c38a8",
         "pkg:github/WardBeckSystems/M425-Trim.WBSps.ca@20bb0dbd7e2e15f93eb8ec9108328ad5a2f36920",
         "pkg:github/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca@1adca6abcf7bca29ce2674dad42866ecb885e100",
@@ -31125,7 +31213,7 @@
         "pkg:github/WardBeckSystems/M470F-Faders.WBSps.ca@50323dfd83f032e9df67a4bc938e6f2059286a26",
         "pkg:github/WardBeckSystems/M475A-Monitor.WBSps.ca@251e5846018d8669bb6d11ff202ec940b3361df5",
         "pkg:github/WardBeckSystems/M490W-Browser.WBSps.ca@d1653689becea523de18f36b8f43c647958d8504",
-        "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@5a4e61a05395e2a48103aaa97ef39c1cec3de766",
+        "pkg:github/WardBeckSystems/M5040-ANC.WBSps.ca@aba88e16449683696b1710b561f87f48f34457fc",
         "pkg:github/WardBeckSystems/M5202-MIDI.WBSps.ca@88f5978873a3fca6e0b4599c4e42b7904782e799",
         "pkg:github/WardBeckSystems/M5203-Stream-Deck.WBSps.ca@645a987fc86c89dece3e750c5ef947b51aae6c08",
         "pkg:github/WardBeckSystems/M5204-Touch-Panel-Builder.WBSps.ca@08d8a9cd55a9f4b0f9db675d4d6d3e1bfc8e9619",
