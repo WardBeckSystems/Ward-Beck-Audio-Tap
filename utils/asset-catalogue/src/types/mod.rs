@@ -15,6 +15,7 @@ macro_rules! data_types {
 // that each add a line merge without a conflict.
 data_types! {
     // #171 title, alternativeTitle
+    titles::Title,
     // #172 identifier
     // #173 creator, contributor, publisher
     // #174 subject, topic, theme
