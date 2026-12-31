@@ -56,6 +56,8 @@ pub(crate) struct Mail {
     pub(crate) failed: Vec<(String, String)>,
     /// The readers that the audio loop let go. This thread closes them.
     pub(crate) retired: Vec<Reader>,
+    /// The texts that the audio loop has no use for any more. This thread frees them.
+    pub(crate) retired_texts: Vec<String>,
 }
 
 /// The mailbox of one worker, and the thread that serves it.
@@ -81,7 +83,7 @@ pub(crate) fn open_input(flow_id: &str) -> Result<Reader, String> {
 
 impl Discovery {
     pub(crate) fn new() -> Discovery {
-        let mail = Mail { wanted: Vec::new(), opened: Vec::new(), failed: Vec::new(), retired: Vec::with_capacity(DESTINATIONS) };
+        let mail = Mail { wanted: Vec::new(), opened: Vec::new(), failed: Vec::new(), retired: Vec::with_capacity(DESTINATIONS), retired_texts: Vec::with_capacity(4 * DESTINATIONS) };
         Discovery { mail: Mutex::new(mail), thread: OnceLock::new() }
     }
 
@@ -115,6 +117,7 @@ impl Discovery {
     pub(crate) fn questions(&self, now: Instant, closing: &mut Vec<Reader>) -> Vec<Question> {
         let mut mail = lock(&self.mail);
         std::mem::swap(&mut mail.retired, closing);
+        mail.retired_texts.clear();
         mail.wanted
             .iter_mut()
             .filter(|wanted| wanted.is_open_question() && wanted.tried.is_none_or(|tried| now.duration_since(tried) >= TRY_AGAIN))
