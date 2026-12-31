@@ -10,10 +10,10 @@
 
 use crate::quality::{ImpairmentCounts, Impairment, Quality};
 use crate::transmitters::{Source, Specification};
-use crate::wire::{linear_24_payload, multicast_socket, rtp_packet};
+use crate::wire::{linear_24_payload, multicast_socket, rtp_packet, SEND_MODULE};
 use crate::{dry_run, fnv, groups, host_ip_version_4, is_loop, ttl, Engine, LOOP_ERROR, MAXIMUM_QUEUE_FRAMES, PAYLOAD_TYPE};
 use crate::PREROLL_FRAMES;
-use wbs_net::{GatedSocket, SendGate};
+use wbs_net::{GatedSocket, SendGate, Traffic};
 use std::collections::VecDeque;
 use std::io::Write;
 use std::net::SocketAddrV4;
@@ -142,6 +142,18 @@ fn send_packet(socket: &GatedSocket, packet: &[u8], destination: SocketAddrV4, r
     }
 }
 
+/// Gives the packets and the bytes that a transmitter of this format sends each second, with the headers of each packet.
+/// Why: the send budget of an adapter is asked before the first packet (wbs_net::refuse_rate).
+pub(crate) fn send_rate(specification: &Specification) -> (f64, f64) {
+    /// The bytes of the RTP (Real-time Transport Protocol) header and of one sample of 24 bits.
+    const RTP_HEADER_BYTES: usize = 12;
+    const SAMPLE_BYTES: usize = 3;
+    let frames = specification.frames.max(1);
+    let packets = f64::from(specification.sample_rate.max(1)) / frames as f64;
+    let packet_bytes = wbs_net::HEADER_BYTES + RTP_HEADER_BYTES + frames * specification.channels.max(1) * SAMPLE_BYTES;
+    (packets, packets * packet_bytes as f64)
+}
+
 /// Runs the sender of one transmitter until it stops: it sends one packet each packet time (1 millisecond, 125 µs,
 /// 1.088 milliseconds …) to `destination`, from a queue that the ring fills, or of silence while it has no audio.
 ///
@@ -151,10 +163,19 @@ pub(crate) fn sender(specification: Specification, destination: SocketAddrV4, co
     let _ = wbs_common::real_time::promote(wbs_common::real_time::PRIORITY);
     let Counters { running, idle, blocked, packets, underruns, trims, rate, error, quality, impairments } = counters;
     let (flow_id, source, sample_rate, frames_per_packet) = (specification.flow.clone(), specification.source, specification.sample_rate.max(1), specification.frames.max(1));
+    // A transmitter that does not fit in the send budget of its adapter does not start (Ward-Beck-Audio-Tap#183).
+    let (packets_each_second, bytes_each_second) = send_rate(&specification);
+    let host = host_ip_version_4();
+    let interface = (!host.is_loopback()).then_some(host);
+    if let Some(refusal) = wbs_net::refuse_rate(SEND_MODULE, interface, (*destination.ip()).into(), packets_each_second, bytes_each_second).filter(|_| !dry_run()) {
+        set_error(&error, Some(format!("send: {refusal}")));
+        running.store(false, Ordering::Release);
+        return;
+    }
     let mut wire = match specification.engine {
         // A dry run keeps the packets on the host; a destination on the host already does.
         Engine::Native if dry_run() && !destination.ip().is_loopback() => Wire::Native(None),
-        Engine::Native => match multicast_socket() {
+        Engine::Native => match multicast_socket(Traffic::Media) {
             Ok(socket) => Wire::Native(Some(socket)),
             Err(socket_error) => {
                 set_error(&error, Some(format!("socket: {socket_error}")));
@@ -613,6 +634,46 @@ mod tests {
         }
         assert!(running && blocked, "on, and blocked");
         assert_eq!(error, "send: adapter wlp2s0 is wireless: local only (\"adapters\" in tap.json changes it)");
+    }
+
+    /// A transmitter that needs more than the send budget of its adapter does not start, and says why. Why:
+    /// Ward-Beck-Audio-Tap#183: a person opened a wireless adapter, and one stream must not become two.
+    #[test]
+    fn a_transmitter_over_the_send_budget_does_not_start() {
+        use wbs_net::{set_adapters_for_test, AdapterPolicy, Budget, Medium, NetworkAdapter};
+        let _serial = wbs_common::profile::serial();
+        let host = host_ip_version_4();
+        if host.is_loopback() {
+            return; // this machine has no network: its packets leave by no adapter
+        }
+        // one packet of 1 millisecond of one channel is 28 + 12 + 144 bytes: 1,000 packets and 184,000 bytes each second
+        let mut radio = NetworkAdapter::new(900, "wlp2s0", Medium::Wireless, &[host]);
+        (radio.policy, radio.send_budget) = (AdapterPolicy::Full, Some(Budget { packets: 500, bytes: 400_000 }));
+        set_adapters_for_test(Some(vec![radio]));
+        let dry_run_before = std::env::var_os("WBS_DRY_RUN");
+        std::env::set_var("WBS_DRY_RUN", "0");
+        let flow = fake_source("budget", true, u64::MAX);
+        let sender_state = start(&flow, Engine::Native, SocketAddrV4::new(std::net::Ipv4Addr::new(239, 255, 83, 4), 5004));
+        std::thread::sleep(Duration::from_millis(300));
+        let error = sender_state.error.lock().unwrap().clone().unwrap_or_default();
+        let (running, packets) = (sender_state.running.load(Ordering::Relaxed), sender_state.packets.load(Ordering::Relaxed));
+        drop(sender_state);
+        set_adapters_for_test(None);
+        match dry_run_before {
+            Some(value) => std::env::set_var("WBS_DRY_RUN", value),
+            None => std::env::remove_var("WBS_DRY_RUN"),
+        }
+        assert!(!running && packets == 0, "not started: running {running}, {packets} packets");
+        assert!(error.starts_with("send: 1000 packets and 184000 bytes each second from aes67 are more than the send budget of adapter wlp2s0 (500 packets and 400000 bytes each second"), "{error}");
+    }
+
+    /// The rate of the format: a stereo stream of 1 millisecond packets is 1,000 packets of 328 bytes each second.
+    #[test]
+    fn the_send_rate_follows_the_format() {
+        let stereo = Specification { index: 0, id: "rate".into(), flow: "rate".into(), label: "Rate".into(), channel_first: 0, channels: 2, sample_rate: 48000, frames: 48, source: Source::Engine, engine: Engine::Native, group: None };
+        assert_eq!(send_rate(&stereo), (1_000.0, 328_000.0));
+        let short = Specification { frames: 6, channels: 8, ..stereo };
+        assert_eq!(send_rate(&short), (8_000.0, 8_000.0 * (28.0 + 12.0 + 144.0)));
     }
 
     /// With its source stalled, a transmitter that is on keeps sending one packet each packet time, all silence, and

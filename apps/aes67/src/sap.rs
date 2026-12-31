@@ -26,7 +26,7 @@ pub(crate) fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
     if dry_run() || !(sap_on() || goodbye) {
         return;
     }
-    if let Ok(socket) = multicast_socket() {
+    if let Ok(socket) = multicast_socket(wbs_net::Traffic::Announcement) {
         let _ = socket.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), SocketAddrV4::new(SAP_GROUP, SAP_PORT));
     }
 }
