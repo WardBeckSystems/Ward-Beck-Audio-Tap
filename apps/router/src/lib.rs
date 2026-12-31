@@ -182,9 +182,9 @@ fn label_of(destination: usize, output: &Output) -> String {
 /// Gives GET /api/router: each destination with its route, width, levels and error.
 /// Why: the XTM ROUTER and the router service read it.
 pub fn status() -> Value {
-    let locked = lock(router());
-    let output_list: Vec<Value> = locked
-        .outputs
+    // The audio thread waits for this lock: it is held for a copy only, and the text is built after that.
+    let outputs = lock(router()).outputs.clone();
+    let output_list: Vec<Value> = outputs
         .iter()
         .enumerate()
         .map(|(index, output)| {
@@ -199,10 +199,10 @@ pub fn status() -> Value {
 /// Gives the devices of the router: the twelve outputs (RTR 1 … 12, kind "router-output"), and each insert return
 /// while something is routed to it (kind "insert-return").
 ///
-/// Why: GET /api/plugins lists them. It reads under the lock of the router and does no I/O.
+/// Why: GET /api/plugins lists them. It copies the outputs under the lock of the router and does no I/O.
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    let locked = lock(router());
-    locked.outputs
+    let outputs = lock(router()).outputs.clone();
+    outputs
         .iter()
         .enumerate()
         .filter(|(index, output)| !is_return(index + 1) || !output.inputs.is_empty())
