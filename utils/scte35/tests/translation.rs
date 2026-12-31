@@ -3,11 +3,15 @@
 //! worked out by hand: no published pair of a request and its section was found.
 #![cfg(feature = "scte104")]
 
-use wbs_anc_wire::scte104::{self, Message, Operation, Segmentation, SpliceInsert as SpliceRequest, Timestamp};
+use wbs_anc_wire::scte104::{
+    self, Addition, InsertDescriptor, Message, Operation, ProprietaryCommand, Segmentation, SpliceInsert as SpliceRequest, SubSegments as RequestedSubSegments,
+    TimeOfDay, Timestamp, Tones,
+};
+use wbs_scte35::text::from_hexadecimal;
 use wbs_scte35::translate::{translate, FrameRate, Remark, Timing, TranslateError};
 use wbs_scte35::{
     BreakDuration, DeliveryRestrictions, Direction, SegmentationUpid, SpliceCommand, SpliceDescriptor, SpliceInformationSection, SpliceInsert,
-    SpliceInsertDetails, SplicePoint, TIME_MASK,
+    SpliceInsertDetails, SplicePoint, SubSegments, TIME_MASK,
 };
 
 const NOW: Timing = Timing { carried_at: 1_000_000, timestamp_at: None, frame_rate: None };
@@ -41,6 +45,7 @@ fn segmentation_request() -> Segmentation {
         no_regional_blackout: true,
         archive_allowed: false,
         device_restrictions: 2,
+        sub_segments: None,
     }
 }
 
@@ -173,10 +178,11 @@ fn a_timestamp_needs_its_place_in_the_stream() {
 #[test]
 fn what_is_not_translated_is_told() {
     let without_length = SpliceRequest { break_duration_tenths: 0, ..request(1) };
-    let tier = Operation::Unknown { operation_identifier: 0x010F, data: vec![0, 12] };
-    let translation = translate(&message(vec![Operation::SpliceInsert(without_length), tier]), &NOW).unwrap();
+    let proprietary = Operation::Addition(Addition::Proprietary(ProprietaryCommand { identifier: 1, command: 2, data: vec![3] }));
+    let other = Operation::Unknown { operation_identifier: 0xC000, data: vec![0, 12] };
+    let translation = translate(&message(vec![proprietary, Operation::SpliceInsert(without_length), other]), &NOW).unwrap();
     assert_eq!(translation.sections.len(), 1);
-    assert_eq!(translation.remarks, [Remark::AutomaticReturnWithoutDuration(0x4000_0007), Remark::OperationSkipped(0x010F)]);
+    assert_eq!(translation.remarks, [Remark::OperationSkipped(0x010C), Remark::AutomaticReturnWithoutDuration(0x4000_0007), Remark::OperationSkipped(0xC000)]);
 }
 
 #[test]
@@ -184,7 +190,7 @@ fn a_message_that_cannot_be_right_is_refused() {
     let error = |operation| translate(&message(vec![operation]), &NOW).unwrap_err();
     assert_eq!(error(Operation::SpliceInsert(request(6))), TranslateError::SpliceType(6));
     assert_eq!(error(Operation::Segmentation(segmentation_request())), TranslateError::SegmentationWithoutCommand);
-    for operation_identifier in [0x0101, 0x0102, 0x0104, 0x010B] {
+    for operation_identifier in [0x0101, 0x0102, 0x0104, 0x0108, 0x0109, 0x010A, 0x010B, 0x010C, 0x010F, 0x0110] {
         assert_eq!(error(Operation::Unknown { operation_identifier, data: vec![1; 3] }), TranslateError::Malformed(operation_identifier));
     }
     let restrictions = Segmentation { device_restrictions: 4, delivery_not_restricted: false, ..segmentation_request() };
@@ -193,9 +199,8 @@ fn a_message_that_cannot_be_right_is_refused() {
     assert_eq!(translate(&version, &NOW), Err(TranslateError::ProtocolVersion(1)));
 }
 
-/// wbs-anc-wire reads this request since M5040-ANC f361393 and gives unknown bytes before it. The section is the same.
 #[test]
-fn a_request_with_the_entry_flag_is_translated_by_both_versions_of_the_reader() {
+fn a_request_with_the_entry_flag_makes_the_same_section() {
     let plain = message(vec![Operation::SpliceInsert(request(1))]);
     let mut bytes = scte104::encode(&plain);
     bytes.push(1);
@@ -203,8 +208,86 @@ fn a_request_with_the_entry_flag_is_translated_by_both_versions_of_the_reader() 
     bytes[2..4].copy_from_slice(&size.to_be_bytes());
     bytes[15] = 15;
     let (with_flag, _) = scte104::decode(&bytes).unwrap();
-    let as_unknown = message(vec![Operation::Unknown { operation_identifier: 0x0101, data: bytes[16..].to_vec() }]);
-    let expected = translate(&plain, &NOW).unwrap();
-    assert_eq!(translate(&with_flag, &NOW).unwrap(), expected);
-    assert_eq!(translate(&as_unknown, &NOW).unwrap(), expected);
+    assert_eq!(translate(&with_flag, &NOW).unwrap(), translate(&plain, &NOW).unwrap());
+}
+
+const ADDITIONS: &str = "ffff006b00011a0fa00000050101000e010000000100000000025d000000010a000d03000003e9000003ea000003eb0110000c000069667d901dcd65000025010900070f053132333423010c001d0012d6877b596f21596f21596f21536f6d652044617461204865726521";
+
+/// The sample captures `misc-descriptors` and `tier` of https://github.com/m1tk4/wireshark-scte (commit 509606c, MIT licence, see NOTICE).
+#[test]
+fn the_captures_make_whole_sections() {
+    let section_of = |hexadecimal: &str| {
+        let (message, _) = scte104::decode(&from_hexadecimal(hexadecimal).unwrap()).unwrap();
+        let translation = translate(&message, &NOW).unwrap();
+        assert_eq!(translation.sections.len(), 1);
+        assert!(translation.remarks.iter().all(|remark| *remark == Remark::OperationSkipped(0x010C)), "{:?}", translation.remarks);
+        assert_eq!(SpliceInformationSection::decode(&translation.sections[0].encode().unwrap()).as_ref(), Ok(&translation.sections[0]));
+        translation.sections[0].clone()
+    };
+    let additions = section_of(ADDITIONS);
+    assert_eq!(
+        additions.clear_body().unwrap().descriptors,
+        [
+            SpliceDescriptor::Avail { provider_available_identifier: 1001 },
+            SpliceDescriptor::Avail { provider_available_identifier: 1002 },
+            SpliceDescriptor::Avail { provider_available_identifier: 1003 },
+            SpliceDescriptor::Time { seconds: 0x6966_7D90, nanoseconds: 500_000_000, coordinated_universal_time_offset: 37 },
+            SpliceDescriptor::Tones { lead_time_tenths: 15, keys: b"1234#".to_vec() },
+        ]
+    );
+    assert_eq!(additions.tier, 0xFFF, "no tier asked");
+    assert_eq!(section_of("ffff002400018b0fa00000020101000e010000000100000000025d000000010f0002000c").tier, 12);
+}
+
+#[test]
+fn sub_segments_and_inserted_descriptors_go_into_the_section() {
+    let asked = Segmentation { sub_segments: Some(RequestedSubSegments { number: 2, expected: 5 }), ..segmentation_request() };
+    assert_eq!(segmentation(asked, &NOW).details.unwrap().sub_segments, Some(SubSegments { number: 2, expected: 5 }));
+    assert_eq!(segmentation(segmentation_request(), &NOW).details.unwrap().sub_segments, None);
+
+    // an avail_descriptor (tag 0) and a descriptor of another owner (tag 0xF0, "ABCD"), written by hand
+    let images = b"\x00\x08CUEI\x00\x00\x00\x07\xF0\x05ABCD\x09".to_vec();
+    let insert = |count, images: &[u8]| vec![Operation::SpliceNull, Operation::Addition(Addition::Descriptor(InsertDescriptor { count, images: images.to_vec() }))];
+    let sections = sections(insert(2, &images), &NOW);
+    let descriptors = &sections[0].clear_body().unwrap().descriptors;
+    assert_eq!(descriptors[0], SpliceDescriptor::Avail { provider_available_identifier: 7 });
+    assert_eq!(descriptors.len(), 2);
+    for (count, length) in [(1, images.len()), (3, images.len()), (2, images.len() - 1), (1, 1)] {
+        assert_eq!(translate(&message(insert(count, &images[..length])), &NOW), Err(TranslateError::Malformed(0x0108)), "{count} {length}");
+    }
+}
+
+#[test]
+fn an_addition_belongs_to_the_command_before_it() {
+    let tier = |tier| Operation::Addition(Addition::Tier(tier));
+    let sections = sections(vec![Operation::SpliceNull, tier(1), Operation::TimeSignal { lead_time_milliseconds: 0 }, tier(0xFFE), Operation::SpliceNull], &NOW);
+    assert_eq!(sections.iter().map(|section| section.tier).collect::<Vec<_>>(), [1, 0xFFE, 0xFFF]);
+    assert_eq!(translate(&message(vec![tier(1), Operation::SpliceNull]), &NOW), Err(TranslateError::AdditionWithoutCommand(0x010F)));
+}
+
+#[test]
+fn an_addition_that_scte_35_cannot_carry_is_refused() {
+    let tones = |keys: &[u8]| Addition::Tones(Tones { lead_time_tenths: 0, keys: keys.to_vec() });
+    let time = Addition::Time(TimeOfDay { seconds: 1, nanoseconds: 1_000_000_000, coordinated_universal_time_offset: 37 });
+    for (addition, identifier) in [(tones(b""), 0x0109), (tones(b"12345678"), 0x0109), (tones(b"12A"), 0x0109), (Addition::Tier(0x1000), 0x010F), (time, 0x0110)] {
+        assert_eq!(translate(&message(vec![Operation::SpliceNull, Operation::Addition(addition)]), &NOW), Err(TranslateError::Malformed(identifier)));
+    }
+}
+
+#[test]
+fn a_timestamp_of_coordinated_universal_time_has_a_place_in_the_stream() {
+    let now = 1_798_000_000.0;
+    let at = |seconds: f64, carried_at| {
+        let whole = (now + seconds).floor();
+        let timestamp = Timestamp::Utc { seconds: whole as u32, microseconds: 0 };
+        Timing::presentation_time_of(&timestamp, carried_at, now)
+    };
+    assert_eq!(at(0.0, 5), Some(5));
+    assert_eq!(at(2.0, 1000), Some(181_000));
+    assert_eq!(at(2.0, TIME_MASK), Some(179_999), "past the end of the 33-bit clock");
+    assert_eq!(at(-1.0, 1000), Some(TIME_MASK + 1 - 89_000), "over already");
+    assert_eq!(at(20.0 * 3600.0, 0), None, "over half a turn away");
+    for timestamp in [Timestamp::None, Timestamp::Gpi { number: 1, edge: 1 }, Timestamp::Vitc { hours: 1, minutes: 2, seconds: 3, frames: 4 }] {
+        assert_eq!(Timing::presentation_time_of(&timestamp, 0, now), None);
+    }
 }

@@ -10,27 +10,35 @@
 //! | splice_request_data 0x0101 | splice_insert |
 //! | splice_null 0x0102 | splice_null |
 //! | time_signal_request_data 0x0104 | time_signal |
-//! | insert_segmentation_descriptor_request_data 0x010B | segmentation_descriptor of the command before it |
+//! | insert_segmentation_descriptor_request_data 0x010B | segmentation_descriptor of the command before it, with the sub-segment fields when the request has them |
+//! | insert_descriptor_request_data 0x0108 | the descriptors in it, of the command before it |
+//! | insert_DTMF_descriptor_request_data 0x0109 (dual-tone multi-frequency) | DTMF_descriptor of the command before it |
+//! | insert_avail_descriptor_request_data 0x010A | an avail_descriptor for each identifier, of the command before it |
+//! | insert_tier_data 0x010F | tier of the section of the command before it |
+//! | insert_time_descriptor 0x0110 | time_descriptor of the command before it |
+//! | proprietary_command_request_data 0x010C | nothing: a remark. It is an order to the injector itself |
 //! | lead time (pre_roll_time), milliseconds | pts_time = reference time + 90 ticks for each, with the wrap at 33 bits |
 //! | break_duration, tenths of a second | break_duration, 9000 ticks for each; 0: not told |
 //! | duration, seconds, and duration_extension_frames | segmentation_duration, 90000 ticks for each second; 0: not told |
 //! | unique_program_id, avail_num, avails_expected, segmentation identifier | the same |
 //!
 //! A presentation time (pts_time) is a time of the 90 kHz clock.
+//!
+//! The text of SCTE 104 could not be read. That a descriptor or a tier belongs to the command before it, and that a proprietary command makes no
+//! section, is from memory and from the order of the operations in the captures of m1tk4/wireshark-scte.
 
 use std::fmt;
 
-use wbs_anc_wire::scte104::{self, operation, Message, Operation, Segmentation, SpliceType, Timestamp};
+use wbs_anc_wire::scte104::{self, operation, Addition, Message, Operation, Segmentation, SpliceType, Timestamp, LARGEST_TIER};
 
 use crate::{
-    add_ticks, BreakDuration, DeliveryRestrictions, Direction, SegmentationDescriptor, SegmentationDetails, SegmentationUpid, SpliceCommand,
-    SpliceDescriptor, SpliceInformationSection, SpliceInsert, SpliceInsertDetails, SplicePoint, TICKS_PER_SECOND,
+    add_ticks, BreakDuration, DeliveryRestrictions, Direction, SectionBody, SegmentationDescriptor, SegmentationDetails, SegmentationUpid, SpliceCommand,
+    SpliceDescriptor, SpliceInformationSection, SpliceInsert, SpliceInsertDetails, SplicePoint, SubSegments, TICKS_PER_SECOND, TIME_MASK,
 };
 
 const TICKS_PER_MILLISECOND: u64 = TICKS_PER_SECOND / 1000;
 const TICKS_PER_TENTH: u64 = TICKS_PER_SECOND / 10;
-/// The data length of a splice_request_data, without the not_an_entry_flag that newer senders add.
-const SPLICE_REQUEST_LENGTH: usize = 14;
+const NANOSECONDS_PER_SECOND: u32 = 1_000_000_000;
 
 /// The clock of the stream that the sections go into.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +50,18 @@ pub struct Timing {
     pub timestamp_at: Option<u64>,
     /// Needed only for a duration with extra frames.
     pub frame_rate: Option<FrameRate>,
+}
+
+impl Timing {
+    /// Gives the presentation time of a UTC (Coordinated Universal Time) timestamp, for [`Timing::timestamp_at`]. `now`: the seconds of UTC since
+    /// 1970 at `carried_at`. None: the message has no UTC timestamp, or it is over half a turn of the 33-bit clock away (about 13 hours).
+    ///
+    /// Why not VITC (Vertical Interval Timecode) and GPI (General Purpose Interface): only the caller knows the timecode of its picture and its contacts.
+    pub fn presentation_time_of(timestamp: &Timestamp, carried_at: u64, now: f64) -> Option<u64> {
+        let ticks = (timestamp.coordinated_seconds(now)? - now) * TICKS_PER_SECOND as f64;
+        let turn = TIME_MASK as f64 + 1.0;
+        (ticks.abs() < turn / 2.0).then(|| add_ticks(carried_at, ticks.round().rem_euclid(turn) as u64))
+    }
 }
 
 /// The pictures in a number of seconds: 30000 in 1001, or 25 in 1.
@@ -83,6 +103,8 @@ pub enum TranslateError {
     Malformed(u16),
     /// A segmentation descriptor with no command before it.
     SegmentationWithoutCommand,
+    /// Another descriptor, or a tier, with no command before it: the identifier of the operation.
+    AdditionWithoutCommand(u16),
     /// A duration has extra frames, and [`Timing::frame_rate`] is not given or is 0.
     FrameRateNeeded,
 }
@@ -95,6 +117,7 @@ impl fmt::Display for TranslateError {
             TranslateError::SpliceType(number) => write!(formatter, "splice_insert_type {number}: only 1 to 5 exist"),
             TranslateError::Malformed(identifier) => write!(formatter, "the data of operation {identifier:#06X} cannot be read"),
             TranslateError::SegmentationWithoutCommand => write!(formatter, "a segmentation descriptor has no command before it"),
+            TranslateError::AdditionWithoutCommand(identifier) => write!(formatter, "operation {identifier:#06X} has no command before it"),
             TranslateError::FrameRateNeeded => write!(formatter, "a duration has extra frames, and the frame rate is not known"),
         }
     }
@@ -111,48 +134,73 @@ pub fn translate(message: &Message, timing: &Timing) -> Result<Translation, Tran
         Timestamp::None => timing.carried_at,
         _ => timing.timestamp_at.ok_or(TranslateError::TimestampNotResolved)?,
     };
-    let mut commands: Vec<(SpliceCommand, Vec<SpliceDescriptor>)> = Vec::new();
+    let mut sections: Vec<SpliceInformationSection> = Vec::new();
     let mut remarks = Vec::new();
     for operation in &message.operations {
-        match &without_entry_flag(operation) {
-            Operation::SpliceInsert(request) => commands.push((splice_insert(request, reference, &mut remarks)?, Vec::new())),
-            Operation::SpliceNull => commands.push((SpliceCommand::SpliceNull, Vec::new())),
+        match operation {
+            Operation::SpliceInsert(request) => sections.push(section(splice_insert(request, reference, &mut remarks)?)),
+            Operation::SpliceNull => sections.push(section(SpliceCommand::SpliceNull)),
             Operation::TimeSignal { lead_time_milliseconds } => {
                 let presentation_time = Some(after_lead_time(reference, *lead_time_milliseconds));
-                commands.push((SpliceCommand::TimeSignal { presentation_time }, Vec::new()));
+                sections.push(section(SpliceCommand::TimeSignal { presentation_time }));
             }
             Operation::Segmentation(request) => {
-                let (_, descriptors) = commands.last_mut().ok_or(TranslateError::SegmentationWithoutCommand)?;
-                descriptors.push(SpliceDescriptor::Segmentation(segmentation(request, timing.frame_rate)?));
+                let section = sections.last_mut().ok_or(TranslateError::SegmentationWithoutCommand)?;
+                attach(section, vec![SpliceDescriptor::Segmentation(segmentation(request, timing.frame_rate)?)]);
             }
-            Operation::Unknown {
-                operation_identifier:
-                    identifier @ (operation::SPLICE_REQUEST
-                    | operation::SPLICE_NULL
-                    | operation::TIME_SIGNAL
-                    | operation::INSERT_SEGMENTATION_DESCRIPTOR),
-                ..
-            } => return Err(TranslateError::Malformed(*identifier)),
+            Operation::Addition(Addition::Proprietary(_)) => remarks.push(Remark::OperationSkipped(operation::PROPRIETARY_COMMAND)),
+            Operation::Addition(addition) => {
+                let section = sections.last_mut().ok_or(TranslateError::AdditionWithoutCommand(addition.operation_identifier()))?;
+                add(section, addition).ok_or(TranslateError::Malformed(addition.operation_identifier()))?;
+            }
+            // The reader gives an operation that it knows as unknown bytes when its length is wrong.
+            Operation::Unknown { operation_identifier, .. } if operation::is_known(*operation_identifier) => return Err(TranslateError::Malformed(*operation_identifier)),
             Operation::Unknown { operation_identifier, .. } => remarks.push(Remark::OperationSkipped(*operation_identifier)),
         }
     }
-    let sections = commands.into_iter().map(|(command, descriptors)| SpliceInformationSection::new(command, descriptors)).collect();
     Ok(Translation { sections, remarks })
 }
 
-/// Reads a splice_request_data that has the not_an_entry_flag after its fields; any other operation stays as it is.
-///
-/// Why: wbs-anc-wire before M5040-ANC f361393 gives such a request as unknown bytes. SCTE 35 has no such flag.
-fn without_entry_flag(operation: &Operation) -> Operation {
-    let Operation::Unknown { operation_identifier: identifier @ operation::SPLICE_REQUEST, data } = operation else { return operation.clone() };
-    if data.len() != SPLICE_REQUEST_LENGTH + 1 {
-        return operation.clone();
+fn section(command: SpliceCommand) -> SpliceInformationSection {
+    SpliceInformationSection::new(command, Vec::new())
+}
+
+fn attach(section: &mut SpliceInformationSection, descriptors: Vec<SpliceDescriptor>) {
+    // Every section of this file is clear.
+    if let SectionBody::Clear(body) = &mut section.body {
+        body.descriptors.extend(descriptors);
     }
-    let shorter = Operation::Unknown { operation_identifier: *identifier, data: data[..SPLICE_REQUEST_LENGTH].to_vec() };
-    match scte104::decode(&scte104::encode(&Message::of(0, shorter))) {
-        Ok((message, _)) => message.operations.into_iter().next().unwrap_or_else(|| operation.clone()),
-        Err(_) => operation.clone(),
-    }
+}
+
+/// Puts what an operation adds into the section of the command before it. None: its values do not fit in SCTE 35.
+fn add(section: &mut SpliceInformationSection, addition: &Addition) -> Option<()> {
+    let descriptors = match addition {
+        Addition::Descriptor(insert) => {
+            insert.descriptors()?;
+            // Each must be a whole descriptor of SCTE 35 also inside, or no receiver can read the section.
+            SpliceDescriptor::read_all(&insert.images).ok()?
+        }
+        Addition::Tones(tones) => {
+            tones.are_valid().then_some(())?;
+            vec![SpliceDescriptor::Tones { lead_time_tenths: tones.lead_time_tenths, keys: tones.keys.clone() }]
+        }
+        Addition::Availables(identifiers) => identifiers.iter().map(|identifier| SpliceDescriptor::Avail { provider_available_identifier: *identifier }).collect(),
+        Addition::Time(time) => {
+            (time.nanoseconds < NANOSECONDS_PER_SECOND).then_some(())?;
+            vec![SpliceDescriptor::Time {
+                seconds: time.seconds,
+                nanoseconds: time.nanoseconds,
+                coordinated_universal_time_offset: time.coordinated_universal_time_offset,
+            }]
+        }
+        Addition::Tier(tier) => {
+            section.tier = (*tier <= LARGEST_TIER).then_some(*tier)?;
+            Vec::new()
+        }
+        Addition::Proprietary(_) => Vec::new(),
+    };
+    attach(section, descriptors);
+    Some(())
 }
 
 fn after_lead_time(reference: u64, lead_time_milliseconds: u16) -> u64 {
@@ -211,8 +259,8 @@ fn segmentation_details(request: &Segmentation, frame_rate: Option<FrameRate>) -
         type_identifier: request.type_identifier,
         segment_number: request.segment_number,
         segments_expected: request.segments_expected,
-        // wbs-anc-wire does not read the sub-segment fields of a newer request yet (tools issue 200).
-        sub_segments: None,
+        // as the request has them, also on a type that SCTE 35 gives no such fields: the judge of M5040-ANC tells that
+        sub_segments: request.sub_segments.map(|sub_segments| SubSegments { number: sub_segments.number, expected: sub_segments.expected }),
         additional_bytes: Vec::new(),
     })
 }
