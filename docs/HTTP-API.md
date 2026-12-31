@@ -291,6 +291,49 @@ to fit. The best take is first.
 - A person declares a tempo or a key with `{"action": "add", "data_type": "music", "value": {"tempo": 120, "key": {"tonic": "F#", "mode": "minor"}}}`.
   What the Tap heard never replaces it, and the search uses what was heard only where nobody declared a value.
 
+### Version stacks and A/B `/api/catalogue/stacks`
+
+The takes, mixes, stems and masters of one work under one record, and the comparison of two of them (WBSps.ca-Site-building-tools
+#158, [utils/asset-catalogue](../utils/asset-catalogue/README.md)). A stack changes no file.
+
+| GET | Gives |
+|---|---|
+| `/api/catalogue/stacks` | `{stacks}`, the last changed one first. `&limit=`, `&offset=` |
+| `?uuid=<stack>` | `{uuid, revision, titles, note, current, members, declared_by_themselves}`. A member is `{uuid, role, note, place, is_current, form: {sample_rate, channels, samples, samples_of_day}, titles, versions}`, in the order of the stack |
+| `?member=<uuid>` | The stack that has this recording |
+| `?proposals=1`, `?proposals=<uuid>` | What could be a stack, for all or for one recording: `{count, proposals: [{count, members: [{uuid, stack}], reasons, complete}]}`. A reason is `lineage`, `source` (one source UUID) or `timecode` (one start and one length). Nothing is kept: `save` accepts one |
+| `?compare=<stack>&first=<uuid>&second=<uuid>` | How the two lie beside each other: `{first, second, aligned_by, offset, samples, notes, clips}`. `&offset=<samples>`, `&by=timecode` or `place`, `&first_tracks=3,4`, `&second_tracks=` |
+
+| POST body | Does |
+|---|---|
+| `{"action": "save", "stack": {"uuid"?, "title"?, "members": [{"uuid", "role", "note"?}], "current"?, "note"?}, "revision"?}` | Makes a stack, or replaces all of one. `role` is `take`, `mix`, `stem` or `master`. `title` is `{language?, text}`, for a new one |
+| `{"action": "place", "uuid", "member", "sample", "revision"?}` | Where the first sample of a member is on the common line of the stack. Only the difference between two members counts. `null` takes it away |
+| `{"action": "end", "uuid", "revision"?}` | Ends the stack. The members, and the record with its title, stay |
+| `{"action": "compare", "stack", "first", "second", "offset"?, "by"?, "first_tracks"?, "second_tracks"?, "players"?, "match"?}` | Loads both into two players (1 and 2) at rest, on the comparison output. The answer has `level` and `player_state` too |
+
+`offset` is the sample of the first one at which the second one starts; it can be negative. It goes first, then the places of both,
+then the timecode. **What happens when the two differ:**
+
+| They differ in | Then |
+|---|---|
+| Length or start | The part that both have is compared. `left_out_before` and `left_out_after` tell the rest. No common part: 409 |
+| Sample rate, or it is not 48000 | 409: nothing is converted |
+| Channels | One channel is heard on both sides, and `notes` says so. More than two: 409 until the tracks are named |
+| Timecode: one has none, or only one has a place | 409, with what to set |
+| Midnight between them | They are aligned over it, and `notes` says so |
+
+Each player gets the common part as a virtual clip, so **sample 0 of one sounds with sample 0 of the other**: `play`, `seek`, `loop` and
+`choose` of `/api/recording-player` then take the same number for both. `level` is `{first, second, difference, louder, not_known, match}`:
+the stored loudness in LUFS (Loudness Units relative to Full Scale) of the whole recordings, without MATCH. MATCH is off until it is asked for
+(`"match": true`, or the body in `level.match.request`), and is only possible when both were measured. A player that plays is not
+taken: 409.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/catalogue/stacks -d '{"action": "compare", "stack": "<uuid>", "first": "<uuid>", "second": "<uuid>", "match": true}'
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play", "players": [1, 2]}'
+curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "choose", "player": 2}'
+```
+
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 
 A finished SPROCKETS recording is read-only on the disk, and nothing in the Tap writes to it again (WBSps.ca-Site-building-tools

@@ -189,9 +189,8 @@ signal-hook = { workspace = true, features = ["extended-siginfo"] }
 [dev-dependencies]
 # recording_player.rs: the files of SPROCKETS through the players, and a pass of the audio thread that allocates nothing
 wbs-recording-player.workspace = true
-# version_stacks.rs: the stored loudness of two versions, and the clips that a comparison gives to the players
+# version_stacks.rs: the stored loudness of two versions
 wbs-audio-profile.workspace = true
-wbs-virtual-clips.workspace = true
 uuid = "1"
 wbs-pass-proof = { path = "../SUB MODULE - core/utils/pass-proof" }
 sha2 = "0.10"

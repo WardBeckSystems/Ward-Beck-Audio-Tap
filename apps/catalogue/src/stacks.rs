@@ -258,7 +258,7 @@ pub fn post(fields: Map<String, Value>) -> Result<Value> {
             ("compare", compare(&Pair { stack, first, second, offset, by }, &[first_tracks, second_tracks], players.unwrap_or([1, 2]), matched)?)
         }
     };
-    // The UUID and not the notes: they can have names.
+    // The UUID (Universally Unique Identifier) and not the notes: they can have names.
     wbs_log::information("catalogue", &format!("stack {done} {}", answer["uuid"].as_str().or_else(|| answer["stack"].as_str()).unwrap_or_default()));
     Ok(answer)
 }

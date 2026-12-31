@@ -75,6 +75,13 @@ fn record(samples: impl Iterator<Item = i32>, first: u64) -> String {
     made["uuid"].as_str().unwrap().to_string()
 }
 
+/// Removes the files of these recordings: they are large.
+fn remove(recordings: &[&str]) {
+    for path in recordings.iter().flat_map(|uuid| wbs_sprockets::find(uuid.parse().unwrap(), &[bin().to_path_buf()])) {
+        std::fs::remove_file(path).unwrap();
+    }
+}
+
 /// Makes a stack of these recordings, the first one the current one. Gives its UUID.
 fn stack(members: &[(&str, &str)]) -> String {
     let listed: Vec<Value> = members.iter().map(|(uuid, role)| json!({"uuid": uuid, "role": role})).collect();
@@ -88,7 +95,13 @@ fn compared(stack: &str, first: &str, second: &str) -> Value {
 
 // ── with a clock that the test moves ─────────────────────────────────────────────────────────────────────────────────
 
-static CLOCK: AtomicU64 = AtomicU64::new(1_000_000);
+/// One clock for each test: two that move one clock would hold up the players of each other.
+static CLOCKS: [AtomicU64; 2] = [const { AtomicU64::new(1_000_000) }; 2];
+
+fn clock<const NUMBER: usize>() -> u64 {
+    CLOCKS[NUMBER].load(Ordering::Acquire)
+}
+
 /// The frames of one pass.
 const BLOCK: u64 = 480;
 /// The longest time in which a seek or a switch is done: the fade, the reading ahead and the lead of a start.
@@ -104,6 +117,7 @@ impl Output for Blocks {
 }
 
 struct Rig {
+    clock: &'static AtomicU64,
     bank: Arc<Bank>,
     audio: AudioSide,
     blocks: Blocks,
@@ -117,16 +131,16 @@ struct Rig {
 
 impl Rig {
     /// Gives players with these clips loaded, at their first sample.
-    fn new(clips: &[&Value]) -> Rig {
+    fn new<const CLOCK: usize>(clips: &[&Value]) -> Rig {
         let locate = |identifier| Ok(wbs_sprockets::find(identifier, &[bin().to_path_buf()]));
-        let settings = Settings { player_count: 3, channel_count: 2, clock: || CLOCK.load(Ordering::Acquire), locate: Box::new(locate), profiles: bin().join("no profiles") };
+        let settings = Settings { player_count: 3, channel_count: 2, clock: clock::<CLOCK>, locate: Box::new(locate), profiles: bin().join("no profiles") };
         let (bank, audio) = Bank::new(settings);
         bank.start_reading().unwrap();
         for (player, clip) in (1..).zip(clips) {
             let clip = Box::new(Clip::read(&clip.to_string()).unwrap());
             bank.load(player, &Request { what: What::Clip { clip, nested: Vec::new() }, first_sample: None, last_sample: None, tracks: None, check_audio: true }).unwrap();
         }
-        Rig { bank, audio, blocks: Blocks(vec![Vec::new(); 4]), players: (1..=clips.len()).collect(), due: Some(0), looped: None, checked: 0 }
+        Rig { clock: &CLOCKS[CLOCK], bank, audio, blocks: Blocks(vec![Vec::new(); 4]), players: (1..=clips.len()).collect(), due: Some(0), looped: None, checked: 0 }
     }
 
     /// Waits until the reading threads are ahead: the clock of this test is faster than any disk has to be.
@@ -145,7 +159,7 @@ impl Rig {
         for pass in 0..count / BLOCK {
             self.wait_for_the_disk();
             self.blocks.0.iter_mut().for_each(Vec::clear);
-            let now = CLOCK.fetch_add(BLOCK, Ordering::AcqRel) + BLOCK;
+            let now = self.clock.fetch_add(BLOCK, Ordering::AcqRel) + BLOCK;
             self.audio.pass(now, &mut self.blocks);
             assert!(self.blocks.0.iter().all(|block| block.len() == self.blocks.0[0].len()), "every output has the same frames");
             for frame in 0..self.blocks.0[0].len() {
@@ -173,7 +187,7 @@ impl Rig {
         self.bank.seek(&self.players.iter().map(|player| (*player, sample)).collect::<Vec<_>>()).unwrap();
         // The fade of 5 milliseconds is in one pass, and the new start is later than that.
         self.blocks.0.iter_mut().for_each(Vec::clear);
-        self.audio.pass(CLOCK.fetch_add(BLOCK, Ordering::AcqRel) + BLOCK, &mut self.blocks);
+        self.audio.pass(self.clock.fetch_add(BLOCK, Ordering::AcqRel) + BLOCK, &mut self.blocks);
         self.due = Some(sample);
     }
 
@@ -194,7 +208,7 @@ impl Rig {
 
 /// The "done when" of the issue.
 #[test]
-fn a_and_b_stay_aligned_to_the_sample_over_long_play_seeks_and_loops() {
+fn both_versions_stay_aligned_to_the_sample_over_long_play_seeks_and_loops() {
     let length = 100 * SECOND;
     // Never 0, so that silence is never a sample of the recording.
     let value = |position: u64| position as i32 + 1;
@@ -205,7 +219,7 @@ fn a_and_b_stay_aligned_to_the_sample_over_long_play_seeks_and_loops() {
     let stack = stack(&[(&take, "take"), (&mix, "mix")]);
     let answer = compared(&stack, &take, &mix);
     assert_eq!((&answer["offset"], &answer["samples"], &answer["second"]["left_out_after"]), (&json!(start), &json!(length - start), &json!(5_000)));
-    let mut rig = Rig::new(&[&answer["clips"][0], &answer["clips"][1]]);
+    let mut rig = Rig::new::<0>(&[&answer["clips"][0], &answer["clips"][1]]);
     rig.bank.compare(Some([1, 2])).unwrap();
     rig.bank.play(&[1, 2]).unwrap();
 
@@ -244,6 +258,7 @@ fn a_and_b_stay_aligned_to_the_sample_over_long_play_seeks_and_loops() {
         play(&mut rig, seconds * SECOND);
     }
     let minutes = rig.finish();
+    remove(&[&take, &mix]);
     assert!(minutes > 10.0 && switches > 1_000, "{minutes} minutes, {switches} switches");
 }
 
@@ -259,7 +274,7 @@ fn the_stems_sum_to_the_mix_sample_for_sample() {
     let stack = stack(&[(&mix, "mix"), (&first_stem, "stem"), (&second_stem, "stem")]);
     let (first, second) = (compared(&stack, &mix, &first_stem), compared(&stack, &mix, &second_stem));
     assert_eq!((&first["samples"], &first["clips"][0]), (&json!(length), &second["clips"][0]));
-    let mut rig = Rig::new(&[&first["clips"][0], &first["clips"][1], &second["clips"][1]]);
+    let mut rig = Rig::new::<1>(&[&first["clips"][0], &first["clips"][1], &second["clips"][1]]);
     // The first sample must sound: the start is found by it.
     assert!((0..length).step_by(7_919).all(|position| voices(position) + band(position) != 0));
     let mut check = |_, due: u64, [mix, first, second, _]: [f64; 4]| {
@@ -276,6 +291,7 @@ fn the_stems_sum_to_the_mix_sample_for_sample() {
     rig.seek(85_000);
     rig.run(30 * SECOND, &mut check);
     assert!(rig.finish() > 1.0);
+    remove(&[&mix, &first_stem, &second_stem]);
 }
 
 // ── with the route and the real flows ────────────────────────────────────────────────────────────────────────────────
@@ -366,4 +382,5 @@ fn a_comparison_goes_through_the_routes_to_the_flows() {
     assert!((answer["level"]["difference"].as_f64().unwrap() - difference).abs() < 1e-9, "the difference is that without MATCH");
     assert_eq!((&answer["level"]["match"]["on"], &answer["level"]["match"]["equally_loud"]), (&json!(true), &json!(true)));
     wbs_recording_player_app::bank().close();
+    remove(&[&take, &mix, &loud, &soft]);
 }
