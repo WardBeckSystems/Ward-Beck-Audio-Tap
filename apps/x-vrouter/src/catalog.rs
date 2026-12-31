@@ -112,7 +112,9 @@ pub fn destinations_from(rows: &[Value], formats: &HashMap<String, String>, devi
 
 /// Gives the label with each "video" (any case) made "audio", keeping the case of the first letter. Why: follow.
 pub fn audio_label(label: &str) -> String {
-    let low = label.to_lowercase();
+    // ASCII (American Standard Code for Information Interchange) letters only: the places in `low` are places in `label`.
+    // Full lower case changes the length of some letters, and then the label was cut inside a letter.
+    let low = label.to_ascii_lowercase();
     let mut out = String::new();
     let mut read_from = 0;
     while let Some(offset) = low[read_from..].find("video") {
@@ -144,6 +146,13 @@ pub fn audio_twin_flow<'a>(sources: &'a [Source], video_source: &Source) -> Opti
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A label with letters that get longer or shorter in lower case.
+    #[test]
+    fn a_label_in_any_language_follows() {
+        assert_eq!(audio_label("\u{130}\u{130} Video \u{e9}"), "\u{130}\u{130} Audio \u{e9}");
+        assert_eq!(audio_label("\u{212a}VIDEO\u{e9}"), "\u{212a}AUDIO\u{e9}");
+    }
 
     /// Only video and audio flows of every domain are sources, each once, the flow's domain first.
     #[test]
