@@ -50,6 +50,15 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
     assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
     assert_eq!(get("search=nuit").1, json!({"found": []}));
+    let plan = json!({"event_id": "urn:example:plan:1", "date": "2026-12-31", "time": "23:58:00Z", "channel": {"name": "Two"}});
+    assert_eq!(act(json!({"action": "add", "uuid": ASSET, "data_type": "planning", "value": plan})).0, 200);
+    assert_eq!(get(&format!("reconcile={ASSET}")).1["planned"][0]["as_run"], json!(null));
+    assert_eq!(get(&format!("reconcile={ASSET}&tolerance=soon")).0, 400);
+    // What only a part of the Tap may write is shown, and not edited here.
+    for (data_type, tier) in [("formats", "technical"), ("loudness", "technical"), ("publication_history", "technical"), ("rights", "rights")] {
+        let (status, answer) = act(json!({"action": "add", "uuid": ASSET, "data_type": data_type, "value": {}}));
+        assert!(status == 400 && answer["error"].as_str().unwrap().contains(&format!("the {tier} tier")), "{answer}");
+    }
     // What everybody can read of the state has no metadata in it.
     assert_eq!(get("").1["assets"], 1);
     assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);

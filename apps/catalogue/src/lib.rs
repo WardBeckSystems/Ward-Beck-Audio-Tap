@@ -9,6 +9,8 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
+//! GET  /api/catalogue?reconcile=<uuid> {planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}: the
+//!                                        plan of the asset beside what was published; &tolerance=<seconds>
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document
 //! POST /api/catalogue {"action": "register", path | uuid}
@@ -38,6 +40,9 @@ use std::time::Duration;
 use wbs_asset_catalogue::types::DATA_TYPES;
 use wbs_asset_catalogue::{Authority, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
+
+/// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
+const RECONCILE_TOLERANCE: u32 = 1800;
 
 /// Gives the path of the database, beside the log.
 fn file() -> PathBuf {
@@ -96,6 +101,8 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"found": store()?.search(&search)?}))
     } else if query_value(query, "assets").is_some() {
         Ok(json!({"assets": store()?.assets(number(query, "assets", 0)?, number(query, "limit", 50)?)?}))
+    } else if let Some(uuid) = query_value(query, "reconcile") {
+        store()?.reconcile(&uuid, f64::from(number(query, "tolerance", RECONCILE_TOLERANCE)?))
     } else if query_value(query, "queue").is_some() {
         Ok(json!({"queue": store()?.write_backs()?}))
     } else {
