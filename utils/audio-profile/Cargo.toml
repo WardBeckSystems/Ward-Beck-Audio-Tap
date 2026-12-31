@@ -1,0 +1,19 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-audio-profile"
+description = "The loudness and quality control profile of one finished recording: BS.1770 loudness, loudness range, peaks, clipping, silence, DC offset, repeated blocks, phase and presence, judged against a named delivery target"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# the checksum of the audio: the same algorithm as the identity of a SPROCKETS recording
+sha2 = "0.10"
+# the K-weighting, the loudness formula and the true peak interpolator of the live meters: one copy for all
+wbs-fault-detectors.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

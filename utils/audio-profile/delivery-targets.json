@@ -1,0 +1,29 @@
+{
+  "targets": [
+    {
+      "name": "EBU R 128",
+      "source": "EBU R 128 version 5 (2023), items h and m: -23.0 LUFS, 0.2 LU for measurement errors, 1.0 LU where the target is not achievable practically (live); true peak at most -1 dBTP, 0.3 dB measurement tolerance",
+      "limits": [
+        { "measure": "integrated_loudness", "pass": [-23.2, -22.8], "warn": [-24.0, -22.0] },
+        { "measure": "true_peak", "pass": [null, -1.0], "warn": [null, -0.7] }
+      ]
+    },
+    {
+      "name": "EBU R 128 s1",
+      "source": "EBU R 128 s1 (short-form content: advertisements, promos): -23.0 LUFS, 0.2 LU for measurement errors; maximum short-term loudness -18.0 LUFS, 0.2 LU tolerance; true peak at most -1 dBTP, 0.3 dB measurement tolerance",
+      "limits": [
+        { "measure": "integrated_loudness", "pass": [-23.2, -22.8] },
+        { "measure": "maximum_short_term", "pass": [null, -18.0], "warn": [null, -17.8] },
+        { "measure": "true_peak", "pass": [null, -1.0], "warn": [null, -0.7] }
+      ]
+    },
+    {
+      "name": "ATSC A/85 short-form",
+      "source": "ATSC A/85: -24 LKFS within 2 dB, true peak at most -2 dBTP. Short-form content, by the full mix. Long-form content is measured by its dialogue: this profile does not do that, module M437 does",
+      "limits": [
+        { "measure": "integrated_loudness", "pass": [-26.0, -22.0] },
+        { "measure": "true_peak", "pass": [null, -2.0] }
+      ]
+    }
+  ]
+}
