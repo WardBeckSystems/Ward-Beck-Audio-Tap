@@ -36,6 +36,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 mod browser;
+mod caller;
 mod confirm;
 mod http;
 mod instance;
