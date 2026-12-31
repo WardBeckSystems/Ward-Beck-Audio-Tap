@@ -461,3 +461,7 @@ fn real_obs() {
     let reply = record::status();
     assert!(reply.video_frames_per_second > 0.0 && reply.disk_free_megabytes > 0.0 && !reply.format.is_empty(), "{reply:?}");
 }
+
+/// The A/V record key of SPROCKETS against a real OBS: sound and picture in one take.
+#[path = "real_record_tests.rs"]
+mod real_record;
