@@ -222,13 +222,19 @@ players and the A/V player. It has no prices and makes no bills.
 | `/api/as-run?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
 | `/api/as-run?verify=1` | The check of the whole chain and of the notes, as for `/api/ledger` |
 | `/api/as-run?settings=1` | The settings below |
+| `/api/as-run?markers=<uuid>` | The cue markers that the asset catalogue keeps of a recording, as a record of [utils/cue-markers](../utils/cue-markers/README.md): `{markers: {schema, asset, sample_rate, markers} \| null}`. The name of a person is not kept: it reads `a person` |
 
 | POST body | Does |
 |---|---|
 | `{"action": "compare", "log": {…}, "outputs"?: […]}` | Puts a planned log ([utils/broadcast-log](../utils/broadcast-log)) beside what was played: `{log, rows, not_planned, unknown_lines, starts_that_go_back, lost_notes, …}`. `log` comes back with its `as_run` filled. Without `outputs`: those that the settings declare for its service. Nothing is kept |
 | `{"action": "compare_text", "text", "layout", "service", "date", "outputs"?}` | The same with a text log of a traffic or a music system. `layout`: `rivendell-standard` or `rivendell-counterpoint`. The text is UTF-8 |
+| `{"action": "resolve", "log": {…}}` | Finds the recording of each line that plays one, by its house number: it must be all of an identifier of exactly one asset (`/api/catalogue?identifier=`). Never by the title. `{log, lines_that_play, resolved, not_found, more_than_one, not_filled, unknown_lines, is_ready}`: the lists have the positions of the lines without a recording, which stay in `log`. `is_ready`: every line that plays has one asset, and every line was read. Nothing is kept: the caller keeps `log` |
+| `{"action": "resolve_text", "text", "layout", "service", "date"}` | The same with a text log, as `compare_text` |
+| `{"action": "hand_over_plan", "log": {…}}` | Gives each resolved line to the data type `planning` of its asset, once: `{added, there_already, not_taken: [{position, line_identifier, reason}]}`. `/api/catalogue?reconcile=<uuid>` then shows the plan of an asset beside what was published. A text that is read again gives the same plan: the same service at the same time of the same day is there already |
+| `{"action": "markers", "record": {…}}` | Keeps the cue markers of a recording in the catalogue, in place of those that it had: `{kept}` |
+| `{"action": "cart_log", "log": {…}, "player": 0, "from"?: 1, "count"?: 16, "play"?: true}` | Gives the lines from the position `from` to the cart rack as the log of one PL400 (`POST /api/carts {"log": …}`): the address of each recording, the markers that a person set or accepted (those of the line before those of the catalogue), and its transition. At most 16 items. It ends in front of a line that waits for a person (`stop`) and at a line without a recording. `{items, left_out, proposals_not_used, carts}` |
 | `{"action": "hand_over", "day": "2026-12-31"}` | Gives the finished airings of the declared outputs to the publication history of the asset catalogue, each one once: `{added, there_already, not_taken: [{airing, item, reason}], not_declared, lost_notes}` |
-| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none), `house_number_scheme` (null: a line finds its recording by an identifier of any scheme; a label such as `house number`: only by one of that scheme). A key that is not given stays |
 | `{"action": "note"}` | Adds the latest hash to the notes in `notes_folder` |
 
 No route adds an airing. 400: a wrong request. 409: another program holds the log. 503: the disk refuses.

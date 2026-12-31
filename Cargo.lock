@@ -4849,6 +4849,7 @@ dependencies = [
  "wbs-asset-catalogue",
  "wbs-asset-ledger",
  "wbs-broadcast-log",
+ "wbs-cue-markers",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -4870,6 +4871,7 @@ dependencies = [
  "wbs-asset-ledger",
  "wbs-broadcast-log",
  "wbs-common",
+ "wbs-cue-markers",
  "wbs-log",
 ]
 

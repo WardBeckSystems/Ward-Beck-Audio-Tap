@@ -22,6 +22,8 @@ wbs-asset-catalogue.workspace = true
 wbs-asset-ledger.workspace = true
 wbs-broadcast-log.workspace = true
 wbs-common.workspace = true
+# the markers of a recording as the catalogue keeps them, for the log that the cart rack plays
+wbs-cue-markers.workspace = true
 wbs-log.workspace = true
 
 [target.'cfg(any(unix, windows))'.dependencies]

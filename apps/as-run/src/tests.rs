@@ -2,6 +2,7 @@
 //! The tests of the routes, in the folder of the test program (wbs_log gives each test program one of its own).
 
 use super::*;
+use std::sync::Mutex;
 use wbs_plugin::reply::Reply;
 
 /// Sends a request to the plugin. Gives the status and the answer.
@@ -78,4 +79,93 @@ fn the_routes_show_compare_and_hand_over_a_day() {
     assert_eq!(act(json!({"action": "note"})).1["added"], true);
     assert_eq!(get("verify=1")["notes_agreed"], 1);
     assert_eq!(act(json!({"action": "add", "item": "never.wav"})).0, 400, "no route adds an airing");
+    the_plan_and_the_markers_go_through_the_routes(asset, &text);
+}
+
+/// The catalogue and the cart rack of the test: they keep what this plugin asks of them by their routes.
+struct Others;
+
+static ASKED: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+/// The values that the catalogue of the test has of its one asset: the number of each entry, its data type and its value.
+static KEPT: Mutex<Vec<(i64, String, Value)>> = Mutex::new(Vec::new());
+const KNOWN: &str = "019b7212-0000-7000-8000-00000000000a";
+
+impl wbs_plugin::Plugin for Others {
+    fn name(&self) -> &'static str {
+        "others"
+    }
+
+    fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
+        if path != "/api/catalogue" {
+            return None;
+        }
+        let answer = if let Some(value) = query_value(query, "identifier") {
+            json!({"assets": if value == "001234" { vec![KNOWN] } else { Vec::new() }})
+        } else if query_value(query, "uuid").as_deref() == Some(KNOWN) {
+            let mut entries = json!({});
+            for (entry, data_type, value) in KEPT.lock().unwrap().iter() {
+                entries[data_type].as_array_mut().map(|list| list.push(json!({"entry_id": entry, "value": value}))).unwrap_or_else(|| entries[data_type] = json!([{"entry_id": entry, "value": value}]));
+            }
+            json!({"uuid": KNOWN, "entries": entries})
+        } else {
+            return Some(Ok(wbs_plugin::reply::json_error(404, "the catalogue does not know this asset")));
+        };
+        Some(Ok(wbs_plugin::json_reply(&answer)))
+    }
+
+    fn post(&self, path: &str, body: &str) -> Option<wbs_plugin::RouteResult> {
+        if !["/api/catalogue", "/api/carts"].contains(&path) {
+            return None;
+        }
+        let body: Value = serde_json::from_str(body).unwrap();
+        ASKED.lock().unwrap().push((path.to_string(), body.clone()));
+        let mut kept = KEPT.lock().unwrap();
+        match body["action"].as_str() {
+            Some("add") => {
+                let entry = kept.iter().map(|(entry, _, _)| *entry).max().unwrap_or(0) + 1;
+                kept.push((entry, body["data_type"].as_str().unwrap().to_string(), body["value"].clone()));
+            }
+            Some("remove") => kept.retain(|(entry, _, _)| Some(*entry) != body["entry_id"].as_i64()),
+            _ => {}
+        }
+        Some(Ok(wbs_plugin::json_reply(&json!({"log": {"player": body["log"]["player"], "state": "loading"}}))))
+    }
+}
+
+/// The plan and the markers go to the catalogue by its route, and the short log to the cart rack by its own
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#165, #166, #188).
+fn the_plan_and_the_markers_go_through_the_routes(asset: &str, text: &str) {
+    let resolve = |text: &str| act(json!({"action": "resolve_text", "text": text, "layout": "rivendell-counterpoint", "service": "CKUT", "date": "2025-12-31"}));
+    assert!(resolve(text).1["error"].as_str().unwrap().contains("the asset catalogue does not run"), "without a catalogue nothing is guessed");
+    wbs_plugin::register(&Others);
+    let unknown = format!("{:<10}{:<15}{:<34} {:<9}{:<32} {:<32}\n", "23:59:00", "001235", "Unknown", "00:00:30", "", "");
+    let (status, resolved) = resolve(&format!("{text}{unknown}"));
+    assert_eq!((status, &resolved["resolved"], &resolved["not_found"], &resolved["is_ready"]), (200, &json!(1), &json!([2]), &json!(false)), "{resolved}");
+    assert_eq!(resolved["log"]["lines"][0]["asset"], asset);
+    assert_eq!(act(json!({"action": "resolve", "log": resolved["log"]})).1["resolved"], 1);
+
+    act(json!({"action": "settings", "outputs": {"wbs-carts-pl400-1": {"service": "CKUT", "channel": "90.3 FM"}}}));
+    let (status, plan) = act(json!({"action": "hand_over_plan", "log": resolved["log"]}));
+    assert_eq!((status, plan["added"].as_array().unwrap().len(), &plan["not_taken"][0]["position"]), (200, 1, &json!(2)), "{plan}");
+    let told = ASKED.lock().unwrap().last().unwrap().clone();
+    assert_eq!((told.0.as_str(), &told.1["data_type"], &told.1["value"]["channel"]["name"], &told.1["source"]["kind"]), ("/api/catalogue", &json!("planning"), &json!("90.3 FM"), &json!("import")));
+    assert_eq!(act(json!({"action": "hand_over_plan", "log": resolved["log"]})).1["there_already"], 1);
+
+    assert_eq!(get(&format!("markers={asset}"))["markers"], json!(null));
+    let record = json!({"schema": "wbs-cue-markers/1", "asset": asset, "sample_rate": 48_000, "markers": {"segue_start": {"sample": 96_000, "set_by": {"kind": "person", "name": "Host"}}}});
+    assert_eq!(act(json!({"action": "markers", "record": record})).1, json!({"kept": 1}));
+    assert_eq!(act(json!({"action": "markers", "record": record})).1, json!({"kept": 1}));
+    let kept = get(&format!("markers={asset}"));
+    assert_eq!((&kept["markers"]["schema"], &kept["markers"]["markers"]["segue_start"]["sample"]), (&json!("wbs-cue-markers/1"), &json!(96_000)));
+    assert_eq!(KEPT.lock().unwrap().iter().filter(|(_, data_type, _)| data_type == "parts").count(), 1, "the new markers took the place of the old ones");
+    let mut newer = record.clone();
+    newer["schema"] = json!("wbs-cue-markers/2");
+    assert_eq!(act(json!({"action": "markers", "record": newer})).0, 400);
+    assert_eq!(send("GET", "markers=one").0, 400);
+
+    let (status, sent) = act(json!({"action": "cart_log", "log": resolved["log"], "player": 2, "play": true}));
+    assert_eq!((status, &sent["carts"]["state"], &sent["left_out"][0]["position"]), (200, &json!("loading"), &json!(2)), "{sent}");
+    let told = ASKED.lock().unwrap().last().unwrap().clone();
+    assert_eq!(told, ("/api/carts".to_string(), json!({"log": {"player": 2, "play": true, "items": [{"asset": format!("urn:uuid:{asset}"), "position": 1, "title": "Sponsor", "sample_rate": 48_000, "markers": {"segue_start": 96_000}}]}})));
+    assert_eq!(act(json!({"action": "cart_log", "log": resolved["log"], "player": 0, "from": 2})).0, 400, "nothing from there can be played");
 }
