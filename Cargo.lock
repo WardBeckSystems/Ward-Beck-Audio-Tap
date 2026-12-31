@@ -6151,6 +6151,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-virtual-clips"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "wbs-watermark"
 version = "0.1.0"
 dependencies = [

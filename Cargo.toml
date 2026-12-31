@@ -116,6 +116,8 @@ wbs-sacn = { path = "utils/sacn" }
 wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
 # the one IS-05 writer (MXL transport) of the VIDEO ROUTER and the MULTIVIEWER (XTM.WBSps.ca#197)
 wbs-is05-writer = { path = "utils/is05-writer" }
+# virtual clips: a clip as pointers into recordings, and the renderer that makes its samples (Site-building-tools #160)
+wbs-virtual-clips = { path = "utils/virtual-clips" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
