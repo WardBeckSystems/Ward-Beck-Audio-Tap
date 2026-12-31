@@ -17,6 +17,7 @@ data_types! {
     // #171 title, alternativeTitle
     titles::Title,
     // #172 identifier
+    identifiers::Identifier,
     // #173 creator, contributor, publisher
     // #174 subject, topic, theme
     // #175 description
