@@ -36,6 +36,7 @@ data_types! {
     languages::Language,
     // #183 relation, isVersionOf, hasPart and the other relations
     // #184 coverage
+    coverage::Coverage,
     // #185 rights
     // #186 version
     // #187 publicationHistory
