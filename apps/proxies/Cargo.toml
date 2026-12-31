@@ -10,6 +10,7 @@ publish.workspace = true
 serde_json.workspace = true
 uuid = "1"
 wbs-audio-proxies.workspace = true
+wbs-log.workspace = true
 wbs-plugin.workspace = true
 
 [build-dependencies]

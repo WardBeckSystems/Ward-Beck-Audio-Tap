@@ -13,7 +13,8 @@
 //! ```
 //! An answer of 202 has the state: the work is not done yet. 404: no such recording. 409: the state, with the reason.
 //!
-//! A recorder calls `POST {"make": uuid, "path": …}` when it has closed a file. A recording that is asked for by its UUID
+//! A recorder calls `POST {"make": uuid, "path": …}` when it has closed a file. The file is in a folder of SPROCKETS or in a
+//! store of the import (WBS_IMPORT_STORES). A recording that is asked for by its UUID
 //! alone is looked for with `GET /api/sprockets/asset`; without that route only the recordings that came with a path are known.
 
 use serde_json::{json, Map, Value};
@@ -97,6 +98,26 @@ fn listening(query: &str) -> Result<Reply, String> {
     Ok(reply(answer, |bytes| file_reply("audio/ogg", bytes)))
 }
 
+/// Gives the folders with recordings: those of SPROCKETS (sprockets.json beside the log) and the stores of the import.
+///
+/// Why its file: a plugin does not depend on another one. The ledger (apps/ledger/src/settings.rs) does the same.
+fn recording_folders() -> Vec<PathBuf> {
+    let saved: Value = std::fs::read_to_string(wbs_log::log_path().with_file_name("sprockets.json")).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let recent = saved["recent"].as_array().into_iter().flatten();
+    let named = std::iter::once(&saved["folder"]).chain(recent).filter_map(Value::as_str).filter(|text| !text.is_empty()).map(PathBuf::from);
+    let home = ["HOME", "USERPROFILE"].into_iter().find_map(std::env::var_os).map(|home| PathBuf::from(home).join("Recordings").join("WBS Sprockets"));
+    let stores = std::env::var_os("WBS_IMPORT_STORES").unwrap_or_default();
+    named.chain(home).chain(std::env::split_paths(&stores).filter(|folder| folder.is_absolute())).collect()
+}
+
+/// Gives the real path of a recording. Why only in these folders: the answers give the sound of the file. A file in
+/// another place and one that is not there get the same words.
+fn recording_at(asked: &Path) -> Result<PathBuf, String> {
+    let real = asked.canonicalize().ok();
+    let is_inside = |real: &PathBuf| recording_folders().iter().filter_map(|folder| folder.canonicalize().ok()).any(|folder| real.starts_with(folder));
+    real.filter(is_inside).ok_or_else(|| "path: no file in a folder with recordings".to_string())
+}
+
 /// Does what a POST asks for.
 fn act(request: &Map<String, Value>) -> Result<Reply, String> {
     let text = |name: &str| request.get(name).map(|value| value.as_str().ok_or_else(|| format!("{name} is a text"))).transpose();
@@ -107,7 +128,8 @@ fn act(request: &Map<String, Value>) -> Result<Reply, String> {
         proxies().clear();
         return Ok(json_reply(&proxies().status()));
     }
-    let answer = proxies().make(text("make")?.map(identifier).transpose()?, text("path")?.map(Path::new));
+    let path = text("path")?.map(|path| recording_at(Path::new(path))).transpose()?;
+    let answer = proxies().make(text("make")?.map(identifier).transpose()?, path.as_deref());
     Ok(reply(answer, |state| json_reply(&state)))
 }
 

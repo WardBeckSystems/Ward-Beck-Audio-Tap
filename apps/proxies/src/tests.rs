@@ -16,6 +16,8 @@ fn answer(result: Option<RouteResult>) -> (u16, Value) {
 fn each_question_gets_its_status() {
     let folder = std::env::temp_dir().join(format!("wbs-proxies-route-{}", std::process::id()));
     std::env::set_var("WBS_PROXY_CACHE_DIR", &folder);
+    let store = std::env::temp_dir().join(format!("wbs-proxies-store-{}", std::process::id()));
+    std::env::set_var("WBS_IMPORT_STORES", &store);
     let get = |path: &str, query: &str| answer(ProxiesPlugin.get(path, query));
     let post = |body: &str| answer(ProxiesPlugin.post("/api/proxies", body));
     let unknown = "uuid=0192e4a0-0000-7000-8000-000000000001";
@@ -30,6 +32,23 @@ fn each_question_gets_its_status() {
     assert_eq!(get("/api/proxies/peaks", &format!("{unknown}&samples_per_point=300")).0, 400);
     assert_eq!(post("{}").0, 400);
     assert_eq!(post(r#"{"path": "/no/such/file.wav"}"#).0, 400);
+    // A file in another place is not opened, by no way to it, and nobody hears whether it is there.
+    let outside = store.with_extension("outside");
+    std::fs::create_dir_all(&store).unwrap();
+    for file in [store.join("take.wav"), outside.clone()] {
+        std::fs::write(file, "text").unwrap();
+    }
+    let told = |path: &Path| post(&json!({"path": path}).to_string()).1["error"].as_str().unwrap().to_string();
+    let not_there = told(Path::new("/no/such/file.wav"));
+    assert_eq!(told(&store.join("take.wav")), "this is not a WAVE file");
+    assert_eq!((told(&outside), told(&store.join("..").join(outside.file_name().unwrap()))), (not_there.clone(), not_there.clone()));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, store.join("link.wav")).unwrap();
+        assert_eq!(told(&store.join("link.wav")), not_there);
+    }
+    std::fs::remove_dir_all(&store).unwrap();
+    std::fs::remove_file(&outside).unwrap();
     assert_eq!(post(r#"{"make": 5}"#).0, 400);
     assert_eq!(post(r#"{"make": "0192e4a0-0000-7000-8000-000000000001"}"#).0, 404);
     assert_eq!(post(r#"{"cancel": "0192e4a0-0000-7000-8000-000000000001"}"#), (200, json!({"cancelled": false})));

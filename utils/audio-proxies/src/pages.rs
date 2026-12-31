@@ -130,7 +130,8 @@ fn next_page(file: &mut (impl Read + Seek), wanted: impl FnOnce(u64) -> bool) ->
 
 /// Gives a playable part of an Ogg Opus file made here: its two header pages, then the pages with audio between `from`
 /// and `to`, in samples of TIME_RATE. The part starts and ends at a page, so it can hold up to one second more on each side.
-pub fn part(file: &mut (impl Read + Seek), from: u64, to: u64) -> std::io::Result<Vec<u8>> {
+/// None: it is longer than `most` bytes, and no more of it is read.
+pub fn part(file: &mut (impl Read + Seek), from: u64, to: u64, most: usize) -> std::io::Result<Option<Vec<u8>>> {
     let (mut out, mut sequence, mut page_start, mut to) = (Vec::new(), 0u32, 0u64, to);
     while page_start < to {
         let start = page_start;
@@ -144,7 +145,10 @@ pub fn part(file: &mut (impl Read + Seek), from: u64, to: u64) -> std::io::Resul
             seal(&mut page, sequence);
             sequence += 1;
             out.append(&mut page);
+            if out.len() > most {
+                return Ok(None);
+            }
         }
     }
-    Ok(out)
+    Ok(Some(out))
 }

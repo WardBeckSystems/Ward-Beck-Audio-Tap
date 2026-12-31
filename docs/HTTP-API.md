@@ -499,7 +499,7 @@ Peak files, a waveform picture and a small Opus file of a finished recording ([u
 | `/api/proxies/peaks?uuid=` | GET | A peak file (audiowaveform `.dat`, version 2, 16 bits). `samples_per_point=` 256, 1024, 4096, 16384 or 65536; `from=` and `count=` in points. At most 8 MB: the header has the number of points. |
 | `/api/proxies/picture?uuid=` | GET | A PNG picture, 1200 pixels wide, a lane for each channel. |
 | `/api/proxies/listening?uuid=` | GET | An Ogg Opus file. `from=` and `seconds=` give a part, in whole seconds. |
-| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}` or `{"clear": true}`. |
+| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}` or `{"clear": true}`. `path` is a file in a folder of SPROCKETS or in a store of the import. |
 
 A `GET` asks for what is missing: 202 has the state while the work is not done. 404: no such recording. 409: the state
 with the reason.

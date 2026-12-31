@@ -126,6 +126,9 @@ fn format_of(chunk: &[u8]) -> Result<Format, String> {
     Ok(format)
 }
 
+/// The most chunks of a file. Why: a page waits for the answer, and a file of nothing but empty chunks takes minutes.
+const MOST_CHUNKS: usize = 1024;
+
 /// The chunks of a WAVE file that are of use here.
 #[derive(Default)]
 struct Chunks {
@@ -138,8 +141,12 @@ struct Chunks {
 /// Reads the chunks after the first 12 bytes of `file`. The audio itself is passed over.
 fn read_chunks(file: &mut BufReader<&File>, file_length: u64) -> std::io::Result<Chunks> {
     let mut chunks = Chunks::default();
-    let mut position = 12u64;
+    let (mut position, mut count) = (12u64, 0);
     while let Some((name, size)) = chunk_header(file) {
+        count += 1;
+        if count > MOST_CHUNKS {
+            return Err(std::io::Error::other("it has too many chunks for a recording"));
+        }
         let start = position + 8;
         let mut length = size;
         match &name {

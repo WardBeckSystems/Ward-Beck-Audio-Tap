@@ -318,6 +318,8 @@ fn the_listening_proxy_has_the_sound_and_the_length_of_the_recording() {
         let level = level_of(1_000.0, heard.iter().copied().step_by(count));
         assert!((level - 0.5).abs() < 0.02, "{channels} channels: {level}");
         // From second 1 on, one second: its pages, that start and end at most a second away.
+        let part = |most: usize| pages::part(&mut std::io::Cursor::new(&file), pages::TIME_RATE, u64::MAX, most).unwrap();
+        assert!(part(file.len()).is_some() && part(500).is_none(), "a part is given up when it is too long, not when it is complete");
         let (_, heard) = hear(&content(&proxies, || proxies.listening(identifier, 1, Some(1))));
         assert!((48_000..=144_000).contains(&(heard.len() / count)), "{}", heard.len());
     }
@@ -585,6 +587,8 @@ fn what_is_not_a_recording_is_refused() {
     let text = String::from_utf8_lossy(&good).replace("FILE_UID", "OTHER_ID");
     assert!(refused(text.as_bytes()), "no UUID");
     assert!((13..good.len() - 60).all(|length| refused(&good[..length])), "cut short anywhere in its header");
+    let with_chunks = |count: usize| [good.clone(), b"JUNK\0\0\0\0".repeat(count)].concat();
+    assert!(!refused(&with_chunks(1000)) && refused(&with_chunks(1024)), "nothing but chunks");
     assert!(matches!(proxies.make(None, Some(&place.0)), Answer::Wrong(_)), "a folder");
     assert!(matches!(proxies.make(None, None), Answer::Wrong(_)));
     assert!(matches!(proxies.make(Some(Uuid::from_u128(9)), None), Answer::NotFound));

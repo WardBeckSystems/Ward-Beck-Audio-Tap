@@ -227,13 +227,15 @@ impl Proxies {
             let job = Job { cache: &self.0.cache, settings: &self.0.settings, progress: &progress };
             // A fault in one job must not stop the others.
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run(&path))).unwrap_or_else(|_| Err(Trouble::Source("the work stopped with a fault".into())));
+            // Before the state is held: every question waits for it.
+            let source = result.is_err().then(|| Source::open(&path).ok().map(|source| source.witness)).flatten();
             let mut state = self.state();
             state.running = None;
             if let Err(trouble) = result {
                 if trouble != Trouble::Cancelled {
                     wbs_log::warn("proxies", &format!("{identifier}: {}", trouble.text()));
                 }
-                state.failures.insert(identifier, Failure { trouble, source: Source::open(&path).ok().map(|source| source.witness), at: Instant::now() });
+                state.failures.insert(identifier, Failure { trouble, source, at: Instant::now() });
             }
             self.0.ended.notify_all();
         }
@@ -417,8 +419,7 @@ impl Proxies {
             }
             let start = from.saturating_mul(pages::TIME_RATE);
             let end = seconds.map_or(u64::MAX, |seconds| start.saturating_add(seconds.saturating_mul(pages::TIME_RATE)));
-            let bytes = pages::part(&mut file, start, end).map_err(|error| error.to_string())?;
-            if bytes.len() as u64 > MOST_SOUND { Err(TOO_LONG.into()) } else { Ok(bytes) }
+            pages::part(&mut file, start, end, MOST_SOUND as usize).map_err(|error| error.to_string())?.ok_or_else(|| TOO_LONG.into())
         })
     }
 }
