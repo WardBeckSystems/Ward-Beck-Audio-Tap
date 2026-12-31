@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use wbs_common::{dry_run, guard};
+use wbs_generators::identity::StereoIdentity;
 use wbs_plugin::services;
 
 /// Starts a pacat that plays s16le stereo at `rate` into wbs_input_bus, in its own session, with its path link
@@ -63,6 +64,9 @@ pub struct ToneSpecification {
     /// The pulses each second (1, 2, 10): a PPS_MS burst of a PPS_HZ square wave at the start of each 1/n s (in place
     /// of the tone). 0: none. It has priority over beep_hz.
     pub pulses_per_second: f64,
+    /// The stereo identity pattern: none | ebu_stereo | glits (XTM (Ward-Beck XTM console) issue 434). With a pattern,
+    /// `beep_hz`, `beep_left` and `pps` do nothing.
+    pub identity: StereoIdentity,
 }
 
 /// The length of a PPS (Pulse Per Second) pulse, in milliseconds. Why: a pulse is a low square wave (PULSE_HERTZ) for PULSE_MILLISECONDS at each tick.
@@ -95,7 +99,7 @@ pub fn gated_off(specification: &ToneSpecification, sample: u64) -> bool {
 impl Default for ToneSpecification {
     /// Gives 1 kHz at -18 dBFS, stereo, steady. Why: this is the standard line-up tone.
     fn default() -> Self {
-        ToneSpecification { frequency: 1000.0, frequency_right: None, level_decibels: -18.0, channel: "stereo".into(), beep_hertz: 0.0, beep_left: false, pulses_per_second: 0.0 }
+        ToneSpecification { frequency: 1000.0, frequency_right: None, level_decibels: -18.0, channel: "stereo".into(), beep_hertz: 0.0, beep_left: false, pulses_per_second: 0.0, identity: StereoIdentity::None }
     }
 }
 
@@ -106,6 +110,10 @@ impl ToneSpecification {
     /// Why: the face sends the setting in this form. A `freq` (frequency) that is not an integer gives an error.
     pub fn from_body(data: &Map<String, Value>) -> Result<Self, String> {
         let defaults = ToneSpecification::default();
+        let identity = match data.get("identity").filter(|value| !value.is_null()) {
+            None => StereoIdentity::None,
+            Some(value) => value.as_str().and_then(StereoIdentity::from_word).ok_or(format!("identity {value}: use none, ebu_stereo or glits"))?,
+        };
         Ok(ToneSpecification {
             frequency: wbs_values::whole_number_of(data.get("freq").unwrap_or(&json!(1000)))? as f64,
             frequency_right: data.get("freq_r").and_then(|value| value.as_f64()).filter(|frequency_value| *frequency_value > 0.0),
@@ -114,6 +122,7 @@ impl ToneSpecification {
             beep_hertz: data.get("beep_hz").and_then(|value| value.as_f64()).unwrap_or(0.0).clamp(0.0, 20.0),
             beep_left: data.get("beep_left").map(wbs_values::is_switched_on).unwrap_or(false),
             pulses_per_second: data.get("pps").and_then(|value| value.as_f64()).unwrap_or(0.0).clamp(0.0, 100.0),
+            identity,
         })
     }
 }
@@ -121,7 +130,7 @@ impl ToneSpecification {
 impl ToneSpecification {
     /// Gives the setting as JSON (JavaScript Object Notation). Why: the MXL (Media eXchange Layer) generator takes each reference's setting in this form.
     pub fn to_json(&self) -> Value {
-        json!({"freq": self.frequency, "freq_r": self.frequency_right, "level_db": self.level_decibels, "channel": self.channel, "beep_hz": self.beep_hertz, "beep_left": self.beep_left, "pps": self.pulses_per_second})
+        json!({"freq": self.frequency, "freq_r": self.frequency_right, "level_db": self.level_decibels, "channel": self.channel, "beep_hz": self.beep_hertz, "beep_left": self.beep_left, "pps": self.pulses_per_second, "identity": self.identity.word()})
     }
 }
 
@@ -176,12 +185,47 @@ fn restart_monitor() {
     }
 }
 
+/// Gives `chunk` s16le stereo frames of a tone under its identity pattern. `count` is the sample count since 1970.
+///
+/// Why: the listening stream must have the same gaps as the flow (wbs_generators::identity::stereo_pair makes both).
+fn identity_chunk(specification: &ToneSpecification, amplitude: f64, count: &mut u64, chunk: usize) -> Vec<u8> {
+    let pitches = (specification.frequency, specification.frequency_right.unwrap_or(specification.frequency));
+    let mut raw = Vec::with_capacity(chunk * 4);
+    for _ in 0..chunk {
+        let (left, right) = wbs_generators::identity::stereo_pair(specification.identity, *count, 48000, pitches, amplitude);
+        let (left, right) = match specification.channel.as_str() {
+            "left" => (left, 0.0),
+            "right" => (0.0, right),
+            "invert" => (left, -right),
+            _ => (left, right),
+        };
+        *count += 1;
+        raw.extend_from_slice(&((left * 32767.0) as i16).to_le_bytes());
+        raw.extend_from_slice(&((right * 32767.0) as i16).to_le_bytes());
+    }
+    raw
+}
+
+/// The sample count that a reference of the listening stream goes on from: on the clock again after 2 milliseconds of
+/// drift, in the pattern (the count since 1970) or in the second (beeps and pulses).
+fn count_on_the_clock(specification: &ToneSpecification, count: u64) -> u64 {
+    use wbs_generators::identity::{clock_sample, locked_count};
+    if specification.identity != StereoIdentity::None {
+        locked_count(count, clock_sample(48000), specification.identity.cycle_milliseconds() * 48, 96)
+    } else if specification.beep_hertz > 0.0 || specification.pulses_per_second > 0.0 {
+        locked_count(count, ntp_sample(), 48000, 96)
+    } else {
+        count
+    }
+}
+
 /// Gives `chunk` s16le stereo frames of a ToneSpec. `phase` is (left phase, right phase, sample count).
 ///
 /// Why: the monitor stream plays these frames. The function is separate so that a test can check it.
 pub fn tone_specification_chunk(specification: &ToneSpecification, phase: &mut (f64, f64, u64), chunk: usize) -> Vec<u8> {
     let two_pi = 2.0 * std::f64::consts::PI;
     let amplitude = if specification.level_decibels <= -90.0 { 0.0 } else { 10f64.powf(specification.level_decibels / 20.0) };
+    if specification.identity != StereoIdentity::None { return identity_chunk(specification, amplitude, &mut phase.2, chunk); }
     let (step_left, step_right) = (two_pi * specification.frequency / 48000.0, two_pi * specification.frequency_right.unwrap_or(specification.frequency) / 48000.0);
     let mut raw = Vec::with_capacity(chunk * 4);
     for _ in 0..chunk {
@@ -271,13 +315,7 @@ fn tone_stream_worker(specifications: Vec<ToneSpecification>) {
         // lock again after 2 milliseconds of drift.
         let mut sum = vec![0i32; 512];
         for (specification, phase) in specifications.iter().zip(phases.iter_mut()) {
-            if specification.beep_hertz > 0.0 || specification.pulses_per_second > 0.0 {
-                let (want, have) = (ntp_sample() as i64, (phase.2 % 48000) as i64);
-                let drift = (want - have).rem_euclid(48000);
-                if drift.min(48000 - drift) > 96 {
-                    phase.2 = want as u64;
-                }
-            }
+            phase.2 = count_on_the_clock(specification, phase.2);
             let chunk = tone_specification_chunk(specification, phase, 256);
             for (index, value) in sum.iter_mut().enumerate() {
                 *value += i16::from_le_bytes([chunk[2 * index], chunk[2 * index + 1]]) as i32;
@@ -302,4 +340,47 @@ fn tone_stream_worker(specifications: Vec<ToneSpecification>) {
     }
     drop(stdin);
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wbs_generators::identity::stereo_gate;
+
+    /// Checks the listening stream under a pattern: each frame is silent exactly where the gate of the flow is off.
+    #[test]
+    fn the_listening_stream_has_the_gaps_of_the_flow() {
+        let body = json!({"freq": 1000, "level_db": -18, "identity": "ebu_stereo", "beep_hz": 2, "pps": 10});
+        let specification = ToneSpecification::from_body(body.as_object().expect("an object")).expect("a known pattern");
+        assert_eq!(specification.to_json()["identity"], "ebu_stereo");
+        let start = 1_800_000_000u64 * 48000 + 11_000;
+        let mut phase = (0.0, 0.0, start);
+        let chunk = tone_specification_chunk(&specification, &mut phase, 3 * 48000);
+        assert_eq!(phase.2, start + 3 * 48000);
+        let mut gap = 0;
+        for (index, frame) in chunk.chunks(4).enumerate() {
+            let (left, right) = (i16::from_le_bytes([frame[0], frame[1]]), i16::from_le_bytes([frame[2], frame[3]]));
+            let (left_on, _) = stereo_gate(StereoIdentity::EbuStereo, start + index as u64, 48000);
+            if !left_on { assert_eq!(left, 0, "the left plays in its gap at frame {index}"); gap += 1; }
+            // in the gap of the left the right goes on: this is how a crossed pair is seen
+            if !left_on && (11_000 + index) % 48 == 12 { assert!(right > 4000, "the right is silent in the gap of the left"); }
+        }
+        assert_eq!(gap, 12_000, "250 milliseconds of gap in 3 seconds");
+    }
+
+    /// Checks the words of `identity`: missing or null is none, an unknown word is an error, and an old body plays as before.
+    #[test]
+    fn an_unknown_pattern_is_an_error() {
+        let read = |body: Value| ToneSpecification::from_body(body.as_object().expect("an object"));
+        assert_eq!(read(json!({"freq": 1000})).expect("an old body").identity, StereoIdentity::None);
+        assert_eq!(read(json!({"freq": 1000, "identity": null})).expect("null").identity, StereoIdentity::None);
+        assert_eq!(read(json!({"identity": "glits"})).expect("glits").identity, StereoIdentity::Glits);
+        assert!(read(json!({"identity": "left_once"})).expect_err("an unknown word").contains("use none, ebu_stereo or glits"));
+        assert!(read(json!({"identity": 2})).is_err());
+        let old = read(json!({"freq": 1000, "beep_hz": 2, "beep_left": true})).expect("an old body");
+        assert_eq!(old, ToneSpecification { beep_hertz: 2.0, beep_left: true, ..Default::default() });
+        // the count of a reference with a pattern goes to the clock; a steady tone keeps its own
+        assert_eq!(count_on_the_clock(&ToneSpecification::default(), 5), 5);
+        assert!(count_on_the_clock(&read(json!({"identity": "glits"})).expect("glits"), 5) > 1_700_000_000 * 48000);
+    }
 }
