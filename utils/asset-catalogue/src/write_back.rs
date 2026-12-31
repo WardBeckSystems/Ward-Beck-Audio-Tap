@@ -65,6 +65,11 @@ fn queue(transaction: &Transaction, condition: &str, value: &str) -> Result<()> 
     Ok(())
 }
 
+/// Puts every file that has a profile into the queue. Why: something of every document changed.
+pub(crate) fn queue_all(transaction: &Transaction) -> Result<()> {
+    queue(transaction, "profile <> ?1", "")
+}
+
 /// Checks that this worker still has the job, and that the asset may still be written.
 fn check_claim(transaction: &Transaction, job: &Job) -> Result<()> {
     let sql = "SELECT role FROM write_back JOIN asset_file USING (path) JOIN asset ON uuid = asset_uuid WHERE path = ?1 AND state = 'running' AND claim = ?2";

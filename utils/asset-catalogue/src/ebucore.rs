@@ -2,10 +2,15 @@
 //! The EBUCore document of an asset (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1): `ebuCoreMain` with one
 //! `coreMetadata`. Each data type writes and reads its own elements; this file puts them together.
 //!
-//! The same asset at the same revision always gives the same text. Why: the write-back then sees that a file has it.
+//! What belongs to the document and not to a data type is in exchange.rs: who provides it, and the checksum of the audio.
+//!
+//! The same asset at the same revision, with the same provider, always gives the same text. Why: the write-back then sees that a file has it.
 
+use crate::entry::Entry;
 use crate::error::{refused, Error, Result};
+use crate::exchange;
 use crate::store::{add, changed, check_edit, role_of, uuid_of, values, Edit, Store};
+use crate::types::formats::TechnicalFormat;
 use crate::types::DATA_TYPES;
 use crate::xml::{is_ebucore, Element};
 use roxmltree::Document;
@@ -49,6 +54,9 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
             }
         }
     }
+    if data_types.is_none_or(|chosen| chosen.iter().any(|name| name == TechnicalFormat::NAME)) {
+        exchange::write_checksum(transaction, uuid, &mut core)?;
+    }
     let main = Element::new("ebucore:ebuCoreMain")
         .attribute("xmlns:ebucore", Some("urn:ebu:metadata-schema:ebucore"))
         .attribute("xmlns:dc", Some("http://purl.org/dc/elements/1.1/"))
@@ -59,6 +67,7 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
         .attribute("documentId", Some(format!("urn:uuid:{uuid}")))
         .attribute("writingLibraryName", Some(WRITER))
         .child(core);
+    let main = exchange::provider(transaction)?.iter().fold(main, |main, provider| main.child(provider.to_xml("ebucore:metadataProvider")));
     let mut text = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     main.write(&mut text);
     text.push('\n');
@@ -90,6 +99,7 @@ impl Store {
         imported.not_read.extend(unknown.iter().map(|name| format!("{name}: not in this catalogue yet")));
         self.write(|transaction| {
             role_of(transaction, &uuid)?;
+            exchange::compare(transaction, &uuid, core, &mut imported.not_read)?;
             for data_type in DATA_TYPES {
                 let found = (data_type.read_xml)(core, &mut imported.not_read);
                 if found.is_empty() {

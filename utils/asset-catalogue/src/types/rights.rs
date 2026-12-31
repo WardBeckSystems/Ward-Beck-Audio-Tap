@@ -40,7 +40,7 @@ pub struct Party {
 }
 
 impl Party {
-    pub(super) fn check(&self, what: &str) -> Result<(), String> {
+    pub(crate) fn check(&self, what: &str) -> Result<(), String> {
         match (&self.organisation, &self.person) {
             (Some(name), None) | (None, Some(name)) => check_text(&format!("the name of {what}"), name)?,
             _ => return Err(format!("{what} is an organisation or a person")),
@@ -52,15 +52,15 @@ impl Party {
     }
 
     /// False: it is a person, and nobody declared that the name may leave.
-    pub(super) fn may_leave(&self) -> bool {
+    pub(crate) fn may_leave(&self) -> bool {
         self.person.is_none() || self.may_leave
     }
 
-    pub(super) fn name(&self) -> Option<&String> {
+    pub(crate) fn name(&self) -> Option<&String> {
         self.organisation.as_ref().or(self.person.as_ref())
     }
 
-    pub(super) fn to_xml(&self, element: &str) -> Element {
+    pub(crate) fn to_xml(&self, element: &str) -> Element {
         let details = match &self.person {
             Some(person) => Element::new("ebucore:contactDetails").child(Element::new("ebucore:name").text(person)),
             None => Element::new("ebucore:organisationDetails").child(Element::new("ebucore:organisationName").text(self.organisation.as_deref().unwrap_or_default())),
@@ -69,7 +69,7 @@ impl Party {
     }
 
     /// Reads a party. A person who comes from a document may not leave again until somebody declares it.
-    pub(super) fn from_xml(node: Node, what: &str, not_read: &mut Vec<String>) -> Option<Party> {
+    pub(crate) fn from_xml(node: Node, what: &str, not_read: &mut Vec<String>) -> Option<Party> {
         let names = |path: [&'static str; 2]| elements_at(node, &path).into_iter().filter_map(text_of).collect::<Vec<String>>();
         let (organisations, people) = (names(["organisationDetails", "organisationName"]), names(["contactDetails", "name"]));
         let is_simple = organisations.len() + people.len() == 1 && node.descendants().filter(Node::is_element).count() == 3;
@@ -173,7 +173,8 @@ pub struct Rights {
     /// When the rights apply. None: nobody declared it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dates: Option<Dates>,
-    /// The rightsClearanceFlag of EBUCore, as it was declared.
+    /// The rightsClearanceFlag of EBUCore, as it was declared. Read its meaning from who declared it: the schema says that it
+    /// tells open issues, and the EBUCore ontology says that the rights are cleared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clearance_flag: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

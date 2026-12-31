@@ -3,6 +3,7 @@
 //! helpers of all of them: a folder that goes away, and WAVE files as SPROCKETS writes them.
 
 mod database;
+pub(crate) mod exchange;
 mod files;
 
 use crate::{Edit, Search, Store};
