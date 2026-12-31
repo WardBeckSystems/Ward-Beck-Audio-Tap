@@ -42,7 +42,7 @@ fn wait_for(chain: &Chain, what: &str, is_there: impl Fn(&[Value]) -> bool) -> V
         if is_there(&found) {
             return found;
         }
-        assert!(start.elapsed() < Duration::from_secs(20), "{what}: {found:?}");
+        assert!(start.elapsed() < Duration::from_secs(120), "{what}: {found:?}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }

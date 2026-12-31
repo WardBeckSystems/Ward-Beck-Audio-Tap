@@ -48,5 +48,7 @@ function. Only outputs that somebody declared as a service are publications.
 ## Limits
 
 - An airing on the border of two days can belong to a line of both: a comparison sees one day.
+- Each entry waits for the disk. When the Tap stops, it waits 2 seconds at most for the last ends; on a slow disk with many
+  players on air, some can be missing, and those airings stay without an end.
 - A day is found by reading the whole log.
 - The notes of a player that ends without a word (a crash) are lost with it: at most 0.1 seconds of them.
