@@ -40,6 +40,13 @@ fn is_level_word(word: &str) -> bool {
     matches!(word, "level" | "fader" | "fader1" | "fader2")
 }
 
+/// Tells if a parameter of the monitor (`headphones/<second>/…/<last>`) stays out of each snapshot: the control room
+/// (which loudspeakers play, their level and trims), the HEAR pre-selects and the listening checks (XTM (Ward-Beck XTM
+/// console) #436). Why: a recall must never change the loudspeakers, what the operator hears, or leave a check on.
+fn leaves_out_of_monitor(second: &str, last: &str) -> bool {
+    second == "control_room" || matches!(last, "preselect" | "cut_left" | "cut_right" | "invert_right")
+}
+
 /// Gives the part of the console that `parameter` belongs to, or None when no snapshot holds it.
 pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
     if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.set.is_none() || parameter.get.is_none() || parameter.without_undo {
@@ -51,6 +58,9 @@ pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
         return None;
     }
     let second = words.get(1).copied().unwrap_or("");
+    if parameter.module == "headphones" && leaves_out_of_monitor(second, last) {
+        return None;
+    }
     // A bus assignment: `faders/3/sub/2`, `a566/1/2/bus/3`.
     let assigns = words.len() > 2 && matches!(words[words.len() - 2], "sub" | "bus") && last.chars().all(|character| character.is_ascii_digit());
     Some(match parameter.module {
@@ -97,6 +107,9 @@ mod tests {
         assert_eq!(part("matrix", "matrix/1/2/on", true), Some("routes"));
         assert_eq!(part("matrix", "matrix/1/2/level", false), Some("faders"));
         assert_eq!(part("headphones", "headphones/level", false), Some("monitor"));
+        // The DIM DEPTH of Cue/HP is recalled with the monitor part, at once: it is no fader (XTM #437).
+        assert_eq!(part("headphones", "headphones/dim_depth", false), Some("monitor"));
+        assert!(!fades(&parameter("headphones", "headphones/dim_depth", false)));
         assert_eq!(part("racks", "racks/m425/lf_gain_db", false), Some("eq"));
     }
 
@@ -104,6 +117,11 @@ mod tests {
     fn momentary_keys_names_and_other_modules_are_in_no_snapshot() {
         let part = |module, path, boolean| part_of(&parameter(module, path, boolean));
         // SOLO CLEAR is a command: a snapshot must not store it as a mute, and REWINDLE must not list it.
+        // The control room, the HEAR pre-selects and the checks are in no snapshot (XTM #436); MONO stays, as before.
+        for path in ["headphones/control_room/loudspeaker", "headphones/control_room/level", "headphones/control_room/trim_a", "headphones/control_room/mute", "headphones/preselect", "headphones/cut_left", "headphones/cut_right", "headphones/invert_right"] {
+            assert_eq!(part("headphones", path, true), None, "{path}");
+        }
+        assert_eq!(part("headphones", "headphones/mono", true), Some("monitor"));
         assert_eq!(part("faders", "faders/listen_clear", true), None);
         assert_eq!(part("faders", "faders/1/solo", true), None);
         assert_eq!(part("faders", "faders/1/push", true), None);
