@@ -12,7 +12,7 @@
 use super::rights::{check_references, check_terms, flag, join_references, load_terms, region_to_xml, regions_from_xml, save_terms, split_references, TYPE_ATTRIBUTES};
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::shared::{check_link, check_optional, is_date, is_time, LanguageText, Term};
-use crate::xml::{attribute_of, children_named, elements_at, is_ebucore, tell_unread, text_of, Element};
+use crate::xml::{attribute_of, children_named, elements_at, is_ebucore, tell_others, text_of, Element};
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
@@ -127,7 +127,7 @@ impl Outlet {
     fn from_xml(event: Node, element: &'static str, link: &str, not_read: &mut Vec<String>) -> Option<Outlet> {
         let node = children_named(event, element).next()?;
         let (names, children) = if element == "publicationService" { (elements_at(node, &["publicationServiceName"]), &["publicationServiceName"][..]) } else { (vec![node], &[][..]) };
-        tell_unread(node, element, children, &[&TYPE_ATTRIBUTES[..], &[link]].concat(), not_read);
+        tell_others(node, element, &[children, &TYPE_ATTRIBUTES[..], &[link]].concat(), not_read);
         Some(Outlet { name: names.first().copied().and_then(text_of), link: attribute_of(node, link), outlet_type: Term::from_xml(node, "type") }).filter(|outlet| *outlet != Outlet::default())
     }
 }
@@ -259,10 +259,10 @@ impl PublicationEvent {
     pub(super) fn from_xml(node: Node, not_read: &mut Vec<String>) -> PublicationEvent {
         let children = ["publicationDate", "publicationTime", "publicationDuration", "scheduleDate", "publicationService", "publicationMedium", "publicationChannel", "publicationRegion", "relatedPublicationEvent"];
         let attributes = ["publicationEventId", "publicationEventName", "firstShowing", "lastShowing", "live", "liveProduction", "free", "note", "formatIdRef", "rightsIDRefs"];
-        tell_unread(node, "publicationEvent", &children, &attributes, not_read);
+        tell_others(node, "publicationEvent", &[&children[..], &attributes[..]].concat(), not_read);
         let text = |name: &'static str| children_named(node, name).next().and_then(text_of);
         let is_set = |name: &str| flag(attribute_of(node, name));
-        children_named(node, "relatedPublicationEvent").for_each(|related| tell_unread(related, "relatedPublicationEvent", &[], &["publicationEventId"], not_read));
+        children_named(node, "relatedPublicationEvent").for_each(|related| tell_others(related, "relatedPublicationEvent", &["publicationEventId"], not_read));
         PublicationEvent {
             event_id: attribute_of(node, "publicationEventId").unwrap_or_default(),
             name: attribute_of(node, "publicationEventName"),

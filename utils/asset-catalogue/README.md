@@ -17,6 +17,42 @@ file. The crate `wbs-asset-catalogue` is a library; `apps/catalogue` gives it it
 - **The names are those of EBUCore** (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1). A term has a label and,
   when there is one, a link that resolves. The vocabularies are in `ebu/ebu_cs`: use the term, never a list by hand.
 
+## Relations and lineage
+
+A relation (`src/types/relations.rs`) has the name of its EBUCore element: `isDerivedFrom`, `isVersionOf`, `hasPart`. Its
+target is an asset by its UUID, or another identifier, a link or a text. Those between two assets are the edges of the
+lineage graph (`src/lineage.rs`):
+
+- **An edge is kept once**, with the asset that declares it, and is in the document of that asset only. Both ends read it.
+  The same edge from the other end (`hasVersion` for an `isVersionOf`) is refused, with the asset that has it.
+- **No loops** inside one family: what an asset was made from (derivation, version, master, parent), the whole and its
+  parts, what replaces what, and a sequence. `isRelatedTo`, `references`, `requires`, `sameAs` and the formats can loop.
+- **An export or a repaired copy** gets `isDerivedFrom` with the source that its file names, when it is registered. When
+  the relation is impossible, the asset is registered without it and the answer says why, in `not_kept`.
+- The target does not have to be in the catalogue. What was made from a lost take can still be found.
+
+## Positions and people
+
+- **A position** (`src/timeline.rs`) is a number of samples from the start of the asset, with its sample rate, and, when it
+  is known, a duration in samples and the timecode of the source. A time in seconds or in frames is not turned into
+  samples: an import tells it.
+- An EBUCore time is either samples or a timecode, and an `event` has none. What does not fit goes into a **holder**: a
+  `part` with no name and no type, around one element, with the start (and the duration). The import takes it off again.
+- **A person or an organisation beside a value** is always the `Party` of `src/types/people.rs`: the author of a tag, a
+  description or a note, who did an action, who used a microphone. The name and the link of a person are personal data. A
+  person without `agreed: true` is left out of every document and file, and the value leaves without that person. A
+  document does not say who agreed, so a person from an import is private.
+- **Three values stay in the catalogue as a whole** when their person did not agree: one of the people themselves (#173);
+  a rating (#189), because a score without who gave it would mislead; and a set of rights (#185), which would say something
+  else without its holder.
+
+## Decision: artefacts (#193), for the owner to confirm
+
+**Only the microphones and the equipment that matter to the audio.** They are the data type `equipment`, a part of the
+EBUCore element `artefact`, with the typeLabel `microphone` or `audio equipment`. Costumes, food, animals, stage properties
+and every other artefact are metadata of the picture and out of scope: an import tells them as not read. Of an artefact,
+its prices, dates of purchase, owners and suppliers and its box on the picture are not kept.
+
 ## Write-back
 
 An export file gets the EBUCore document in its chunk `axml` (EBU Tech 3285 supplement 5) after three things: it is
@@ -34,6 +70,8 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/entry.rs` | The contract of a data type: the trait `Entry` |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
+| `src/timeline.rs` | What some types share: a position on the timeline |
+| `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
@@ -76,10 +114,20 @@ Special cases:
   `core.child_named("ebucore:format").push(element)`, and `find` to look there. Name `format` in `ELEMENTS` of each.
 - **Read from the file** (#178): write `from_file`. Its value is kept when the file is registered, with the source `file`, in
   the place of what the file said before. A header that does not say something leaves it absent.
+- **The revision when a file is registered**: a new asset is at revision 0 with all that its file gives (`from_file` and
+  `from_source`). An asset that was there goes up by one when the file gives something new.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
 - **The tier `Rights`** (#185): no export profile takes it, so it goes into no file, and a value with the source `file` is
   refused. In a document it goes only when `may_leave` says so.
+- **A person or an organisation inside a value** (who wrote a tag): use `Party` of `src/types/people.rs`, with `Party::save`,
+  `load`, `read_beside`, and `add_attributor` or `related_agent`. It leaves out a person who did not agree to be named, and the value itself still leaves.
+- **What an import cannot keep**: `xml::tell_others` tells the names of the lost parts, and never their values.
+- **Only a person may set it** (#182): `const BY_PERSON_ONLY: bool = true;`.
+- **A value that depends on others** (a relation that would close a loop): refuse it in `check_beside`, which has the
+  database and runs just before the value is kept.
+- **A value that the file of an export gives by naming its source** (#181, #183): `from_source`. It is kept once, when the
+  file is first registered.
 - **A link to another value** (a publication and its rights): keep the identifier of EBUCore (`rightsID`) as text. A foreign
   key to the table of another type would make the order of the types matter.
 - **A change to a released type** is `migrations/<name>/2.sql`, added to `MIGRATIONS`. A file that has run is never

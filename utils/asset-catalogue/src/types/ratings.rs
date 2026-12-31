@@ -9,10 +9,11 @@
 //!   (<https://www.movielabs.com/md/ratings/>). It has no scale. A place to check the term against such a list: `check`,
 //!   when the crate of #194 has one.
 
-use super::rights::{check_terms, flag, load_terms, region_to_xml, regions_from_xml, save_terms, Party, TYPE_ATTRIBUTES};
+use super::people::Party;
+use super::rights::{check_terms, flag, load_terms, region_to_xml, regions_from_xml, save_terms, TYPE_ATTRIBUTES};
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::shared::{check_link, check_optional, check_text, LanguageText, Term};
-use crate::xml::{attribute_of, children_named, elements_at, tell_unread, text_of, Element};
+use crate::xml::{attribute_of, children_named, elements_at, tell_others, text_of, Element};
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
@@ -138,7 +139,7 @@ impl Entry for Rating {
         check_link("the link", &self.link)?;
         self.check_kind()?;
         self.scale.as_ref().map_or(Ok(()), |scale| scale.check(&self.values))?;
-        self.provider.as_ref().map_or(Ok(()), |provider| provider.check("the provider"))?;
+        Party::check_optional("the provider", &self.provider)?;
         Term::check("the type", &self.rating_type)?;
         Term::check("the format", &self.format)?;
         for (what, text) in [("the system", &self.system), ("the environment", &self.environment), ("the reason", &self.reason)] {
@@ -152,13 +153,13 @@ impl Entry for Rating {
     fn save(&self, row: &EntryRow) -> rusqlite::Result<()> {
         let kind = if self.kind == Kind::Score { "score" } else { "audience" };
         let (minimum, maximum) = self.scale.as_ref().map(|scale| (&scale.minimum, &scale.maximum)).unzip();
-        let provider = self.provider.clone().unwrap_or_default();
         row.connection.execute(
-            "INSERT INTO rating VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+            "INSERT INTO rating VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             rusqlite::params![
-                row.entry, kind, self.link, minimum, maximum, provider.organisation, provider.person, provider.link, provider.may_leave, self.system, self.environment, self.reason, self.logo, self.not_rated, self.adult_content
+                row.entry, kind, self.link, minimum, maximum, self.system, self.environment, self.reason, self.logo, self.not_rated, self.adult_content
             ],
         )?;
+        Party::save(row, "provider", &self.provider)?;
         row.save_texts("value", &self.values)?;
         row.save_term("type", &self.rating_type)?;
         row.save_term("format", &self.format)?;
@@ -168,16 +169,16 @@ impl Entry for Rating {
 
     fn load(row: &EntryRow) -> rusqlite::Result<Rating> {
         let (values, rating_type, format) = (row.load_texts("value")?, row.load_term("type")?, row.load_term("format")?);
+        let provider = Party::load(row, "provider")?;
         let (regions, exclusion_regions) = (load_terms(row, "region")?, load_terms(row, "exclusion_region")?);
         row.connection.query_row("SELECT *, kind = 'score' AS is_score FROM rating WHERE entry_id = ?1", [row.entry], |columns| {
             let scale: (Option<String>, Option<String>) = (columns.get("scale_minimum")?, columns.get("scale_maximum")?);
-            let provider = Party { organisation: columns.get("provider_organisation")?, person: columns.get("provider_person")?, link: columns.get("provider_link")?, may_leave: columns.get("provider_may_leave")? };
             Ok(Rating {
                 kind: if columns.get("is_score")? { Kind::Score } else { Kind::Audience },
                 values,
                 link: columns.get("link")?,
                 scale: scale.0.zip(scale.1).map(|(minimum, maximum)| Scale { minimum, maximum }),
-                provider: Some(provider).filter(|provider| provider.name().is_some()),
+                provider,
                 rating_type,
                 format,
                 system: columns.get("system")?,
@@ -193,8 +194,8 @@ impl Entry for Rating {
     }
 
     fn search_lines(&self) -> Vec<LanguageText> {
-        let texts = [self.provider.as_ref().and_then(Party::name), self.system.as_ref(), self.reason.as_ref()];
-        self.values.iter().cloned().chain(texts.into_iter().flatten().map(|text| LanguageText::plain(text))).chain(Term::search_line(&self.rating_type)).collect()
+        let texts = [self.system.as_ref(), self.reason.as_ref()];
+        self.values.iter().cloned().chain(self.provider.iter().flat_map(Party::search_lines)).chain(texts.into_iter().flatten().map(|text| LanguageText::plain(text))).chain(Term::search_line(&self.rating_type)).collect()
     }
 
     fn to_xml(&self) -> Element {
@@ -221,7 +222,7 @@ impl Entry for Rating {
     fn from_xml(node: Node, not_read: &mut Vec<String>) -> Result<Rating, String> {
         let children = ["ratingValue", "ratingLink", "ratingScaleMaxValue", "ratingScaleMinValue", "ratingProvider", "ratingRegion", "ratingExclusionRegion"];
         let attributes = [&TYPE_ATTRIBUTES[..], &FORMAT_ATTRIBUTES, &["ratingSystem", "ratingEnvironment", "reason", "linkToLogo", "notRated", "adultContent"]].concat();
-        tell_unread(node, "rating", &children, &attributes, not_read);
+        tell_others(node, "rating", &[&children[..], &attributes[..]].concat(), not_read);
         let (minimum, maximum) = (one_text(node, "ratingScaleMinValue", not_read), one_text(node, "ratingScaleMaxValue", not_read));
         if minimum.is_some() != maximum.is_some() {
             not_read.push("rating: a scale with only one of its ends".into());
@@ -231,7 +232,7 @@ impl Entry for Rating {
             values: children_named(node, "ratingValue").filter_map(LanguageText::from_xml).collect(),
             link: one_text(node, "ratingLink", not_read),
             scale: minimum.zip(maximum).map(|(minimum, maximum)| Scale { minimum, maximum }),
-            provider: children_named(node, "ratingProvider").next().and_then(|provider| Party::from_xml(provider, "rating: ratingProvider", not_read)),
+            provider: Party::read_beside(node, "ratingProvider", not_read),
             rating_type: Term::from_xml(node, "type"),
             format: Term::from_xml(node, "format"),
             system: attribute_of(node, "ratingSystem"),
@@ -245,7 +246,7 @@ impl Entry for Rating {
         })
     }
 
-    /// A rating by a person is private until somebody declares that the name may leave.
+    /// A rating by a person who did not agree to be named stays here as a whole: without who gave it, it would mislead.
     fn may_leave(&self) -> bool {
         self.provider.as_ref().is_none_or(Party::may_leave)
     }

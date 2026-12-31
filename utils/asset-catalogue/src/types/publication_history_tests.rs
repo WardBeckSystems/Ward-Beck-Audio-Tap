@@ -114,7 +114,7 @@ fn a_wrong_event_is_refused_and_what_a_document_has_more_is_told() {
         <publicationRegion><country typeLabel="Canada"/><countryRegion typeLabel="Quebec"/></publicationRegion><relatedPublicationEvent publicationEventId="urn:a:0"><publicationDate>2026-12-30</publicationDate></relatedPublicationEvent></publicationEvent></publicationHistory></coreMetadata></ebuCoreMain>"#;
     let (imported, asset) = store.import_ebucore(TAKE, document, &system()).unwrap();
     assert_eq!(values(&asset, "publication_history"), [json!({"event_id": "urn:a:1", "date": "2026-12-31", "service": {"name": "One"}, "regions": [{"label": "Canada"}], "related_event_ids": ["urn:a:0"]})]);
-    for told in ["publicationService: linkToLogo", "publicationService: publicationSource", "publicationRegion: countryRegion", "relatedPublicationEvent: publicationDate"] {
+    for told in ["publicationService: not kept: linkToLogo, publicationSource", "publicationRegion: not kept: countryRegion", "relatedPublicationEvent: not kept: publicationDate"] {
         assert!(imported.not_read.contains(&told.to_string()), "{told}: {imported:?}");
     }
 }

@@ -45,7 +45,7 @@ fn the_asset_its_file_its_rights_and_its_publications_are_linked() {
     assert_eq!((text_in("loudnessIntegratedLoudness"), text_in("loudnessMaxTruepeak"), all("loudnessRange").len()), ("-23", "-INF", 0));
     assert_eq!((text_in("ratingScaleMax"), all("AudienceRating").len()), ("5", 1));
     // What has no place in the ontology is named.
-    for left_out in ["hash: hashFunction", "metadataProvider", "format: start", "alternativeTitle: typeLabel"] {
+    for left_out in ["hash: hashFunction", "metadataProvider", "format: not kept: start", "alternativeTitle: not kept: typeLabel"] {
         assert!(text.contains(left_out), "{left_out}\n{text}");
     }
 }
@@ -56,7 +56,7 @@ fn what_may_not_leave_is_not_in_the_linked_data_either() {
     let store = folder.store();
     store.register_asset(EXPORT).unwrap();
     store.add(EXPORT, "titles", &main_title("en", "Snow & <ice>"), &operator()).unwrap();
-    let rating = serde_json::json!({"kind": "score", "values": [{"text": "4"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": {"person": "A. Listener"}});
+    let rating = serde_json::json!({"kind": "score", "values": [{"text": "4"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": {"who": "person", "names": [{"text": "A. Listener"}]}});
     store.add(EXPORT, "ratings", &rating, &operator()).unwrap();
     let text = store.ebucore_linked_data(EXPORT).unwrap();
     check_ontology(&text);

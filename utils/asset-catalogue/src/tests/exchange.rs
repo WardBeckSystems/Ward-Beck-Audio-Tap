@@ -2,14 +2,18 @@
 //! The tests of the whole document (WardBeckSystems/WBSps.ca-Site-building-tools#195).
 
 use super::*;
-use crate::types::rights::Party;
+use crate::types::people::Party;
 use crate::{Error, Source};
 
 const AUDIO: &[u8] = &[3; 300];
 const PROVIDER: &str = "Example Archive & Library";
 
+fn party(value: serde_json::Value) -> Party {
+    serde_json::from_value(value).unwrap()
+}
+
 fn provider() -> Party {
-    Party { organisation: Some(PROVIDER.into()), link: Some("https://example.org/archive".into()), ..Party::default() }
+    party(json!({"who": "organisation", "names": [{"text": PROVIDER}], "link": "https://example.org/archive"}))
 }
 
 /// Makes an asset with a file and a value of many data types.
@@ -34,10 +38,10 @@ pub(crate) fn full_asset(folder: &Folder) -> Store {
         ("titles", main_title("fr-CA", "Nuit d’été")),
         ("titles", json!({"kind": "alternative", "texts": [{"text": "Night"}], "type": {"label": "Working Title"}})),
         ("identifiers", json!({"value": "HOUSE-1", "scheme": {"label": "house number"}})),
-        ("rights", json!({"rights_id": "urn:example:rights:7", "texts": [{"language": "en", "text": "One broadcast"}], "holders": [{"organisation": "Example Concerts"}], "territories": [{"label": "Canada"}], "dates": {"start_date": "2026-12-01"}, "may_leave": true})),
+        ("rights", json!({"rights_id": "urn:example:rights:7", "texts": [{"language": "en", "text": "One broadcast"}], "holders": [{"who": "organisation", "names": [{"text": "Example Concerts"}]}], "territories": [{"label": "Canada"}], "dates": {"start_date": "2026-12-01"}, "may_leave": true})),
         ("publication_history", as_run),
         ("planning", event("urn:example:plan:1", "00:00:00Z")),
-        ("ratings", json!({"kind": "score", "values": [{"text": "4"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": {"organisation": "Example Review"}})),
+        ("ratings", json!({"kind": "score", "values": [{"text": "4"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": {"who": "organisation", "names": [{"text": "Example Review"}]}})),
         ("ratings", json!({"kind": "audience", "values": [{"text": "14A"}], "system": "Example Film System"})),
     ] {
         store.add(TAKE, data_type, &value, &Edit::by_system(Source::of("operator"))).unwrap();
@@ -116,9 +120,9 @@ fn the_provider_is_absent_until_it_is_declared_and_a_new_one_is_written_into_the
     assert_eq!(store.run_write_back().unwrap().unwrap().state, "done");
     assert!(inside().contains("<ebucore:organisationName>Example Archive &amp; Library</ebucore:organisationName>"));
     assert_eq!(store.provider().unwrap(), Some(provider()));
-    let person = Party { person: Some("A. Archivist".into()), ..Party::default() };
-    assert!(matches!(store.set_provider(Some(&person)), Err(Error::Refused(reason)) if reason.contains("may leave")));
-    store.set_provider(Some(&Party { may_leave: true, ..person })).unwrap();
+    let person = party(json!({"who": "person", "names": [{"text": "A. Archivist"}]}));
+    assert!(matches!(store.set_provider(Some(&person)), Err(Error::Refused(reason)) if reason.contains("agree to be named")));
+    store.set_provider(Some(&Party { agreed: true, ..person })).unwrap();
     check_schema(&folder, &store.ebucore(EXPORT).unwrap());
     store.set_provider(None).unwrap();
     assert_eq!(store.provider().unwrap(), None);

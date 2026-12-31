@@ -11,10 +11,10 @@ fn both() -> [Value; 2] {
     [
         json!({
             "kind": "score", "values": [{"text": "4.5"}], "link": "https://example.org/reviews/7", "scale": {"minimum": "1", "maximum": "5"},
-            "provider": {"organisation": "Example Review", "link": "https://example.org/reviews"}, "type": {"label": "quality of the recording"}, "format": {"label": "stars"}, "reason": "clear & quiet",
+            "provider": {"who": "organisation", "names": [{"text": "Example Review"}], "link": "https://example.org/reviews"}, "type": {"label": "quality of the recording"}, "format": {"label": "stars"}, "reason": "clear & quiet",
         }),
         json!({
-            "kind": "audience", "values": [{"language": "en", "text": "14A"}, {"language": "fr-CA", "text": "14A (avec un adulte)"}], "provider": {"organisation": "Example Board"},
+            "kind": "audience", "values": [{"language": "en", "text": "14A"}, {"language": "fr-CA", "text": "14A (avec un adulte)"}], "provider": {"who": "organisation", "names": [{"text": "Example Board"}]},
             "system": "Example Film System", "environment": "broadcast", "logo": "https://example.org/14a.png", "not_rated": false, "adult_content": false,
             "regions": [{"label": "Canada"}], "exclusion_regions": [{"label": "France"}],
         }),
@@ -57,10 +57,10 @@ fn the_name_of_a_person_who_rated_stays_until_it_is_declared() {
     let store = folder.store();
     store.register_asset(TAKE).unwrap();
     let mut rating = both()[0].clone();
-    rating["provider"] = json!({"person": "A. Listener"});
+    rating["provider"] = json!({"who": "person", "names": [{"text": "A. Listener"}]});
     let asset = store.add(TAKE, "ratings", &rating, &operator()).unwrap();
     assert!(!store.ebucore(TAKE).unwrap().contains("Listener"));
-    rating["provider"]["may_leave"] = json!(true);
+    rating["provider"]["agreed"] = json!(true);
     store.change(TAKE, asset["entries"]["ratings"][0]["entry_id"].as_i64().unwrap(), &rating, &operator()).unwrap();
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);
@@ -91,7 +91,7 @@ fn a_wrong_rating_is_refused_and_what_a_document_has_more_is_told() {
         assert!(matches!(&result, Err(Error::Refused(told)) if told.contains(reason)), "{reason}: {result:?}");
     }
     let check = crate::DataType::of::<Rating>().check;
-    assert!(check(&json!({"kind": "score", "values": [{"text": "like"}], "scale": {"minimum": "not like", "maximum": "like"}, "provider": {"organisation": "A"}})).is_ok());
+    assert!(check(&json!({"kind": "score", "values": [{"text": "like"}], "scale": {"minimum": "not like", "maximum": "like"}, "provider": {"who": "organisation", "names": [{"text": "A"}]}})).is_ok());
     assert!(check(&json!({"kind": "audience", "not_rated": true, "system": "Example Film System"})).is_ok());
     let folder = Folder::new("ratings-more");
     let store = folder.store();
@@ -100,7 +100,7 @@ fn a_wrong_rating_is_refused_and_what_a_document_has_more_is_told() {
         <audienceRating ratingSystem="One"><ratingValue>PG</ratingValue><ratingLink>https://example.org/a</ratingLink><ratingLink>https://example.org/b</ratingLink><ratingRegion><country typeLabel="Canada"/><countryRegion typeLabel="Quebec"/></ratingRegion></audienceRating></coreMetadata></ebuCoreMain>"#;
     let (imported, asset) = store.import_ebucore(TAKE, document, &operator()).unwrap();
     assert_eq!(values(&asset), [json!({"kind": "audience", "values": [{"text": "PG"}], "link": "https://example.org/a", "system": "One", "regions": [{"label": "Canada"}]})]);
-    for told in ["ratings: a score needs its scale (minimum and maximum)", "rating: ratingLink, more than one text without a language", "rating: ratingRegion: countryRegion"] {
+    for told in ["ratings: a score needs its scale (minimum and maximum)", "rating: ratingLink, more than one text without a language", "rating: ratingRegion: not kept: countryRegion"] {
         assert!(imported.not_read.contains(&told.to_string()), "{told}: {imported:?}");
     }
 }

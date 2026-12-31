@@ -8,11 +8,13 @@
 //! - A place where the type and the territories can be checked against the vocabularies of the EBU: `check`, when the
 //!   crate of #194 is there.
 //!
-//! The name of a person or an organisation (`Party`) and the territories are used by the publications and the ratings too.
+//! A holder is the `Party` of people.rs. A holder who did not agree to be named keeps the whole set of rights here: without
+//! its holder it would say something else. The territories are used by the publications and the ratings too.
 
+use super::people::Party;
 use crate::entry::{Entry, EntryRow, Tier};
-use crate::shared::{check_link, check_optional, check_text, Dates, LanguageText, Term};
-use crate::xml::{attribute_of, children_named, elements_at, tell_unread, text_of, Element};
+use crate::shared::{check_link, check_optional, Dates, LanguageText, Term};
+use crate::xml::{attribute_of, children_named, elements_at, tell_others, text_of, Element};
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
@@ -23,65 +25,6 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// An organisation or a person, by name. The full record of people is the data type of #173.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Party {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub organisation: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub person: Option<String>,
-    /// A link that is this party: EBUCore entityId.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub link: Option<String>,
-    /// True: somebody declared that the name of this person may leave the catalogue. An organisation needs no such word.
-    #[serde(skip_serializing_if = "is_false")]
-    pub may_leave: bool,
-}
-
-impl Party {
-    pub(crate) fn check(&self, what: &str) -> Result<(), String> {
-        match (&self.organisation, &self.person) {
-            (Some(name), None) | (None, Some(name)) => check_text(&format!("the name of {what}"), name)?,
-            _ => return Err(format!("{what} is an organisation or a person")),
-        }
-        if self.may_leave && self.person.is_none() {
-            return Err(format!("{what}: may_leave is only for a person"));
-        }
-        check_link(&format!("the link of {what}"), &self.link)
-    }
-
-    /// False: it is a person, and nobody declared that the name may leave.
-    pub(crate) fn may_leave(&self) -> bool {
-        self.person.is_none() || self.may_leave
-    }
-
-    pub(crate) fn name(&self) -> Option<&String> {
-        self.organisation.as_ref().or(self.person.as_ref())
-    }
-
-    pub(crate) fn to_xml(&self, element: &str) -> Element {
-        let details = match &self.person {
-            Some(person) => Element::new("ebucore:contactDetails").child(Element::new("ebucore:name").text(person)),
-            None => Element::new("ebucore:organisationDetails").child(Element::new("ebucore:organisationName").text(self.organisation.as_deref().unwrap_or_default())),
-        };
-        Element::new(element).attribute("entityId", self.link.as_ref()).child(details)
-    }
-
-    /// Reads a party. A person who comes from a document may not leave again until somebody declares it.
-    pub(crate) fn from_xml(node: Node, what: &str, not_read: &mut Vec<String>) -> Option<Party> {
-        let names = |path: [&'static str; 2]| elements_at(node, &path).into_iter().filter_map(text_of).collect::<Vec<String>>();
-        let (organisations, people) = (names(["organisationDetails", "organisationName"]), names(["contactDetails", "name"]));
-        let is_simple = organisations.len() + people.len() == 1 && node.descendants().filter(Node::is_element).count() == 3;
-        if !is_simple {
-            not_read.push(format!("{what}: more or other than one name"));
-        }
-        let organisation = organisations.into_iter().next();
-        let person = people.into_iter().next().filter(|_| organisation.is_none());
-        (organisation.is_some() || person.is_some()).then(|| Party { organisation, person, link: attribute_of(node, "entityId"), may_leave: false })
-    }
-}
-
 /// Gives a region that is one country or one other territory.
 pub(super) fn region_to_xml(name: &str, territory: &Term) -> Element {
     Element::new(name).child(Term::to_xml(&Some(territory.clone()), "type", Element::new("ebucore:country")))
@@ -89,7 +32,7 @@ pub(super) fn region_to_xml(name: &str, territory: &Term) -> Element {
 
 /// Reads the countries of these regions. A part of a country is told as not read.
 pub(super) fn regions_from_xml(regions: &[Node], what: &str, not_read: &mut Vec<String>) -> Vec<Term> {
-    regions.iter().for_each(|region| tell_unread(*region, what, &["country"], &[], not_read));
+    regions.iter().for_each(|region| tell_others(*region, what, &["country"], not_read));
     regions.iter().flat_map(|region| children_named(*region, "country")).filter_map(|country| Term::from_xml(country, "type")).collect()
 }
 
@@ -223,7 +166,7 @@ impl Rights {
         ] {
             // The attributes of a period are its dates.
             let attributes: &[&str] = if known.is_empty() { &["year", "date", "time", "startYear", "startDate", "startTime", "endYear", "endDate", "endTime", "period"] } else { &[] };
-            elements_at(node, path).into_iter().for_each(|element| tell_unread(element, "rights: coverage", known, attributes, not_read));
+            elements_at(node, path).into_iter().for_each(|element| tell_others(element, "rights: coverage", &[known, attributes].concat(), not_read));
         }
         let mut periods = elements_at(node, &["coverage", "temporal", "PeriodOfTime"]).into_iter().filter_map(Dates::from_xml);
         let dates = periods.next();
@@ -264,9 +207,7 @@ impl Entry for Rights {
         let restrictions = restriction.and_then(|restriction| restriction.restrictions.as_ref());
         let values = (row.entry, &self.rights_id, &self.link, self.clearance_flag, is_restricted, restrictions, join_references(&self.format_ids), &self.note, self.may_leave);
         row.connection.execute("INSERT INTO rights VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", values)?;
-        for (position, holder) in (0i64..).zip(&self.holders) {
-            row.connection.execute("INSERT INTO rights_holder VALUES (?1, ?2, ?3, ?4, ?5, ?6)", (row.entry, position, &holder.organisation, &holder.person, &holder.link, holder.may_leave))?;
-        }
+        self.holders.iter().enumerate().try_for_each(|(position, holder)| Party::save(row, &format!("holder {position}"), &Some(holder.clone())))?;
         row.save_texts("text", &self.texts)?;
         self.statements().into_iter().try_for_each(|(field, _, texts)| row.save_texts(field, texts))?;
         row.save_term("type", &self.rights_type)?;
@@ -275,8 +216,7 @@ impl Entry for Rights {
     }
 
     fn load(row: &EntryRow) -> rusqlite::Result<Rights> {
-        let mut statement = row.connection.prepare("SELECT organisation, person, link, may_leave FROM rights_holder WHERE entry_id = ?1 ORDER BY position")?;
-        let holders = statement.query_map([row.entry], |columns| Ok(Party { organisation: columns.get(0)?, person: columns.get(1)?, link: columns.get(2)?, may_leave: columns.get(3)? }))?.collect::<rusqlite::Result<_>>()?;
+        let holders = (0..).map_while(|position: usize| Party::load(row, &format!("holder {position}")).transpose()).collect::<rusqlite::Result<_>>()?;
         let columns = |columns: &rusqlite::Row| {
             let restrictions = columns.get(4)?;
             Ok(Rights {
@@ -307,7 +247,8 @@ impl Entry for Rights {
     fn search_lines(&self) -> Vec<LanguageText> {
         let mut lines = vec![LanguageText::plain(&self.rights_id)];
         lines.extend(self.texts.iter().chain(self.statements().into_iter().flat_map(|(_, _, texts)| texts)).cloned());
-        lines.extend(self.holders.iter().filter_map(Party::name).chain(&self.note).map(|text| LanguageText::plain(text)));
+        lines.extend(self.holders.iter().flat_map(Party::search_lines));
+        lines.extend(self.note.iter().map(|note| LanguageText::plain(note)));
         lines.extend(Term::search_line(&self.rights_type));
         lines
     }
@@ -332,7 +273,7 @@ impl Entry for Rights {
 
     fn from_xml(node: Node, not_read: &mut Vec<String>) -> Result<Rights, String> {
         let children = ["rights", "rightsLink", "rightsHolder", "exploitationIssues", "copyrightStatement", "coverage", "rightsClearanceFlag", "processingRestrictionFlag", "disclaimer"];
-        tell_unread(node, "rights", &children, &[&TYPE_ATTRIBUTES[..], &["note", "formatIDRefs", "rightsID"]].concat(), not_read);
+        tell_others(node, "rights", &[&children[..], &TYPE_ATTRIBUTES[..], &["note", "formatIDRefs", "rightsID"]].concat(), not_read);
         let texts = |name: &'static str| children_named(node, name).filter_map(LanguageText::from_xml).collect();
         let text = |name: &'static str| children_named(node, name).next().and_then(text_of);
         let (territories, dates) = Rights::coverage_from_xml(node, not_read);
@@ -342,7 +283,7 @@ impl Entry for Rights {
             rights_type: Term::from_xml(node, "type"),
             texts: texts("rights"),
             link: text("rightsLink"),
-            holders: children_named(node, "rightsHolder").filter_map(|holder| Party::from_xml(holder, "rights: rightsHolder", not_read)).collect(),
+            holders: Party::read_each(node, "rightsHolder", not_read),
             copyright_statement: texts("copyrightStatement"),
             exploitation_issues: texts("exploitationIssues"),
             disclaimer: texts("disclaimer"),

@@ -52,6 +52,16 @@ pub fn check_link(what: &str, link: &Option<String>) -> Result<(), String> {
     }
 }
 
+/// Reads a link from an attribute. One that is not a link is told and left out, and the value around it stays.
+pub fn read_link(node: Node, name: &str, not_read: &mut Vec<String>) -> Option<String> {
+    let link = attribute_of(node, name);
+    if check_link(name, &link).is_err() {
+        not_read.push(format!("{}: {name} is not a link such as https://… or urn:…", node.tag_name().name()));
+        return None;
+    }
+    link
+}
+
 // ── text with its language ───────────────────────────────────────────────────────────────────────────────────────────
 
 /// Text and its language. No language: nobody declared one.

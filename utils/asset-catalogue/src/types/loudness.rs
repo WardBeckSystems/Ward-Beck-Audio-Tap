@@ -14,7 +14,7 @@ use crate::entry::{Entry, EntryRow, Tier};
 use crate::error::{refused, Error, Result as StoreResult};
 use crate::shared::{check_optional, check_text, LanguageText};
 use crate::store::{changed, data_type_of, replace, role_of, uuid_of, Edit, Source, Store};
-use crate::xml::{attribute_of, children_named, is_ebucore, tell_unread, text_of, Element};
+use crate::xml::{attribute_of, children_named, is_ebucore, tell_others, text_of, Element};
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -260,7 +260,7 @@ impl Entry for Loudness {
         let loudness = found.next().ok_or("no loudnessMetadata")?;
         not_read.extend(found.map(|_| "loudness: that of another programme".to_string()));
         let elements = MEASURES.map(|measure| measure.element);
-        tell_unread(loudness, "loudness", &elements, &["loudnessMethod", "loudnessRecType"], not_read);
+        tell_others(loudness, "loudness", &[&elements[..], &["loudnessMethod", "loudnessRecType"][..]].concat(), not_read);
         let readings = MEASURES.map(|measure| {
             let text = children_named(loudness, measure.element).next().and_then(text_of);
             let reading = text.as_ref().and_then(|text| Reading::of_text(text, measure.unit));

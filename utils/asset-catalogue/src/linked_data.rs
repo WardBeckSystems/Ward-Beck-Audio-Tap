@@ -12,8 +12,8 @@
 use crate::ebucore::{document, parse};
 use crate::error::{Error, Result};
 use crate::store::{uuid_of, Store};
-use crate::types::rights::Party;
-use crate::xml::{attribute_of, children_named, elements_at, tell_unread, text_of, Element};
+use crate::types::people::{Party, Who};
+use crate::xml::{attribute_of, children_named, elements_at, tell_others, text_of, Element};
 use roxmltree::Node;
 
 const NUMBER: &str = "http://www.w3.org/2001/XMLSchema#integer";
@@ -78,10 +78,13 @@ fn texts(node: Node, name: &'static str, property: &str) -> Vec<Option<Element>>
 }
 
 fn agent(property: &str, node: Node, left_out: &mut Vec<String>) -> Option<Element> {
-    let party = Party::from_xml(node, node.tag_name().name(), left_out)?;
-    let (class, name) = if party.person.is_some() { ("Person", "personName") } else { ("Organisation", "organisationName") };
-    let named = text_property(name, party.name().cloned());
-    Some(inside(property, add_all(object(class, party.link), [named])))
+    let what = node.tag_name().name();
+    let party = Party::from_xml(node, left_out).map_err(|reason| left_out.push(reason)).ok()?;
+    let has_more = [("role", !party.roles.is_empty()), ("type", party.party_type.is_some()), ("type of the name", party.names.iter().any(|name| name.name_type.is_some()))];
+    left_out.extend(has_more.into_iter().filter(|(_, is_there)| *is_there).map(|(part, _)| format!("{what}: {part}")));
+    let (class, name) = if party.who == Who::Person { ("Person", "personName") } else { ("Organisation", "organisationName") };
+    let names = party.names.iter().map(|text| Some(text.line().to_xml(&format!("ec:{name}"))));
+    Some(inside(property, add_all(object(class, party.link), names)))
 }
 
 /// Gives the countries in these regions, as text or as links.
@@ -90,7 +93,7 @@ fn countries(regions: &[Node], property: &str) -> Vec<Option<Element>> {
 }
 
 fn identifier(node: Node, left_out: &mut Vec<String>) -> Element {
-    tell_unread(node, "identifier", &["identifier"], &TERM_ATTRIBUTES, left_out);
+    tell_others(node, "identifier", &[&["identifier"][..], &TERM_ATTRIBUTES[..]].concat(), left_out);
     inside("hasIdentifier", add_all(object("Identifier", None), [text_property("identifierValue", child_text(node, "identifier")), term_property("hasIdentifierType", Some(node), "type")]))
 }
 
@@ -107,11 +110,11 @@ fn loudness(node: Node) -> Element {
 
 /// Gives the file of the asset.
 fn media_resource(node: Node, left_out: &mut Vec<String>) -> Element {
-    tell_unread(node, "format", &["audioFormat", "audioFormatExtended", "containerFormat", "fileSize", "mimeType", "locator", "duration", "hash"], &["formatId"], left_out);
+    tell_others(node, "format", &["audioFormat", "audioFormatExtended", "containerFormat", "fileSize", "mimeType", "locator", "duration", "hash", "formatId"], left_out);
     let mut resource = object("MediaResource", attribute_of(node, "formatId"));
     for audio in children_named(node, "audioFormat") {
         let children = ["audioEncoding", "audioTrackConfiguration", "samplingRate", "sampleSize", "sampleType", "bitRate", "bitRateMode", "channels"];
-        tell_unread(audio, "audioFormat", &children, &[], left_out);
+        tell_others(audio, "audioFormat", &children, left_out);
         resource = add_all(resource, [
             term_property("hasAudioEncodingFormat", first(audio, "audioEncoding"), "type"),
             text_property("audioTrackConfiguration", first(audio, "audioTrackConfiguration").and_then(|configuration| attribute_of(configuration, "typeLabel"))),
@@ -124,7 +127,7 @@ fn media_resource(node: Node, left_out: &mut Vec<String>) -> Element {
         ]);
     }
     for container in children_named(node, "containerFormat") {
-        tell_unread(container, "containerFormat", &["containerEncoding"], &[], left_out);
+        tell_others(container, "containerFormat", &["containerEncoding"], left_out);
         resource = add_all(resource, [term_property("hasContainerEncodingFormat", first(container, "containerEncoding"), "format")]);
     }
     for extended in children_named(node, "audioFormatExtended") {
@@ -154,7 +157,7 @@ fn media_resource(node: Node, left_out: &mut Vec<String>) -> Element {
 /// Gives a set of rights.
 fn rights(node: Node, left_out: &mut Vec<String>) -> Element {
     // rightsClearanceFlag: the ontology and the schema give it opposite meanings, so it is not carried over.
-    tell_unread(node, "rights", &["rights", "rightsLink", "rightsHolder", "coverage"], &[&TERM_ATTRIBUTES[..], &["rightsID"]].concat(), left_out);
+    tell_others(node, "rights", &[&["rights", "rightsLink", "rightsHolder", "coverage"][..], &TERM_ATTRIBUTES[..], &["rightsID"]].concat(), left_out);
     let period = elements_at(node, &["coverage", "temporal", "PeriodOfTime"]).into_iter().next();
     // A date with its time when both are there, as ISO (International Organization for Standardization) 8601 joins them.
     let moment = |date: &str, time: &str| {
@@ -177,7 +180,7 @@ fn rights(node: Node, left_out: &mut Vec<String>) -> Element {
 /// Gives a publication, or a planned one, of the asset `asset`.
 fn publication_event(node: Node, asset: &str, start: &str, left_out: &mut Vec<String>) -> Element {
     let children = ["publicationDate", "publicationTime", "publicationDuration", "scheduleDate", "publicationService", "publicationMedium", "publicationChannel", "publicationRegion", "relatedPublicationEvent"];
-    tell_unread(node, "publicationEvent", &children, &["publicationEventId", "publicationEventName", "firstShowing", "live", "free", "formatIdRef", "rightsIDRefs"], left_out);
+    tell_others(node, "publicationEvent", &[&children[..], &["publicationEventId", "publicationEventName", "firstShowing", "live", "free", "formatIdRef", "rightsIDRefs"][..]].concat(), left_out);
     let date = child_text(node, "publicationDate");
     let moment = date.map(|date| child_text(node, "publicationTime").map_or(date.clone(), |time| format!("{date}T{time}")));
     let is_set = |property: &str| typed_property(property, FLAG, attribute_of(node, property));
@@ -195,7 +198,7 @@ fn publication_event(node: Node, asset: &str, start: &str, left_out: &mut Vec<St
         text_property("isReleasedBy", first(node, "publicationService").and_then(|service| child_text(service, "publicationServiceName"))),
     ]);
     for outlet in ["publicationService", "publicationMedium"] {
-        children_named(node, outlet).for_each(|found| tell_unread(found, outlet, &["publicationServiceName"], &[], left_out));
+        children_named(node, outlet).for_each(|found| tell_others(found, outlet, &["publicationServiceName"], left_out));
     }
     if let Some(channel) = first(node, "publicationChannel") {
         let named = text_property("publicationChannelName", text_of(channel));
@@ -212,7 +215,7 @@ fn publication_event(node: Node, asset: &str, start: &str, left_out: &mut Vec<St
 fn rating(node: Node, left_out: &mut Vec<String>) -> Element {
     let is_score = node.tag_name().name() == "rating";
     let children = ["ratingValue", "ratingScaleMaxValue", "ratingScaleMinValue", "ratingProvider"];
-    tell_unread(node, node.tag_name().name(), &children, &[&TERM_ATTRIBUTES[..], &["ratingSystem", "ratingEnvironment", "reason"]].concat(), left_out);
+    tell_others(node, node.tag_name().name(), &[&children[..], &TERM_ATTRIBUTES[..], &["ratingSystem", "ratingEnvironment", "reason"]].concat(), left_out);
     let mut rating = add_all(object(if is_score { "Rating" } else { "AudienceRating" }, None), texts(node, "ratingValue", "ratingValue"));
     rating = add_all(rating, [
         text_property("ratingScaleMin", child_text(node, "ratingScaleMinValue")),
@@ -234,7 +237,7 @@ fn editorial_object(core: Node, asset: &str, left_out: &mut Vec<String>) -> Vec<
     for node in core.children().filter(Node::is_element) {
         match node.tag_name().name() {
             name @ ("title" | "alternativeTitle") => {
-                tell_unread(node, name, &["title"], &[], left_out);
+                tell_others(node, name, &["title"], left_out);
                 content = add_all(content, texts(node, "title", name));
             }
             "identifier" => content.push(identifier(node, left_out)),

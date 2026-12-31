@@ -8,10 +8,12 @@
 //!                                        control protocol reads it
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
+//! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
 //! GET  /api/catalogue?reconcile=<uuid>   {planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}:
 //!                                        the plan of the asset beside what was published; &tolerance=<seconds>
 //! GET  /api/catalogue?provider=1         {provider}: who provides the EBUCore documents, or null
+//! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework)
@@ -40,7 +42,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use wbs_asset_catalogue::types::rights::Party;
+use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
 use wbs_asset_catalogue::{Authority, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
@@ -100,6 +102,8 @@ fn number(query: &str, key: &str, otherwise: u32) -> Result<u32> {
 fn read(query: &str) -> Result<Value> {
     if let Some(uuid) = query_value(query, "uuid") {
         store()?.asset(&uuid)
+    } else if let Some(uuid) = query_value(query, "lineage") {
+        store()?.lineage(&uuid)
     } else if let Some(words) = query_value(query, "search") {
         let search = Search { words, language: query_value(query, "language"), data_type: query_value(query, "data_type"), limit: number(query, "limit", 0)? };
         Ok(json!({"found": store()?.search(&search)?}))
@@ -109,6 +113,8 @@ fn read(query: &str) -> Result<Value> {
         store()?.reconcile(&uuid, f64::from(number(query, "tolerance", RECONCILE_TOLERANCE)?))
     } else if query_value(query, "provider").is_some() {
         Ok(json!({"provider": store()?.provider()?}))
+    } else if let Some(day) = query_value(query, "broadcast_day") {
+        Ok(json!({"dates": store()?.broadcast_day(&day)?}))
     } else if query_value(query, "queue").is_some() {
         Ok(json!({"queue": store()?.write_backs()?}))
     } else {

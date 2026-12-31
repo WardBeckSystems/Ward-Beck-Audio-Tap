@@ -6,7 +6,7 @@
 //!
 //! The same asset at the same revision, with the same provider, always gives the same text. Why: the write-back then sees that a file has it.
 
-use crate::entry::Entry;
+use crate::entry::{DataType, Entry};
 use crate::error::{refused, Error, Result};
 use crate::exchange;
 use crate::store::{add, changed, check_edit, role_of, uuid_of, values, Edit, Store};
@@ -35,6 +35,21 @@ pub struct Imported {
     pub not_read: Vec<String>,
 }
 
+/// Gives the first element of a document: the names of EBUCore and of Dublin Core are known in it.
+fn with_namespaces(name: &str) -> Element {
+    Element::new(name).attribute("xmlns:ebucore", Some("urn:ebu:metadata-schema:ebucore")).attribute("xmlns:dc", Some("http://purl.org/dc/elements/1.1/"))
+}
+
+/// Gives a value as its own document gives it back. Why: a document can say less than the catalogue (nothing in EBUCore
+/// says that a person agreed to be named), and a value that comes back from it must not be added a second time.
+fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
+    let mut core = with_namespaces("ebucore:coreMetadata");
+    (data_type.write_xml)(value, &mut core).ok()?;
+    let mut text = String::new();
+    core.write(&mut text);
+    (data_type.read_xml)(parse(&text).ok()?.root_element(), &mut Vec::new()).into_iter().next()?.ok()
+}
+
 /// Writes the document of the asset with these data types. None: all of them. Values that may not leave are left out.
 pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>) -> Result<String> {
     role_of(transaction, uuid)?;
@@ -57,9 +72,7 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
     if data_types.is_none_or(|chosen| chosen.iter().any(|name| name == TechnicalFormat::NAME)) {
         exchange::write_checksum(transaction, uuid, &mut core)?;
     }
-    let main = Element::new("ebucore:ebuCoreMain")
-        .attribute("xmlns:ebucore", Some("urn:ebu:metadata-schema:ebucore"))
-        .attribute("xmlns:dc", Some("http://purl.org/dc/elements/1.1/"))
+    let main = with_namespaces("ebucore:ebuCoreMain")
         .attribute("schema", Some(SCHEMA))
         .attribute("version", Some(SCHEMA_VERSION))
         .attribute("dateLastModified", Some(date))
@@ -112,8 +125,9 @@ impl Store {
                     }
                     result => result?,
                 }
+                let known: Vec<Value> = values(transaction, &uuid, data_type)?.iter().filter_map(|kept| read_back(data_type, &kept.value)).collect();
                 for value in found {
-                    match value.and_then(|value| add(transaction, &uuid, data_type, &value, edit)) {
+                    match value.and_then(|value| Ok(!known.contains(&value) && add(transaction, &uuid, data_type, &value, edit)?)) {
                         Ok(true) => imported.added += 1,
                         Ok(false) => imported.known += 1,
                         Err(Error::Refused(reason)) => imported.not_read.push(reason),

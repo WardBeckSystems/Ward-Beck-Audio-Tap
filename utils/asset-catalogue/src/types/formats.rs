@@ -10,7 +10,7 @@
 
 use crate::entry::{Entry, EntryRow, FileFacts, Tier};
 use crate::shared::{check_link, check_optional, check_text, LanguageText, Term};
-use crate::xml::{attribute_of, children_named, is_ebucore, tell_unread, text_of, Element};
+use crate::xml::{attribute_of, children_named, is_ebucore, tell_others, text_of, Element};
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
@@ -209,7 +209,7 @@ impl TechnicalAttribute {
                 (Some(name), Some(value)) => attributes.push(TechnicalAttribute { name, value, unit: attribute_of(child, "unit") }),
                 (name, _) => not_read.push(format!("format: technicalAttribute{kind} {}", name.unwrap_or_default())),
             }
-            tell_unread(child, "format: technicalAttribute", &[], &["typeLabel", "unit"], not_read);
+            tell_others(child, "format: technicalAttribute", &["typeLabel", "unit"], not_read);
         }
         attributes
     }
@@ -232,7 +232,7 @@ impl Container {
 
     fn from_xml(node: Node, not_read: &mut Vec<String>) -> Container {
         let attributes = TechnicalAttribute::all_from_xml(node, not_read);
-        tell_unread(node, "format: containerFormat", &with_attributes(&["containerEncoding"], node), &["containerFormatName"], not_read);
+        tell_others(node, "format: containerFormat", &[&with_attributes(&["containerEncoding"], node)[..], &["containerFormatName"][..]].concat(), not_read);
         Container { name: attribute_of(node, "containerFormatName"), encoding: children_named(node, "containerEncoding").next().and_then(|encoding| Term::from_xml(encoding, "format")), attributes }
     }
 }
@@ -293,7 +293,7 @@ impl Audio {
     fn from_xml(node: Node, not_read: &mut Vec<String>) -> Audio {
         let attributes = TechnicalAttribute::all_from_xml(node, not_read);
         let children = ["audioEncoding", "audioTrackConfiguration", "samplingRate", "sampleSize", "sampleType", "bitRate", "bitRateMode", "channels"];
-        tell_unread(node, "format: audioFormat", &with_attributes(&children, node), &["audioFormatName"], not_read);
+        tell_others(node, "format: audioFormat", &[&with_attributes(&children, node)[..], &["audioFormatName"][..]].concat(), not_read);
         let term = |name: &'static str| children_named(node, name).next().and_then(|child| Term::from_xml(child, "type"));
         Audio {
             name: attribute_of(node, "audioFormatName"),
@@ -437,7 +437,7 @@ impl Entry for TechnicalFormat {
         }
         // The checksum belongs to the asset (ebucore.rs), and audioFormatExtended to #179 and #180.
         let children = ["audioFormat", "containerFormat", "fileSize", "mimeType", "locator", "start", "duration", "audioFormatExtended", "hash"];
-        tell_unread(node, "format", &children, &[&["formatId", "formatName"][..], &TYPE_ATTRIBUTES].concat(), not_read);
+        tell_others(node, "format", &[&children[..], &["formatId", "formatName"][..], &TYPE_ATTRIBUTES].concat(), not_read);
         let mime_type = only_child(node, "mimeType", not_read).and_then(|mime_type| attribute_of(mime_type, "typeLabel"));
         Ok(TechnicalFormat {
             format_id: attribute_of(node, "formatId"),

@@ -13,7 +13,7 @@ use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
 /// The term "UUID / GUID" of the EBU identifier classification scheme.
-const UUID_TERM: &str = "https://www.ebu.ch/metadata/cs/ebu_IdentifierTypeCodeCS.xml#5.1";
+pub(crate) const UUID_TERM: &str = "https://www.ebu.ch/metadata/cs/ebu_IdentifierTypeCodeCS.xml#5.1";
 
 /// The organisation that gave an identifier. A person belongs to the data type of people (#173).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -137,7 +137,7 @@ fn the_loudness_in_the_model_of_another_program_is_read_and_what_it_has_more_is_
     let loudness = loudness_of(&asset);
     assert_eq!((&loudness["integrated_loudness"]["value"], loudness.get("tool"), &loudness["standards"]), (&json!(-24.5), None, &json!([])));
     assert_eq!(loudness["true_peak"], json!({"state": "not_measured", "reason": NOT_IN_DOCUMENT}));
-    for told in ["loudness: dialogLoudness", "loudness: loudnessCorrectionType", "loudness: maxTruePeak \"NaN\""] {
+    for told in ["loudness: not kept: dialogLoudness, loudnessCorrectionType", "loudness: maxTruePeak \"NaN\""] {
         assert!(imported.not_read.contains(&told.to_string()), "{told}: {imported:?}");
     }
 }

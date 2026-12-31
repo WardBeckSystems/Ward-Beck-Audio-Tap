@@ -16,7 +16,7 @@ fn full() -> Value {
         "type": {"label": "Broadcast right", "link": "https://www.ebu.ch/metadata/cs/ebu_RightsTypeCodeCS.xml"},
         "texts": [{"language": "en", "text": "Two broadcasts & one repeat"}, {"language": "fr-CA", "text": "Deux diffusions"}],
         "link": "https://example.org/contracts/7",
-        "holders": [{"organisation": "Example Concerts", "link": "https://example.org/concerts"}, {"person": "A. Composer", "may_leave": true}],
+        "holders": [{"who": "organisation", "names": [{"text": "Example Concerts"}], "link": "https://example.org/concerts"}, {"who": "person", "names": [{"text": "A. Composer"}], "agreed": true}],
         "copyright_statement": [{"language": "en", "text": "© 2026 Example Concerts"}],
         "exploitation_issues": [{"text": "Not on demand"}],
         "disclaimer": [{"language": "en", "text": "The views are those of the speakers"}],
@@ -54,7 +54,7 @@ fn rights_with_their_territory_and_dates_go_to_ebucore_and_back() {
     // What comes from a document is private again, and so is the person in it.
     let mut private = full();
     private.as_object_mut().unwrap().remove("may_leave");
-    private["holders"][1].as_object_mut().unwrap().remove("may_leave");
+    private["holders"][1].as_object_mut().unwrap().remove("agreed");
     assert_eq!(values(&asset), [private]);
     assert!(!imported.not_read.iter().any(|reason| reason.contains("rights")), "{imported:?}");
     assert_eq!(found(&store, "diffusions").len(), 2);
@@ -68,7 +68,7 @@ fn rights_are_private_until_they_are_declared_and_so_is_each_person() {
     let mut undeclared = full();
     undeclared.as_object_mut().unwrap().remove("may_leave");
     let mut with_person = full();
-    with_person["holders"][1]["may_leave"] = json!(false);
+    with_person["holders"][1]["agreed"] = json!(false);
     for rights in [undeclared, with_person] {
         let asset = store.add(TAKE, "rights", &rights, &system()).unwrap();
         assert_eq!(asset["entries"]["rights"].as_array().unwrap().last().unwrap()["may_leave"], false);
@@ -109,9 +109,9 @@ fn wrong_rights_are_refused_and_what_a_document_has_more_is_told() {
     for (rights, reason) in [
         (json!({"note": "no identifier"}), "need their identifier"),
         (with(&|rights| rights["rights_id"] = json!("contract 7")), "is not a link"),
-        (with(&|rights| rights["holders"][0] = json!({"link": "https://example.org/"})), "an organisation or a person"),
-        (with(&|rights| rights["holders"][0]["person"] = json!("B")), "an organisation or a person"),
-        (with(&|rights| rights["holders"][0]["may_leave"] = json!(true)), "only for a person"),
+        (with(&|rights| rights["holders"][0] = json!({"who": "person"})), "needs a name or a link"),
+        (with(&|rights| rights["holders"][0]["person"] = json!("B")), "unknown field"),
+        (with(&|rights| rights["holders"][0]["agreed"] = json!(true)), "only for a person"),
         (with(&|rights| rights["territories"][0] = json!({"definition": "x"})), "needs a label or a link"),
         (with(&|rights| rights["dates"] = json!({"start_date": "2027-01-01", "end_date": "2026-01-01"})), "ends before it starts"),
         (with(&|rights| rights["format_ids"] = json!(["urn:a:1", "urn:a:1"])), "twice"),
@@ -129,8 +129,8 @@ fn wrong_rights_are_refused_and_what_a_document_has_more_is_told() {
         <coverage><spatial><location><name>The north</name></location></spatial></coverage><contactDetails><name>B</name></contactDetails></rights></coreMetadata></ebuCoreMain>"#
     );
     let (imported, asset) = store.import_ebucore(TAKE, &document, &system()).unwrap();
-    assert_eq!(values(&asset), [json!({"rights_id": RIGHTS_ID, "holders": [{"person": "A"}]})]);
-    for told in ["rights: contactDetails", "rights: coverage: name", "rights: rightsHolder: more or other than one name"] {
+    assert_eq!(values(&asset), [json!({"rights_id": RIGHTS_ID, "holders": [{"who": "person", "names": [{"text": "A"}]}]})]);
+    for told in ["rights: not kept: contactDetails", "rights: coverage: not kept: name", "rightsHolder: not kept: birthDate"] {
         assert!(imported.not_read.contains(&told.to_string()), "{told}: {imported:?}");
     }
     assert!(imported.not_read.iter().any(|reason| reason.contains("need their identifier")), "{imported:?}");

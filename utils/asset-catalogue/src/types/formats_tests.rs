@@ -62,6 +62,24 @@ fn media_information(path: &Path) -> Option<[Value; 2]> {
     Some(["General", "Audio"].map(|kind| reading["media"]["track"].as_array().unwrap().iter().find(|track| track["@type"] == kind).unwrap().clone()))
 }
 
+/// One rule for all that a file gives: its format (`from_file`) and its source (`from_source`).
+#[test]
+fn a_new_asset_is_at_revision_0_with_what_its_file_gives_and_a_known_one_goes_up_by_one() {
+    let folder = Folder::new("formats-revision");
+    let path = folder.0.join("export.wav");
+    crate::tests::write_wave(&path, EXPORT, Some("export"), &[1; 30], &[]);
+    let has_both = |asset: &Value| asset["entries"]["formats"].as_array().unwrap().len() == 1 && !asset["entries"]["relations"].as_array().unwrap().is_empty();
+    let new = folder.store().register_file(&path).unwrap();
+    assert!(new["revision"] == 0 && has_both(&new), "{new}");
+    let other = Folder::new("formats-revision-known");
+    let store = other.store();
+    store.register_asset(EXPORT).unwrap();
+    for _ in 0..2 {
+        let known = store.register_file(&path).unwrap();
+        assert!(known["revision"] == 1 && has_both(&known), "{known}");
+    }
+}
+
 /// The "done when" of the issue. The expected values are those that MediaInfo 26.12 gives for the same file.
 #[test]
 fn a_broadcast_wave_take_exports_its_full_audio_format_as_mediainfo_reads_it() {
@@ -230,7 +248,7 @@ fn what_a_document_has_more_is_told_and_a_format_with_only_other_parts_is_not_ou
         </e:coreMetadata></e:ebuCoreMain>"#;
     let (imported, asset) = store.import_ebucore(TAKE, document, &system()).unwrap();
     assert_eq!(format_of(&asset), json!({"format_id": "urn:example:1", "audio": {"channels": 2, "attributes": [{"name": "Depth", "value": 24}]}}));
-    for told in ["format: videoFormat", "format: formatVersionId", "format: samplingRate \"fast\"", "format: audioFormat: audioTrack", "format: technicalAttributeRational Ratio", "format: another audioFormat", "format: duration, other than", "format: locator https://example.org/a.wav, without its type"] {
+    for told in ["format: not kept: formatVersionId, videoFormat", "format: samplingRate \"fast\"", "format: audioFormat: not kept: audioTrack", "format: technicalAttributeRational Ratio", "format: another audioFormat", "format: duration, other than", "format: locator https://example.org/a.wav, without its type"] {
         assert!(imported.not_read.iter().any(|reason| reason.starts_with(told)), "{told}: {imported:?}");
     }
 }

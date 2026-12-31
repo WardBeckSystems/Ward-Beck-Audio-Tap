@@ -9,7 +9,7 @@
 
 use crate::error::{refused, Error, Result};
 use crate::store::Store;
-use crate::types::rights::Party;
+use crate::types::people::Party;
 use crate::write_back;
 use crate::xml::{attribute_of, elements_at, is_ebucore, text_of, Element};
 use roxmltree::Node;
@@ -23,8 +23,8 @@ const CHECKSUM_NAME: &str = "SHA-256";
 
 /// Gives who provides the documents. None: nobody declared it.
 pub(crate) fn provider(transaction: &Transaction) -> Result<Option<Party>> {
-    let read = |row: &rusqlite::Row| Ok(Party { organisation: row.get(0)?, person: row.get(1)?, link: row.get(2)?, may_leave: row.get(3)? });
-    Ok(transaction.query_row("SELECT organisation, person, link, may_leave FROM metadata_provider", [], read).optional()?)
+    let kept: Option<String> = transaction.query_row("SELECT party FROM metadata_provider", [], |row| row.get(0)).optional()?;
+    kept.map(|party| serde_json::from_str(&party).map_err(|error| Error::Storage(format!("the provider cannot be read: {error}")))).transpose()
 }
 
 fn checksum_of(transaction: &Transaction, uuid: &str) -> Result<Option<String>> {
@@ -56,9 +56,9 @@ pub(crate) fn compare(transaction: &Transaction, uuid: &str, core: Node, not_rea
         });
     }
     let main = core.parent().filter(|main| is_ebucore(*main, "ebuCoreMain"));
-    let ours = provider(transaction)?.map(|provider| provider.name().cloned());
+    let ours = provider(transaction)?.map(|provider| (provider.names, provider.link));
     for named in main.into_iter().flat_map(|main| elements_at(main, &["metadataProvider"])) {
-        let name = Party::from_xml(named, "metadataProvider", not_read).map(|provider| provider.name().cloned());
+        let name = Party::from_xml(named, &mut Vec::new()).ok().map(|provider| (provider.names, provider.link));
         if name != ours {
             not_read.push("metadataProvider: declare it as the source of the import".into());
         }
@@ -72,13 +72,13 @@ impl Store {
         if let Some(provider) = provider {
             provider.check("the provider").map_err(Error::Refused)?;
             if !provider.may_leave() {
-                return refused("the provider is in every document: a person must declare that the name may leave (may_leave)");
+                return refused("the provider is in every document: a person must agree to be named there (agreed)");
             }
         }
         self.write(|transaction| {
             transaction.execute("DELETE FROM metadata_provider", [])?;
             if let Some(provider) = provider {
-                transaction.execute("INSERT INTO metadata_provider VALUES (1, ?1, ?2, ?3, ?4)", (&provider.organisation, &provider.person, &provider.link, provider.may_leave))?;
+                transaction.execute("INSERT INTO metadata_provider VALUES (1, ?1)", [serde_json::json!(provider).to_string()])?;
             }
             write_back::queue_all(transaction)
         })

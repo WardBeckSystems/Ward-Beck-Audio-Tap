@@ -92,15 +92,6 @@ pub fn elements_at<'node, 'input: 'node>(node: Node<'node, 'input>, path: &[&'st
     path.iter().fold(vec![node], |around, name| around.into_iter().flat_map(|node| children_named(node, name)).collect())
 }
 
-/// Tells each child element and each attribute of `node` that has something and that the caller does not read, so that no
-/// loss is silent. `what`: how the value is named.
-pub fn tell_unread(node: Node, what: &str, children: &[&str], attributes: &[&str], not_read: &mut Vec<String>) {
-    let has_something = |child: &Node| child.is_element() && (child.has_children() || child.attributes().len() > 0);
-    let unread_children = node.children().filter(has_something).map(|child| child.tag_name().name()).filter(|name| !children.contains(name));
-    let unread_attributes = node.attributes().filter(|attribute| attribute.namespace().is_none() && !attributes.contains(&attribute.name())).map(|attribute| attribute.name());
-    not_read.extend(unread_children.chain(unread_attributes).map(|name| format!("{what}: {name}")));
-}
-
 /// Gives all the text in `node`, without the spaces around it. None: there is none.
 pub fn text_of(node: Node) -> Option<String> {
     let text: String = node.descendants().filter(Node::is_text).filter_map(|part| part.text()).collect();
@@ -115,4 +106,18 @@ pub fn attribute_of(node: Node, name: &str) -> Option<String> {
 /// Gives the language of `node`: its own xml:lang, or that of the nearest element around it.
 pub fn language_of(node: Node) -> Option<String> {
     node.ancestors().find_map(|around| around.attribute((XML_NAMESPACE, "lang"))).map(str::to_string).filter(|language| !language.is_empty())
+}
+
+/// Tells which attributes and child elements of `node` are not in `kept`, so that no loss is silent. `type*` in `kept` is
+/// each name that starts with `type`. Only names are told and never a value: it can be the name of a person.
+pub fn tell_others(node: Node, what: &str, kept: &[&str], not_read: &mut Vec<String>) {
+    let is_kept = |name: &str| kept.iter().any(|kept| kept.strip_suffix('*').map_or(*kept == name, |start| name.starts_with(start)));
+    let attributes = node.attributes().filter(|attribute| attribute.namespace().is_none()).map(|attribute| attribute.name());
+    let elements = node.children().filter(Node::is_element).map(|child| child.tag_name().name());
+    let mut lost: Vec<&str> = attributes.chain(elements).filter(|name| !is_kept(name)).collect();
+    lost.sort_unstable();
+    lost.dedup();
+    if !lost.is_empty() {
+        not_read.push(format!("{what}: not kept: {}", lost.join(", ")));
+    }
 }
