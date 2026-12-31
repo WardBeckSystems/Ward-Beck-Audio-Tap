@@ -63,6 +63,8 @@ pub fn params() -> Vec<Parameter> {
             .read(API, format!("/map/{}", lamp - 1)).write(API, format!(r#"{{"lamp": {lamp}, "source": $v}}"#)));
         parameters.push(Parameter::number(MODULE, format!("tally/lamp/{lamp}/camera"), format!("TALLY · LAMP {lamp} · PTZ CAMERA"), 0.0, CAMERAS as f64, "", 1.0)
             .read(API, format!("/cams/{}", lamp - 1)).write(API, format!(r#"{{"lamp": {lamp}, "camera": $v}}"#)));
+        parameters.push(Parameter::number(MODULE, format!("tally/lamp/{lamp}/show"), format!("TALLY · LAMP {lamp} · SHOW"), 0.0, crate::SHOW_SLOTS as f64, "", 1.0)
+            .read(API, format!("/shows/{}", lamp - 1)).write(API, format!(r#"{{"lamp": {lamp}, "show": $v}}"#)));
     }
     for destination in 1..=DESTINATIONS {
         let index = destination - 1;

@@ -8,9 +8,14 @@
 //! - LIVE: programme red, preset green.
 //! - REH (rehearsal): programme amber, preset green; nothing red goes out, so no camera operator thinks it is air.
 //! - TEST ALL: every lamp red (amber in REH) while it is held on.
+//!
+//! The mode follows the shows (XTM (Ward-Beck XTM console) #399): each lamp follows one show (`shows`, 0 is the
+//! console state). A lamp whose show is in REHEARSE is amber; ON AIR and OFF AIR give red, as LIVE. `mode` reads `reh`
+//! while the console state is `rehearse`. While no show is known, the saved mode holds for all lamps, as before.
 
 use crate::tsl::Colour;
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 /// The lamps of the TALLY MASTER (cameras, monitors …). Why: SPOG's grid of cams; 16 covers a truck.
 pub const LAMPS: usize = 16;
@@ -20,6 +25,42 @@ pub const DESTINATIONS: usize = 8;
 pub const SOURCES: usize = 28;
 /// The highest PTZ (Pan-Tilt-Zoom) camera number a lamp can light (the PTZ bucket's CAMERA parameter goes to 64).
 pub const CAMERAS: usize = 64;
+
+/// The slots of the shows (the parameters `shows/1/state` … `shows/24/state` of the shows plugin).
+pub const SHOW_SLOTS: usize = 24;
+
+/// The states of the shows, as the tally store has them.
+///
+/// Why: the lamps follow the shows, and the shows are in another plugin. The store is the one place that both read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShowStates {
+    /// The console state: "", "off_air", "rehearse" or "on_air".
+    pub console: String,
+    /// The state of the show in each slot; "" where there is no show.
+    pub slots: [String; SHOW_SLOTS],
+}
+
+impl ShowStates {
+    /// Reads the states from the tallies under `shows/`. None: the store does not have them (yet).
+    pub fn from_store(values: &HashMap<String, Value>) -> Option<ShowStates> {
+        let text = |path: &str| values.get(path).and_then(Value::as_str).map(str::to_string);
+        let console = text("shows/console/state")?;
+        Some(ShowStates { console, slots: std::array::from_fn(|index| text(&format!("shows/{}/state", index + 1)).unwrap_or_default()) })
+    }
+
+    /// True when a show is declared. Why: with no show, the saved mode holds.
+    pub fn known(&self) -> bool {
+        self.slots.iter().any(|state| !state.is_empty())
+    }
+
+    /// The state that a lamp follows: the state of its show, else the console state.
+    fn followed(&self, slot: usize) -> &str {
+        match slot.checked_sub(1).and_then(|index| self.slots.get(index)) {
+            Some(state) if !state.is_empty() => state,
+            _ => &self.console,
+        }
+    }
+}
 
 /// LIVE or REH. Why: the MODE keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +100,13 @@ pub struct Master {
     pub map: [usize; LAMPS],
     /// lamp n → PTZ camera cams[n-1] (0 = none). Kept in the STATEBASE, not tally.json (cams.rs, XTM (Ward-Beck XTM console)#203).
     pub cams: [u32; LAMPS],
+    /// lamp n follows the show in slot shows[n-1] (0 = the console state)
+    pub shows: [usize; LAMPS],
+    /// lamp n is in rehearsal: its programme colour is amber. Saved, so that no lamp is red at the start of the Tap
+    /// while its show is in REHEARSE.
+    pub rehearse: [bool; LAMPS],
+    /// the saved mode was passed to the shows once (a REH from before the shows were in the Tap)
+    pub shows_joined: bool,
     pub destinations: [Destination; DESTINATIONS],
 }
 
@@ -70,6 +118,9 @@ impl Default for Master {
             test: false,
             map: std::array::from_fn(|index| index + 1),
             cams: [0; LAMPS],
+            shows: [0; LAMPS],
+            rehearse: [false; LAMPS],
+            shows_joined: false,
             destinations: std::array::from_fn(|index| Destination {
                 name: NAMES[index].into(),
                 host: String::new(),
@@ -124,6 +175,7 @@ impl Master {
                 "reh" => Mode::Reh,
                 _ => return Err("mode: live or reh".into()),
             };
+            self.rehearse = [self.mode == Mode::Reh; LAMPS];
         }
         if let Some(value) = given("test") {
             self.test = flag(value, "test")?;
@@ -132,6 +184,9 @@ impl Master {
             let lamp = whole_number_in_range(value, "lamp", 1, LAMPS)?;
             if let Some(source) = given("source") {
                 self.map[lamp - 1] = whole_number_in_range(source, "source", 0, SOURCES)?;
+            }
+            if let Some(show) = given("show") {
+                self.shows[lamp - 1] = whole_number_in_range(show, "show", 0, SHOW_SLOTS)?;
             }
             if let Some(camera) = given("camera") {
                 self.cams[lamp - 1] = whole_number_in_range(camera, "camera", 0, CAMERAS)? as u32;
@@ -188,7 +243,7 @@ impl Master {
 
     /// The colour of lamp `l` (0-based) from what is on air. Why: the one rule of the bucket (the file's header).
     pub fn colour(&self, lamp: usize, program: &[usize], preview: &[usize]) -> Colour {
-        let red = if self.mode == Mode::Reh { Colour::Amber } else { Colour::Red };
+        let red = if self.rehearse[lamp] { Colour::Amber } else { Colour::Red };
         if self.test {
             return red;
         }
@@ -202,6 +257,31 @@ impl Master {
         } else {
             Colour::Off
         }
+    }
+
+    /// Takes the mode and the rehearsal of each lamp from the shows. Gives true when something changed. With no
+    /// show declared it changes nothing: the saved mode holds.
+    ///
+    /// Why: there is one rehearse state, the one of the show, not a second one in TALLY MASTER (XTM #399).
+    pub fn follow_shows(&mut self, states: &ShowStates) -> bool {
+        if !states.known() {
+            return false;
+        }
+        let mode = if states.console == "rehearse" { Mode::Reh } else { Mode::Live };
+        let rehearse: [bool; LAMPS] = std::array::from_fn(|lamp| states.followed(self.shows[lamp]) == "rehearse");
+        let changed = mode != self.mode || rehearse != self.rehearse;
+        self.mode = mode;
+        self.rehearse = rehearse;
+        changed
+    }
+
+    /// Gives what the LIVE and REH keys ask of the shows: (slot, new state) for each followed show that moves.
+    /// REH moves the followed shows from OFF AIR to REHEARSE, LIVE moves them back. Neither touches a show that is
+    /// ON AIR. A lamp that follows the console state follows every show.
+    pub fn mode_moves(&self, mode: Mode, states: &ShowStates) -> Vec<(usize, &'static str)> {
+        let all = self.shows.contains(&0);
+        let (from, to) = if mode == Mode::Reh { ("off_air", "rehearse") } else { ("rehearse", "off_air") };
+        (1..=SHOW_SLOTS).filter(|slot| (all || self.shows.contains(slot)) && states.slots[slot - 1] == from).map(|slot| (slot, to)).collect()
     }
 
     /// Every lamp, from what is on air and the source names. Why: the API, the tallies and TSL.
@@ -220,6 +300,9 @@ pub fn to_json(master: &Master) -> Value {
     json!({
         "mode": if master.mode == Mode::Reh { "reh" } else { "live" },
         "map": master.map,
+        "shows": master.shows,
+        "rehearse": master.rehearse,
+        "shows_joined": master.shows_joined,
         "dests": master.destinations.iter().map(|destination| json!({"name": destination.name, "host": destination.host, "port": destination.port, "proto": if destination.tcp { "tcp" } else { "udp" },
             "version": if destination.version == Version::V31 { "3.1" } else { "5" }, "address": destination.address, "screen": destination.screen, "on": destination.on})).collect::<Vec<_>>(),
     })
@@ -231,6 +314,15 @@ pub fn from_json(saved: &Value) -> Master {
     if saved["mode"] == "reh" {
         master.mode = Mode::Reh;
     }
+    // a file from before the shows: no lamp follows a show, and every lamp has the saved mode
+    master.rehearse = [master.mode == Mode::Reh; LAMPS];
+    for (lamp, stored) in saved["rehearse"].as_array().into_iter().flatten().enumerate().take(LAMPS) {
+        master.rehearse[lamp] = stored.as_bool().unwrap_or(false);
+    }
+    for (slot, stored) in master.shows.iter_mut().zip(saved["shows"].as_array().into_iter().flatten()) {
+        *slot = stored.as_u64().filter(|show| *show <= SHOW_SLOTS as u64).unwrap_or(0) as usize;
+    }
+    master.shows_joined = saved["shows_joined"].as_bool().unwrap_or(false);
     for (slot, stored) in master.map.iter_mut().zip(saved["map"].as_array().into_iter().flatten()) {
         *slot = stored.as_u64().unwrap_or(0).min(SOURCES as u64) as usize;
     }
@@ -282,6 +374,64 @@ mod tests {
         assert_eq!(master.cams[2], 2);
         assert!(master.apply(&object_of(json!({"lamp": 3, "camera": 65}))).is_err());
         assert_eq!(from_json(&to_json(&master)).cams, [0; LAMPS], "the camera map is the STATEBASE's, not tally.json's");
+    }
+
+    fn states_of(console: &str, slots: &[(usize, &str)]) -> ShowStates {
+        let mut states = ShowStates { console: console.into(), ..ShowStates::default() };
+        for (slot, state) in slots {
+            states.slots[slot - 1] = state.to_string();
+        }
+        states
+    }
+
+    /// A lamp follows its show: REHEARSE is amber, never red; ON AIR and OFF AIR are red. Lamp 0 follows the console.
+    #[test]
+    fn a_lamp_follows_its_show() {
+        let mut master = Master::default();
+        master.apply(&object_of(json!({"lamp": 1, "show": 1}))).unwrap();
+        master.apply(&object_of(json!({"lamp": 2, "show": 2}))).unwrap();
+        assert!(master.apply(&object_of(json!({"lamp": 2, "show": 25}))).is_err());
+        let states = states_of("on_air", &[(1, "rehearse"), (2, "on_air")]);
+        assert!(master.follow_shows(&states));
+        assert!(!master.follow_shows(&states), "nothing changed the second time");
+        assert_eq!(master.colour(0, &[1, 2, 3], &[]), Colour::Amber, "a lamp of a show in REHEARSE is never red");
+        assert_eq!(master.colour(1, &[1, 2, 3], &[]), Colour::Red);
+        assert_eq!(master.colour(2, &[1, 2, 3], &[]), Colour::Red, "the console is ON AIR");
+        assert_eq!(master.mode, Mode::Live);
+        // the console in REHEARSE: the mode reads reh, and a lamp of an OFF AIR show is red as LIVE
+        master.follow_shows(&states_of("rehearse", &[(1, "rehearse"), (2, "off_air")]));
+        assert_eq!(master.mode, Mode::Reh);
+        assert_eq!((master.colour(1, &[2], &[]), master.colour(2, &[3], &[])), (Colour::Red, Colour::Amber));
+        // a restart keeps the map and the rehearsal of each lamp, so that no lamp is red before the store answers
+        let back = from_json(&to_json(&master));
+        assert_eq!((back.shows, back.rehearse, back.mode), (master.shows, master.rehearse, master.mode));
+        assert_eq!(back.colour(0, &[1], &[]), Colour::Amber);
+    }
+
+    /// With no show declared the saved mode holds; an old tally.json gives the console state to every lamp.
+    #[test]
+    fn no_show_keeps_the_saved_mode() {
+        let mut master = from_json(&json!({"mode": "reh", "map": [1, 2]}));
+        assert_eq!((master.shows, master.rehearse, master.shows_joined), ([0; LAMPS], [true; LAMPS], false));
+        assert!(!master.follow_shows(&states_of("", &[])));
+        assert!(!master.follow_shows(&states_of("off_air", &[])), "known, with no show declared");
+        assert_eq!(master.colour(0, &[1], &[]), Colour::Amber);
+        assert!(ShowStates::from_store(&HashMap::new()).is_none());
+        let store: HashMap<String, Value> = [("shows/console/state".to_string(), json!("rehearse")), ("shows/3/state".to_string(), json!("rehearse"))].into();
+        assert_eq!(ShowStates::from_store(&store).unwrap(), states_of("rehearse", &[(3, "rehearse")]));
+    }
+
+    /// REH moves the followed shows from OFF AIR to REHEARSE and LIVE moves them back; a show ON AIR is not touched.
+    #[test]
+    fn the_mode_keys_move_the_followed_shows() {
+        let mut master = Master::default();
+        let states = states_of("on_air", &[(1, "off_air"), (2, "on_air"), (3, "rehearse"), (4, "off_air")]);
+        assert_eq!(master.mode_moves(Mode::Reh, &states), [(1, "rehearse"), (4, "rehearse")], "the console state follows every show");
+        assert_eq!(master.mode_moves(Mode::Live, &states), [(3, "off_air")]);
+        for lamp in 1..=LAMPS {
+            master.apply(&object_of(json!({"lamp": lamp, "show": if lamp == 1 { 4 } else { 3 }}))).unwrap();
+        }
+        assert_eq!(master.mode_moves(Mode::Reh, &states), [(4, "rehearse")], "only the shows that a lamp follows");
     }
 
     /// A destination checks its host before ON, and the v3.1 address range for 16 lamps.

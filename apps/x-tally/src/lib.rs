@@ -38,7 +38,7 @@ mod mqtt;
 mod plugin;
 pub use wbs_tsl as tsl;
 
-pub use master::{CAMERAS, DESTINATIONS, LAMPS, SOURCES};
+pub use master::{CAMERAS, DESTINATIONS, LAMPS, SHOW_SLOTS, SOURCES};
 pub use plugin::plug;
 
 use master::{Destination, Lamp, Master, Version};
@@ -74,6 +74,8 @@ struct State {
     /// what each PTZ camera's key was last sent, and when all were last sent (cams.rs)
     ptz: BTreeMap<u32, cams::Lit>,
     ptz_at: Option<Instant>,
+    /// a LIVE or REH key was passed to the shows: the lamps wait for these states to change, at most until this time
+    hold: Option<(master::ShowStates, Instant)>,
 }
 
 /// The one state, from tally.json. Why: the API, the loop and the tallies share it.
@@ -81,7 +83,7 @@ fn lock() -> MutexGuard<'static, State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(|| {
         let master = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).map(|saved| master::from_json(&saved)).unwrap_or_default();
-        Mutex::new(State { master, out: Default::default(), last: Vec::new(), at: None, vmix: false, ptz: BTreeMap::new(), ptz_at: None })
+        Mutex::new(State { master, out: Default::default(), last: Vec::new(), at: None, vmix: false, ptz: BTreeMap::new(), ptz_at: None, hold: None })
     })
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -147,9 +149,9 @@ pub fn status() -> Value {
 fn reply(state: &State, lamps: &[Lamp], found: bool, mixer: &HashMap<String, Value>) -> Value {
     let master = &state.master;
     json!({
-        "mode": if master.mode == master::Mode::Reh { "reh" } else { "live" }, "test": master.test, "map": master.map, "cams": master.cams, "vmix": found,
+        "mode": if master.mode == master::Mode::Reh { "reh" } else { "live" }, "test": master.test, "map": master.map, "cams": master.cams, "shows": master.shows, "vmix": found,
         "sources": (1..=SOURCES).map(|number| json!({"n": number, "name": name_of(mixer, number)})).collect::<Vec<_>>(),
-        "lamps": lamps.iter().enumerate().map(|(index, lamp)| json!({"n": index + 1, "source": lamp.source, "camera": master.cams[index], "name": lamp.name, "colour": lamp.colour.name()})).collect::<Vec<_>>(),
+        "lamps": lamps.iter().enumerate().map(|(index, lamp)| json!({"n": index + 1, "source": lamp.source, "camera": master.cams[index], "show": master.shows[index], "name": lamp.name, "colour": lamp.colour.name()})).collect::<Vec<_>>(),
         "dests": master.destinations.iter().enumerate().map(|(index, destination)| json!({"n": index + 1, "name": destination.name, "host": destination.host, "port": destination.port,
             "proto": if destination.tcp { "tcp" } else { "udp" }, "version": if destination.version == Version::V31 { "3.1" } else { "5" },
             "address": destination.address, "screen": destination.screen, "on": destination.on, "sent": state.out[index].sent, "error": state.out[index].error,
@@ -157,8 +159,87 @@ fn reply(state: &State, lamps: &[Lamp], found: bool, mixer: &HashMap<String, Val
     })
 }
 
+/// How long the lamps wait for the shows after a LIVE or REH key went to them. Why: the store answers within some
+/// hundred milliseconds; until then the lamps must not go back to the states from before the key.
+const HOLD: Duration = Duration::from_millis(1500);
+
+/// How long one read of the show states is used. Why: the store can be in another process (Tap #38).
+const SHOW_STATES_AGE: Duration = Duration::from_millis(250);
+
+/// Gives the states of the shows from the tally store, read at most each `SHOW_STATES_AGE`. None: the store does not
+/// have them.
+fn show_states() -> Option<master::ShowStates> {
+    static LAST: Mutex<Option<(Instant, Option<master::ShowStates>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((read_at, states)) = last.as_ref() {
+        if read_at.elapsed() < SHOW_STATES_AGE {
+            return states.clone();
+        }
+    }
+    let states = master::ShowStates::from_store(&wbs_tally::values_under("shows/"));
+    *last = Some((Instant::now(), states.clone()));
+    states
+}
+
+/// Passes a LIVE or REH key to the shows that the lamps follow, and holds the lamps until the shows answer.
+/// Gives true when the shows are known, so that the mode is theirs and not the master's.
+fn pass_mode_to_shows(mode: master::Mode) -> bool {
+    let Some(states) = show_states().filter(master::ShowStates::known) else { return false };
+    let moves = lock().master.mode_moves(mode, &states);
+    for (slot, state) in &moves {
+        let body = json!({"action": "state", "slot": slot, "state": state});
+        if !matches!(wbs_plugin::route_post("/api/shows", &body.to_string()), Some(Ok(_))) {
+            wbs_log::warn("tally", &format!("the show in slot {slot} did not take {state}"));
+        }
+    }
+    if !moves.is_empty() {
+        lock().hold = Some((states, Instant::now() + HOLD));
+    }
+    true
+}
+
+/// Makes the master follow the shows, and keeps tally.json when that changed something. A REH that was saved before
+/// the shows were in the Tap passes to the first shows once.
+fn follow_shows() {
+    let Some(states) = show_states() else { return };
+    if !states.known() {
+        return;
+    }
+    let (joined, mode) = {
+        let state = lock();
+        (state.master.shows_joined, state.master.mode)
+    };
+    if !joined {
+        lock().master.shows_joined = true;
+        if mode == master::Mode::Reh && states.console != "rehearse" {
+            pass_mode_to_shows(master::Mode::Reh);
+        }
+        let _ = std::fs::write(path(), master::to_json(&lock().master).to_string());
+        return;
+    }
+    let mut state = lock();
+    if state.hold.as_ref().is_some_and(|(held, until)| *held == states && Instant::now() < *until) {
+        return;
+    }
+    state.hold = None;
+    if state.master.follow_shows(&states) {
+        let _ = std::fs::write(path(), master::to_json(&state.master).to_string());
+    }
+}
+
 /// POST /api/tally. Why: each key of the two faces, each parameter.
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
+    let mut request = request.clone();
+    let asked_mode = match request.get("mode").and_then(Value::as_str) {
+        Some("live") => Some(master::Mode::Live),
+        Some("reh") => Some(master::Mode::Reh),
+        _ => None,
+    };
+    // the mode is the shows' while a show is declared: the key goes to them, and the master follows (XTM (Ward-Beck XTM console) #399)
+    if asked_mode.is_some_and(pass_mode_to_shows) {
+        request.remove("mode");
+    }
+    let request = &request;
     let kept = {
         let mut state = lock();
         let before = cams::body(&state.master);
@@ -312,6 +393,7 @@ fn push_ptz(master: &Master, lamps: &[Lamp]) {
 /// One round: the lamps from the store, the tallies, and TSL to each destination that is ON when something changed
 /// or a second has passed. Why: the loop and each POST call it.
 fn tick(sockets: &mut Sender) {
+    follow_shows();
     let master = lock().master.clone();
     let (lamps, found) = lamps_now(&master, &mixer_tallies());
     if publish_due(&master, &lamps) {
