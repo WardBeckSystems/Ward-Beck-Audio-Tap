@@ -271,6 +271,8 @@ receiver from it.
 | `WBS_MOS_WEBSOCKET` | `10543` | MOS 4.0 WebSocket, and the media files of profile 6 (`GET /mos/media/<file>`). |
 | `WBS_MOS_FILE` | `mos.json` beside the log | MOS settings, peers, running orders and objects. |
 | `WBS_MOS_LIVE` | none | `1` serves MOS on every interface whatever the profile or a dry run says. |
+| `WBS_IMPORT_SOURCES` | none | The folders that IMPORT may read, with `:` between them (`;` on Windows): the folder of the cards, a drive. Whole paths. Files in them are only read. Without it every import from a folder is refused. |
+| `WBS_IMPORT_STORES` | none | The folders that IMPORT may write into, listed in the same way. Each has to be there: it is not made. Without it every import is refused. |
 | `WBS_MOS_MEDIA` | `mos-media` beside the log | The folder of the Tap's MOS media files (profile 6). |
 | `WBS_MOS_MEDIA_BASE` | `http://<host>.local:<WebSocket port>/mos/media/` | The address that the Tap's MOS objects give for their files. |
 | `WBS_MXL_REPLAY_URL` | none | The replay server (http://…) for the M5040 replay face. |

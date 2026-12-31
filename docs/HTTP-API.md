@@ -48,6 +48,31 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Import audio files `/api/import`
+
+A file from a card, a folder or an upload goes into a store. The copy is read back and must have the SHA-256 (Secure Hash
+Algorithm, 256 bits) of the source before it gets its name. Every header goes into one record beside it. The source is
+only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/README.md)). The folders are set with
+`WBS_IMPORT_SOURCES` and `WBS_IMPORT_STORES` ([DEPLOYMENT.md](DEPLOYMENT.md)), not over the network.
+
+| Path | Method | What |
+|---|---|---|
+| `/api/import` | GET | `{error, sources, stores: [{store, open, assets}], uploads, jobs}`, the newest job first: `{job, store, state, files, counts, current, results}` |
+| `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
+| `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |
+| `/api/import` | POST | `{"action": "import", "store", "files": [path]}` or `{"action": "import", "store", "folder": path}` (with the folders in it). The answer is `{job}` |
+| `/api/import` | POST | `{"action": "stop", "job"?}`: one job, or all jobs and uploads. A copy that is stopped is removed |
+| `/api/import` | POST | `{"action": "upload", "store", "name", "bytes", "sha256"?}`: `{upload, parts}` |
+| `/api/ingest/import/<upload>/<offset>` | POST | One part of the upload as it is, at most 4 mebibytes, in order. The last one gives `{received, job}` |
+
+A result has `outcome`: `imported`, `quarantined` (with `reasons`), `already_there` (with the `uuid` and `file` in the store;
+`headers_differ` when only the audio is the same), `failed`, `refused` or `stopped`. 400 is a wrong request.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/import -d '{"action": "import", "store": "/srv/assets", "folder": "/media/card/DAY1"}'
+curl -s 'http://127.0.0.1:8467/api/import?find=harbour+loon'
+```
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules

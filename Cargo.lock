@@ -4466,6 +4466,7 @@ dependencies = [
  "wbs-faders",
  "wbs-hardware",
  "wbs-headphones",
+ "wbs-import",
  "wbs-ipmxl",
  "wbs-is04",
  "wbs-is05",
@@ -5137,6 +5138,31 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-sys",
+]
+
+[[package]]
+name = "wbs-import"
+version = "26.12.30"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+ "wbs-common",
+ "wbs-ingest",
+ "wbs-log",
+ "wbs-plugin",
+ "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-ingest"
+version = "26.12.30"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
 ]
 
 [[package]]

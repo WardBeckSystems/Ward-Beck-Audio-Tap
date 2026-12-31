@@ -111,6 +111,8 @@ wbs-rackio = { path = "SUB MODULE - core/utils/rackio" }
 wbs-sdp = { path = "SUB MODULE - core/utils/sdp" }
 # sACN (ANSI E1.31 streaming DMX): the packet, the CID and the sender (the meters' lamps and the LIGHTING bucket)
 wbs-sacn = { path = "utils/sacn" }
+# ingest: a file from a card, a folder or an upload into a store, verified, with its headers in one record (tools #144)
+wbs-ingest = { path = "utils/ingest" }
 # the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
 # serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
 wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }
@@ -208,6 +210,8 @@ wbs-router = { path = "apps/router" }
 wbs-changeover = { path = "apps/changeover" }
 # Snapshots and cues of the console (XTM#253)
 wbs-snapshot = { path = "apps/snapshot" }
+# IMPORT: the queue and the routes of ingest (tools #144)
+wbs-import = { path = "apps/import" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }

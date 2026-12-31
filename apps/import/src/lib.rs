@@ -1,0 +1,27 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! IMPORT: audio files from a card, a folder or an upload go into a store
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#144). What one import does is in utils/ingest. Here are the queue and the
+//! routes.
+//!
+//! - One file at a time, on one thread of its own with the lowest priority. A request only puts work in the queue.
+//! - The folders are set where the Tap is started, and nowhere else: `WBS_IMPORT_SOURCES` and `WBS_IMPORT_STORES`, each a
+//!   list of whole paths with `:` between them (`;` on Windows). Why not over the network: then who can reach the Tap could
+//!   read every folder of the computer. Without them every import is refused.
+//! - The gate checks, the profiling and the catalogue join in `Desk::from_environment` (wbs_ingest::Hooks).
+//!
+//! ```text
+//! GET  /api/import                 the folders, the stores and the jobs
+//! GET  /api/import?find=<words>    the assets whose names and headers have every word
+//! GET  /api/import?uuid=<uuid>     the record of an asset
+//! POST /api/import                 {action: "import", store, files: [path] | folder: path} · {action: "stop", job?} ·
+//!                                  {action: "upload", store, name, bytes, sha256?}
+//! POST /api/ingest/import/<upload>/<offset>   one part of an upload, as it is (at most 4 mebibytes)
+//! ```
+
+mod desk;
+mod job;
+mod plugin;
+#[cfg(test)]
+mod tests;
+
+pub use plugin::plug;
