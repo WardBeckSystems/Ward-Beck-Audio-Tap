@@ -53,4 +53,6 @@ test('a plugin that sends nonsense does not end the manager', async (context) =>
   assert.equal((await ask({ do: 'start', module: 'nonsense' })).error, '');
   await new Promise((resolve) => setTimeout(resolve, 1500));
   assert.equal((await ask({ do: 'status' })).instances[0].status, 'starting');
+  // its fields are not known: a password in the settings could be kept as a plain setting
+  assert.match((await ask({ do: 'configure', module: 'nonsense', settings: { password: 'secret' } })).error, /not named its settings/);
 });
