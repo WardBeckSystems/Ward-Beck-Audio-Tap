@@ -30,6 +30,8 @@ use wbs_asset_address::identity_of;
 use wbs_asset_catalogue::{Error, FilePlace, Result};
 use wbs_ingest::{Asset, IdentifierFrom, Origin, Record, State, Way, QUARANTINE_FOLDER, SCHEMA};
 
+/// This route, as the guard of the Tap knows it.
+const ROUTE: &str = "/api/catalogue/unregistered";
 /// The endings of the names of WAVE files, and of the other media files.
 const WAVE_ENDINGS: [&str; 5] = ["wav", "wave", "bwf", "rf64", "bw64"];
 const OTHER_ENDINGS: [&str; 19] = ["flac", "aif", "aiff", "mp3", "m4a", "aac", "ogg", "opus", "mp4", "m4v", "mov", "mkv", "webm", "avi", "mpg", "mpeg", "ts", "mxf", "caf"];
@@ -214,10 +216,12 @@ fn register_file(path: &Path) -> Result<Value> {
     let record = match (identity, record) {
         (_, Some(record)) => record,
         // The file has its UUID inside.
-        (Some(_), None) => return store()?.register_file(path),
+        (Some(_), None) => return crate::trail::register_file(ROUTE, &*store()?, path),
         (None, None) => make_record(path)?,
     };
-    store()?.register_place(&FilePlace { path: place, uuid: &record.asset.uuid.to_string(), audio_sha256: record.asset.audio_sha256.as_deref() })
+    let (mut asset, told) = store()?.register_place_told(&FilePlace { path: place, uuid: &record.asset.uuid.to_string(), audio_sha256: record.asset.audio_sha256.as_deref() })?;
+    crate::trail::registered(ROUTE, &mut asset, &told, path);
+    Ok(asset)
 }
 
 fn record_path(path: &Path) -> PathBuf {

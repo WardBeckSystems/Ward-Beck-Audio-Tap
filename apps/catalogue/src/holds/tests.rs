@@ -11,7 +11,8 @@ const COPY: &str = "019b7212-0000-7000-8000-000000000021";
 
 fn codes(asset: &str) -> Vec<String> {
     let lines = ledger().history(Uuid::parse_str(asset).unwrap(), None, 100).unwrap().lines;
-    lines.iter().rev().map(|line| line.entry["code"].as_str().or_else(|| line.entry["outcome"].as_str()).unwrap().to_string()).collect()
+    // The code or the outcome, or the event when it has neither: the registration of the file.
+    lines.iter().rev().map(|line| ["code", "outcome", "event"].iter().find_map(|key| line.entry[*key].as_str()).unwrap().to_string()).collect()
 }
 
 /// Sends a request as this computer with the token of the Tap.
@@ -69,7 +70,7 @@ pub(crate) fn states_holds_and_the_question_before_a_deletion() {
     assert_eq!((status, &answer["held"], &answer["state"]), (200, &json!(false), &json!("archived")), "the state before the hold");
     assert_eq!((act_with_token(lift).0, may(TAKE), may(COPY)), (400, Ok(()), Ok(())));
     // Each step one time, with no name and no reason.
-    assert_eq!(codes(TAKE), [format!("hold-placed-{hold}"), "state-in-cut".into(), "state-approved".into(), "state-archived".into(), "missing".into(), format!("hold-lifted-{hold}")]);
+    assert_eq!(codes(TAKE), ["made".to_string(), format!("hold-placed-{hold}"), "state-in-cut".into(), "state-approved".into(), "state-archived".into(), "missing".into(), format!("hold-lifted-{hold}")]);
     let text: String = std::fs::read_dir(ledger().chain.folder()).unwrap().flatten().map(|file| std::fs::read_to_string(file.path()).unwrap_or_default()).collect();
     let log = std::fs::read_to_string(wbs_log::log_path()).unwrap();
     assert!(![text, log].iter().any(|text| text.contains("Person") || text.contains("Smith")));

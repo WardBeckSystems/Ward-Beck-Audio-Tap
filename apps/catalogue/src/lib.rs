@@ -26,6 +26,10 @@
 //!                                        the catalogue
 //! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}], stacks: [{field, tier}]}: the tier of every field
 //! GET  /api/catalogue?roles=1            {roles, callers, from, has_token, error}: who may do a privileged action
+//! GET  /api/catalogue?export=<offset>&reason=…  {schema, count, next, provider, profiles, left_out, assets}: the records of the
+//!                                        catalogue as one JSON (JavaScript Object Notation) document, with the rights and every name: a
+//!                                        privileged action of a role that has every tier; &limit= (200, at most 1000); `next` is the
+//!                                        offset of the next part
 //! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
 //!                                        authority, caller, role, client, declared_name, source_kind, reason}]}, the newest first: every
 //!                                        change of the technical and the rights tier; 1: of all assets; &before=<record> &limit=
@@ -51,6 +55,10 @@
 //!                                        plan shows; 409 when anything changed since
 //!                     {"action": "inheritance", uuid, data_type, kind?, local, revision?, privileged?}   local true: no correction changes
 //!                                        this field of the asset; false: the next one does
+//!                     {"action": "import_catalogue", document, privileged}   the assets of an export of a catalogue that this one
+//!                                        does not have; one that is there stays as it is: {assets, added, entries, already_there, not_kept}
+//!                     {"action": "deleted",  uuid}                       a person deleted the files of this purge candidate: the asset
+//!                                        ledger gets `deleted`, and the scrubber does not report them as missing (trail.rs)
 //!                     {"action": "archive",  uuid}                       an export becomes archived, for good
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
@@ -68,6 +76,7 @@
 //!                                        role has the rights tier (roles.rs)
 //!                     {"action": "look_at_held"}                        looks now whether the held files are there
 //! ```
+//! Each registration and each change of an asset is an entry of the asset ledger, with no name and no value in it (trail.rs).
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
 //! The version stacks and the comparison of two recordings are `/api/catalogue/stacks`: stacks.rs.
 //! The review notes have a route of their own, /api/catalogue/notes (notes.rs).
@@ -88,6 +97,7 @@ mod sidecars;
 mod stacks;
 mod takes;
 mod tiers;
+mod trail;
 mod unregistered;
 
 pub use plugin::plug;
@@ -100,9 +110,13 @@ use std::time::Duration;
 use wbs_asset_catalogue::types::lifecycle::State;
 use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
-use wbs_asset_catalogue::{Authority, Correction, DataType, Declaration, Edit, Error, Result, Search, Source, Store};
+use wbs_asset_catalogue::{Authority, Correction, DataType, Declaration, Edit, Error, Result, Search, Source, Store, Tier};
 use wbs_plugin::reply::query_value;
 
+/// The route of the catalogue, as the guard of the Tap and the asset ledger know it.
+const ROUTE: &str = "/api/catalogue";
+/// The most assets that a correction reaches whose change the asset ledger gets one by one.
+const MOST_REACHED: usize = 1000;
 /// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
 const RECONCILE_TOLERANCE: u32 = 1800;
 
@@ -183,6 +197,29 @@ fn history(which: &str, query: &str) -> Result<Value> {
     Ok(json!({"history": store()?.history(Some(which).filter(|which| *which != "1"), before, number(query, "limit", 50)?)?}))
 }
 
+/// Checks that the caller may read and write every tier, for this reason. Why: the records of the whole catalogue have the rights and
+/// the names of people who did not agree to be named.
+fn check_every_tier(reason: &str) -> Result<()> {
+    let authority = roles::authority(Some(reason))?;
+    match Tier::ALL.into_iter().find(|tier| !authority.may_edit(*tier)) {
+        Some(tier) => Err(Error::Refused(format!("the records of the whole catalogue are not for this caller: its role does not have the {} tier", tier.name()))),
+        None => Ok(()),
+    }
+}
+
+/// Gives a part of the records of the catalogue as one document, and writes each asset of it into the asset ledger as read.
+fn export(query: &str) -> Result<Value> {
+    let reason = query_value(query, "reason").ok_or_else(|| Error::Refused("reason says why the records of the whole catalogue are read: they have the rights and every name. The document of one asset that may leave is /api/catalogue/ebucore".into()))?;
+    check_every_tier(&reason)?;
+    let document = store()?.export_whole(number(query, "export", 0)?, number(query, "limit", 0)?)?;
+    let assets = document["assets"].as_array().map_or(0, Vec::len);
+    for asset in document["assets"].as_array().into_iter().flatten() {
+        trail::accessed(ROUTE, asset["uuid"].as_str().unwrap_or_default(), "catalogue-export");
+    }
+    wbs_log::information("catalogue", &format!("export of {assets} assets from {}", document["offset"]));
+    Ok(document)
+}
+
 /// Gives every field of every data type with its tier.
 fn fields() -> Value {
     let of_type = |data_type: &DataType| {
@@ -241,6 +278,8 @@ fn read(query: &str) -> Result<Value> {
         Ok(fields())
     } else if query_value(query, "roles").is_some() {
         Ok(roles::status())
+    } else if query_value(query, "export").is_some() {
+        export(query)
     } else if let Some(which) = query_value(query, "history") {
         history(which.trim(), query)
     } else if let Some(uuid) = query_value(query, "propagate") {
@@ -259,13 +298,17 @@ fn ebucore(query: &str) -> Result<String> {
     if query.split('&').any(|part| part == "data_types" || part.starts_with("data_types=")) {
         let names = query_value(query, "data_types").unwrap_or_default();
         let names: Vec<String> = names.split(',').map(|name| name.trim().to_string()).collect();
-        return store()?.ebucore_of(&uuid, &names);
+        let document = store()?.ebucore_of(&uuid, &names)?;
+        trail::accessed("/api/catalogue/ebucore", &uuid, "ebucore-document");
+        return Ok(document);
     }
-    match query_value(query, "form").as_deref() {
-        None | Some("xml") => store()?.ebucore(&uuid),
-        Some("rdf") => store()?.ebucore_linked_data(&uuid),
-        Some(_) => Err(Error::Refused("form is xml or rdf".into())),
-    }
+    let (document, code) = match query_value(query, "form").as_deref() {
+        None | Some("xml") => (store()?.ebucore(&uuid)?, "ebucore-document"),
+        Some("rdf") => (store()?.ebucore_linked_data(&uuid)?, "ebucore-linked-data"),
+        Some(_) => return Err(Error::Refused("form is xml or rdf".into())),
+    };
+    trail::accessed("/api/catalogue/ebucore", &uuid, code);
+    Ok(document)
 }
 
 /// The wish to do a privileged action. Why its own object: nobody asks for one by accident.
@@ -289,6 +332,9 @@ enum Request {
     /// `local` has no default: a request that forgot it must not open a field.
     Inheritance { uuid: String, data_type: String, kind: Option<String>, local: bool, revision: Option<i64>, privileged: Option<Privileged> },
     Archive { uuid: String },
+    /// The privileged action has no default: the document sets every tier.
+    ImportCatalogue { document: Value, privileged: Privileged },
+    Deleted { uuid: String },
     Profile { name: String, data_types: Option<Vec<String>> },
     FileProfile { path: String, profile: Option<String> },
     Retry { path: String },
@@ -314,8 +360,8 @@ fn edit(kind: &str, source: Option<Source>, revision: Option<i64>, privileged: O
 /// Registers a file by its path, or an asset with no file by its UUID (Universally Unique Identifier).
 fn register(store: &Store, path: Option<&Path>, uuid: Option<&str>) -> Result<Value> {
     match (path, uuid) {
-        (Some(path), None) => store.register_file(path),
-        (None, Some(uuid)) => store.register_asset(uuid),
+        (Some(path), None) => trail::register_file(ROUTE, store, path),
+        (None, Some(uuid)) => trail::register_asset(ROUTE, store, uuid),
         _ => Err(Error::Refused("register has a path or a uuid".into())),
     }
 }
@@ -324,7 +370,7 @@ fn register(store: &Store, path: Option<&Path>, uuid: Option<&str>) -> Result<Va
 fn register_known(store: &Store, uuid: Option<&str>, path: Option<&Path>) -> Result<String> {
     match (uuid, path) {
         (Some(uuid), None) => Ok(uuid.to_string()),
-        (None, Some(path)) => Ok(store.register_file(path)?["uuid"].as_str().unwrap_or_default().to_string()),
+        (None, Some(path)) => Ok(trail::register_file(ROUTE, store, path)?["uuid"].as_str().unwrap_or_default().to_string()),
         _ => Err(Error::Refused("hold has a uuid or a path".into())),
     }
 }
@@ -335,23 +381,61 @@ fn set_provider(store: &Store, provider: Value) -> Result<()> {
     store.set_provider(provider.as_ref())
 }
 
+impl Request {
+    /// Gives the code of the change in the asset ledger. None: the action changes no value of an asset, or writes its own entry.
+    fn ledger_code(&self) -> Option<String> {
+        match self {
+            Request::Add { data_type, .. } => Some(format!("added-{data_type}")),
+            Request::Change { .. } => Some("changed-value".into()),
+            Request::Remove { .. } => Some("removed-value".into()),
+            Request::Import { .. } => Some("imported-ebucore".into()),
+            Request::Propagate { data_type, .. } => Some(format!("corrected-{data_type}")),
+            Request::Inheritance { data_type, local, .. } => Some(format!("{}-{data_type}", if *local { "local" } else { "inherited" })),
+            Request::Archive { .. } => Some("archived".into()),
+            Request::SidecarImport(_) => Some("imported-sidecar".into()),
+            _ => None,
+        }
+    }
+}
+
+/// Puts the assets of a document of another catalogue into this one, and each new one into the asset ledger.
+fn import_catalogue(store: &Store, document: &Value, reason: &str) -> Result<Value> {
+    check_every_tier(reason)?;
+    let mut answer = store.import_whole(document)?;
+    trail::imported(ROUTE, &mut answer);
+    Ok(answer)
+}
+
+/// Does a correction, and writes each asset that it reached into the asset ledger: the plan of before names them.
+fn propagate(store: &Store, correction: Correction, plan: &str, edit: &Edit) -> Result<Value> {
+    let seen = store.preview(Correction { uuid: correction.uuid, data_type: correction.data_type, with_delivered: correction.with_delivered }, 0, MOST_REACHED)?;
+    let reached: Vec<String> = seen["changes"].as_array().into_iter().flatten().filter_map(|change| change["uuid"].as_str().map(String::from)).collect();
+    let code = format!("corrected-{}", correction.data_type);
+    let mut answer = store.propagate(correction, plan, edit)?;
+    trail::corrected(ROUTE, &mut answer, &reached, &code);
+    Ok(answer)
+}
+
 /// Does POST /api/catalogue.
 fn post(fields: Map<String, Value>) -> Result<Value> {
     let action = fields.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
     let request: Request = serde_json::from_value(Value::Object(fields)).map_err(|error| Error::Refused(error.to_string()))?;
     let store = store()?;
     let nothing = |()| json!({"done": true});
-    let answer = match request {
+    let code = request.ledger_code();
+    let mut answer = match request {
         Request::Register { path, uuid } => register(&store, path.as_deref(), uuid.as_deref()),
         Request::Add { uuid, data_type, value, source, revision, privileged } => store.add(&uuid, &data_type, &value, &edit("operator", source, revision, privileged)?),
         Request::Change { uuid, entry_id, value, source, revision, privileged } => store.change(&uuid, entry_id, &value, &edit("operator", source, revision, privileged)?),
         Request::Remove { uuid, entry_id, source, revision, privileged } => store.remove(&uuid, entry_id, &edit("operator", source, revision, privileged)?),
         Request::Import { uuid, xml, source, revision, privileged } => store.import_ebucore(&uuid, &xml, &edit("import", source, revision, privileged)?).map(|(imported, asset)| json!({"imported": imported, "asset": asset})),
         Request::Propagate { uuid, data_type, plan, delivered, source, privileged } => {
-            store.propagate(Correction { uuid: &uuid, data_type: &data_type, with_delivered: delivered }, &plan, &edit("operator", source, None, privileged)?)
+            propagate(&store, Correction { uuid: &uuid, data_type: &data_type, with_delivered: delivered }, &plan, &edit("operator", source, None, privileged)?)
         }
         Request::Inheritance { uuid, data_type, kind, local, revision, privileged } => store.set_inheritance(&uuid, &data_type, kind.as_deref(), local, &edit("operator", None, revision, privileged)?),
         Request::Archive { uuid } => store.archive(&uuid),
+        Request::ImportCatalogue { document, privileged } => import_catalogue(&store, &document, &privileged.reason),
+        Request::Deleted { uuid } => trail::declare_deleted(ROUTE, &store, &uuid),
         Request::Profile { name, data_types: Some(data_types) } => store.set_profile(&name, &data_types).map(nothing),
         Request::Profile { name, data_types: None } => store.remove_profile(&name).map(nothing),
         Request::FileProfile { path, profile } => store.set_file_profile(&path, profile.as_deref()).map(nothing),
@@ -363,9 +447,15 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         Request::LookAtHeld {} => holds::look(&store).and_then(|()| holds::holds()),
         Request::SidecarFolder { folder, profile } => sidecars::set_folder(&store, &folder, &profile).map(nothing),
         Request::SidecarImport(request) => request.run(&store),
-        Request::SidecarFill(request) => request.run(&store),
+        Request::SidecarFill(request) => request.run(&store).map(|mut answer| {
+            trail::filled(ROUTE, &mut answer);
+            answer
+        }),
         Request::SidecarAccept { path, sidecar_sha256 } => store.accept_sidecar(&path, &sidecar_sha256).map(nothing),
     }?;
+    if let Some(code) = code {
+        trail::changed(ROUTE, &mut answer, &code);
+    }
     // The UUID and not the values: names and rights do not belong in the log.
     wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));
     queue::wake();

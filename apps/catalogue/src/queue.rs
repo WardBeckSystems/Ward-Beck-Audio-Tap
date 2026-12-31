@@ -38,6 +38,9 @@ fn tell(outcome: &Outcome) {
 pub fn run_all(store: &Store) -> Result<Duration, Error> {
     while let Some(outcome) = store.run_write_back()? {
         tell(&outcome);
+        if outcome.state == "done" {
+            crate::trail::written(&outcome.path);
+        }
     }
     while let Some(outcome) = store.run_sidecar()? {
         tell(&outcome);
