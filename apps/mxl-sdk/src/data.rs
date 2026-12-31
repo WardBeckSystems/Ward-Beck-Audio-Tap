@@ -233,14 +233,12 @@ mod tests {
     use super::*;
 
     /// Writes ANC grains into a data flow in a domain of the test's own and reads them back through the SDK.
-    /// It skips (passes) when libmxl does not load: build it with linux/build-mxl-sdk.sh, and give its path in
-    /// WBS_MXL_SO (WBS_MXL_SO=$PWD/MXL-SDK/build/Linux-Clang-Release/lib/libmxl.so cargo test -p wbs-mxl-sdk).
+    /// It is ignored, so that a run without libmxl does not count as passed: build it with linux/build-mxl-sdk.sh (or
+    /// give the path of another one in WBS_MXL_SO), then cargo test -p wbs-mxl-sdk -- --ignored.
     #[test]
+    #[ignore = "needs libmxl: linux/build-mxl-sdk.sh"]
     fn an_anc_grain_written_is_read_back() {
-        if crate::sdk::api().is_none() {
-            eprintln!("libmxl not loaded: skipped ({})", crate::sdk::load_error());
-            return;
-        }
+        assert!(crate::sdk::api().is_some(), "libmxl is not loaded: {}", crate::sdk::load_error());
         let root = std::env::temp_dir().join(format!("wbs-mxl-data-test-{}", std::process::id()));
         let domain = root.join("domain-test");
         let _ = std::fs::remove_dir_all(&root);

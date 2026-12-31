@@ -5842,6 +5842,7 @@ version = "26.12.30"
 dependencies = [
  "libc",
  "memmap2",
+ "mxl",
  "serde_json",
  "wbs-common",
  "wbs-generators",
@@ -5875,6 +5876,7 @@ dependencies = [
  "serde_json",
  "wbs-common",
  "wbs-log",
+ "wbs-mxl",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

@@ -11,6 +11,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -46,14 +47,29 @@ fn wait<Answer>(seconds: u64, mut probe: impl FnMut() -> Option<Answer>) -> Opti
     None
 }
 
-/// Gives the thread names of the process `process_id`. Why: the same names the COMPUTER module reads.
-fn thread_names(process_id: i32) -> Vec<String> {
-    let Ok(task_folder) = std::fs::read_dir(format!("/proc/{process_id}/task")) else { return Vec::new() };
+/// Gives the identifiers of the threads of `process_id` that carry the name of their process. Why: such a thread cannot
+/// be billed to its module.
+fn unnamed_threads(process_id: i32) -> BTreeSet<String> {
+    let name = comm(process_id);
+    let Ok(task_folder) = std::fs::read_dir(format!("/proc/{process_id}/task")) else { return BTreeSet::new() };
     task_folder
         .flatten()
-        .filter_map(|task| std::fs::read_to_string(task.path().join("comm")).ok())
-        .map(|comm_text| comm_text.trim_end().to_string())
+        .filter(|task| std::fs::read_to_string(task.path().join("comm")).is_ok_and(|comm_text| comm_text.trim_end() == name))
+        .map(|task| task.file_name().to_string_lossy().into_owned())
         .collect()
+}
+
+/// Gives the threads that carry the name of their process now and still after `between`.
+///
+/// Why: a new thread has the name of the thread that started it until it runs and names itself. On a loaded computer
+/// that takes a moment, so one look finds threads that are only starting.
+fn stay_unnamed(process_id: i32, between: Duration) -> BTreeSet<String> {
+    let first = unnamed_threads(process_id);
+    if first.len() <= MAXIMUM_UNNAMED {
+        return first;
+    }
+    std::thread::sleep(between);
+    first.intersection(&unnamed_threads(process_id)).cloned().collect()
 }
 
 /// Gives the process name (comm) of `process_id`: `ward-beck-audio` for one process, `wb-supervisor` for the supervisor,
@@ -179,14 +195,13 @@ fn wait_for_plan(tap: &Tap) -> usize {
     all.len()
 }
 
-/// Gives, for each process of the Tap, its process identifier and its threads named as the process, when more than
-/// MAXIMUM_UNNAMED. Why: the message of a failure names the process and the count.
+/// Gives, for each process of the Tap, its process identifier and the count of its threads that stay named as the
+/// process, when more than MAXIMUM_UNNAMED. Why: the message of a failure names the process and the count.
 fn offenders(tap: &Tap) -> Vec<(i32, usize)> {
     let supervisor_process_id = tap.child.id() as i32;
     std::iter::once(supervisor_process_id)
         .chain(children(supervisor_process_id))
-        .map(|process_id| (process_id, comm(process_id)))
-        .map(|(process_id, name)| (process_id, thread_names(process_id).iter().filter(|thread_name| **thread_name == name).count()))
+        .map(|process_id| (process_id, stay_unnamed(process_id, Duration::from_secs(5)).len()))
         .filter(|(_, unnamed_count)| *unnamed_count > MAXIMUM_UNNAMED)
         .collect()
 }
@@ -241,18 +256,56 @@ fn settle_and_count(tap: &Tap) -> Vec<(i32, usize)> {
     offenders(tap)
 }
 
+/// Checks the count itself on this test program, with no Tap: a thread that names itself late is no offender, and one
+/// that never does is.
+#[test]
+fn a_thread_that_is_only_starting_does_not_count() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    let own = std::process::id() as i32;
+    let name = std::ffi::CString::new(comm(own)).unwrap();
+    // `named_after`: None is a thread that keeps the name of the process.
+    let start_thread = |named_after: Option<Duration>| {
+        let name = name.clone();
+        std::thread::spawn(move || {
+            // SAFETY: prctl sets the name of this thread from a string that ends with a zero.
+            unsafe { libc::prctl(libc::PR_SET_NAME, name.as_ptr()) };
+            if let Some(after) = named_after {
+                std::thread::sleep(after);
+                unsafe { libc::prctl(libc::PR_SET_NAME, c"late-name".as_ptr()) };
+            }
+            while !DONE.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })
+    };
+    let count = |between: u64| stay_unnamed(own, Duration::from_millis(between)).len();
+    let before = count(0);
+    let mut threads: Vec<_> = (0..4).map(|_| start_thread(Some(Duration::from_millis(500)))).collect();
+    assert!(wait(5, || (unnamed_threads(own).len() >= before + 4).then_some(())).is_some(), "one look sees the starting threads");
+    assert_eq!(count(2000), before, "two looks do not");
+    threads.extend((0..4).map(|_| start_thread(None)));
+    assert!(wait(5, || (unnamed_threads(own).len() >= before + 4).then_some(())).is_some());
+    assert_eq!(count(500), before + 4, "a thread that never takes a name counts");
+    DONE.store(true, Ordering::SeqCst);
+    threads.into_iter().for_each(|thread| thread.join().unwrap());
+}
+
 #[test]
 fn every_thread_has_a_name() {
     // One process: the /proc count and the COMPUTER SPREAD agree.
     let tap = start("one");
     let bad = settle_and_count(&tap);
     assert!(bad.is_empty(), "threads named {PROCESS_NAME} (pid, count), max. {MAXIMUM_UNNAMED}: {bad:?}\n{}", describe(&bad));
-    let spread: serde_json::Value = wait(30, || serde_json::from_str(&get(tap.port, "/api/computer")?).ok()).expect("/api/computer");
-    let group = spread["spread"]
-        .as_array()
-        .and_then(|groups| groups.iter().find(|group| group["name"] == PROCESS_NAME))
-        .and_then(|group| group["threads"].as_u64())
-        .unwrap_or(0);
+    // Asked again while it is over the limit: one look can count threads that are only starting.
+    let mut group = None;
+    wait(30, || {
+        let spread: serde_json::Value = serde_json::from_str(&get(tap.port, "/api/computer")?).ok()?;
+        let groups = spread["spread"].as_array()?;
+        group = Some(groups.iter().find(|group| group["name"] == PROCESS_NAME).and_then(|group| group["threads"].as_u64()).unwrap_or(0));
+        group.filter(|threads| *threads as usize <= MAXIMUM_UNNAMED)
+    });
+    let group = group.expect("/api/computer");
     assert!(group as usize <= MAXIMUM_UNNAMED, "the SPREAD group {PROCESS_NAME} has {group} threads, max. {MAXIMUM_UNNAMED}");
     drop(tap);
 

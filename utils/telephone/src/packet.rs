@@ -59,6 +59,8 @@ pub struct JitterBuffer {
     highest: u64,
     /// The next sequence to play; None while the buffer fills.
     next: Option<u64>,
+    /// The packets in a row that came too late to play.
+    late: usize,
 }
 
 impl JitterBuffer {
@@ -72,8 +74,16 @@ impl JitterBuffer {
         let extended = (self.highest as i64 + i64::from(step)) as u64;
         self.highest = self.highest.max(extended);
         if self.next.is_some_and(|next| extended < next) {
+            self.late += 1;
+            // A far side that starts its numbers again and keeps its source: without this, all it says is late until
+            // its numbers catch up, at most 10 minutes. (RFC (Request for Comments) 3550 A.1 starts again too.)
+            if self.late > MAXIMUM_PACKETS {
+                self.source = None;
+                self.push(source, sequence, payload);
+            }
             return;
         }
+        self.late = 0;
         self.packets.insert(extended, payload.to_vec());
         while self.packets.len() > MAXIMUM_PACKETS {
             self.packets.pop_first();
@@ -123,6 +133,30 @@ mod tests {
         buffer.push(1, 2, &[2]);
         let played: Vec<_> = (0..5).map(|_| buffer.pull()).collect();
         assert_eq!(played, [Some(vec![254]), Some(vec![255]), Some(vec![0]), None, Some(vec![2])]);
+    }
+
+    #[test]
+    fn a_far_side_that_starts_its_numbers_again_is_heard_again() {
+        let mut buffer = JitterBuffer::default();
+        for sequence in 30_000..30_010u16 {
+            buffer.push(1, sequence, &[1]);
+            buffer.pull();
+        }
+        let heard = (0..50u16).filter(|sequence| {
+            buffer.push(1, *sequence, &[2]);
+            buffer.pull() == Some(vec![2])
+        });
+        assert!(heard.count() > 20, "half a second at most is lost");
+    }
+
+    #[test]
+    fn a_packet_that_comes_twice_plays_once() {
+        let mut buffer = JitterBuffer::default();
+        for sequence in [1u16, 1, 2, 2, 3, 3, 1] {
+            buffer.push(1, sequence, &[sequence as u8]);
+        }
+        let played: Vec<_> = (0..4).map(|_| buffer.pull()).collect();
+        assert_eq!(played, [Some(vec![1]), Some(vec![2]), Some(vec![3]), None]);
     }
 
     #[test]

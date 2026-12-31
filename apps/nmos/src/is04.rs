@@ -67,6 +67,14 @@ fn follows_ptp(node: &Value) -> bool {
     node["clocks"].as_array().is_some_and(|clocks| clocks.iter().any(|clock| clock["ref_type"] == "ptp"))
 }
 
+/// Gives the nodes in `answer`, the output and the exit code of avahi-browse, less the Tap's own nodes (`own`: their
+/// ports). No node is built in: with no answer there is none.
+fn nodes_heard(answer: Option<(String, i32)>, own: &[u16]) -> Vec<Value> {
+    let mut nodes = answer.filter(|(_, code)| *code == 0).map(|(output, _)| parse_avahi(&output)).unwrap_or_default();
+    nodes.retain(|found| !is_own_node(found, own));
+    nodes
+}
+
 /// Finds the NMOS IS-04 nodes that announce by mDNS. It reads the Node API of each node and
 /// replaces the NMOS registry. The Tap's own nodes are not in it.
 ///
@@ -76,16 +84,9 @@ pub fn discover_nmos_nodes() {
 
     // 1. Look for _nmos-node._tcp by mDNS.
     // (Windows has no avahi-browse: it would only log the same missing-tool error each time.)
-    let mut nodes_found = match run_command_full(&["avahi-browse", "-r", "-t", "-p", "_nmos-node._tcp"], Duration::from_secs(2)).filter(|_| !cfg!(windows)) {
-        Some((out, 0)) => parse_avahi(&out),
-        _ => Vec::new(),
-    };
+    let nodes_found = nodes_heard(run_command_full(&["avahi-browse", "-r", "-t", "-p", "_nmos-node._tcp"], Duration::from_secs(2)).filter(|_| !cfg!(windows)), &own_ports());
 
-    // 2. Leave out the Tap's own nodes, before their lists are read.
-    let own = own_ports();
-    nodes_found.retain(|found| !is_own_node(found, &own));
-
-    // 3. Ask the IS-04 Node API of each node.
+    // 2. Ask the IS-04 Node API of each node.
     for node in &nodes_found {
         let ip = node["ip"].as_str().unwrap_or("").to_string();
         let port = node["port"].clone();
@@ -155,6 +156,16 @@ mod tests {
                    =;eth0;IPv4;WBS-32me;_nmos-node._tcp;local;WBS-32me.local;44.44.44.158;80;\"api_ver=v1.3\"\n";
         let nodes = parse_avahi(out);
         assert_eq!(Value::Array(nodes).to_string(), r#"[{"name":"WBS-32me","host":"WBS-32me.local","ip":"44.44.44.158","port":80}]"#);
+    }
+
+    /// Checks that only a node that was heard is asked. Why: a built-in address was asked in every house, each 5 seconds.
+    #[test]
+    fn no_node_is_built_in() {
+        let line = |ip: &str, port: u16| format!("=;eth0;IPv4;NODE;_nmos-node._tcp;local;node.local;{ip};{port};\n");
+        assert!(nodes_heard(None, &[]).is_empty() && nodes_heard(Some((String::new(), 0)), &[]).is_empty());
+        assert!(nodes_heard(Some((line("192.0.2.7", 80), 1)), &[]).is_empty(), "avahi-browse failed");
+        let heard = nodes_heard(Some((line("192.0.2.7", 80) + &line("127.0.0.1", 9012), 0)), &[9012]);
+        assert_eq!(heard.iter().map(|node| node["ip"].as_str().unwrap()).collect::<Vec<_>>(), ["192.0.2.7"]);
     }
 
     /// Checks that the Tap's own nodes are skipped, and that another node here or another Tap is not.
