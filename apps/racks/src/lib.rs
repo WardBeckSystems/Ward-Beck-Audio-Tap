@@ -231,7 +231,7 @@ fn valid_id(id: &str) -> bool {
     let console_ok = console_of(id).is_none_or(|console| (1..=16).contains(&console.len()) && console.chars().all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-'));
     let mut parts = id.split('@').next().unwrap_or_default().split('.');
     let model = parts.next().unwrap_or_default();
-    let copy_ok = parts.next().is_none_or(|copy| copy.parse::<u32>().is_ok_and(|copy_number| (2..1000).contains(&copy_number)));
+    let copy_ok = parts.next().is_none_or(|copy| copy.parse::<u32>().is_ok_and(|copy_number| (2..1000).contains(&copy_number) && copy_number.to_string() == copy));
     MODULES.iter().any(|known| known.id == model) && copy_ok && console_ok && parts.next().is_none()
 }
 
@@ -462,6 +462,7 @@ mod tests {
     fn a_console_has_its_own_instance_of_a_module() {
         assert!(valid_id("M466@Pauline") && valid_id("M466.2@Pauline"));
         assert!(!valid_id("M466@") && !valid_id("M466@two words") && !valid_id("M466@seventeen-letters"));
+        assert!(valid_id("M466.999") && ["M466.02", "M466.+2", "M466.002", "M466."].iter().all(|id| !valid_id(id)), "one spelling for each");
         assert_eq!(model_of("M466@Pauline"), "M466");
         assert_eq!(out_flow_id("M466.2@Pauline"), "wbs-rack-m466-2-at-pauline");
         assert_ne!(out_flow_id("M466@2"), out_flow_id("M466.2"));
