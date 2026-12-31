@@ -63,7 +63,8 @@ pub fn plug() {
 }
 
 /// Gives the signal-path step of a router destination (`wbs_plugin::path`): an output (OUT 1-12) or an insert return
-/// (insert channel 1-128, insert SG 1-8), and the inputs that it sums.
+/// (insert channel 1-128, insert SG 1-8, `PRE EQ` and POST FADER insert
+/// channel 1-128), and the inputs that it sums.
 /// Why: the signal-path view follows a flow back through the router. The insert returns are destinations too, so
 /// they have a hop as well (else they show as islands on the signal map, XTM #25).
 pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
@@ -80,6 +81,8 @@ pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     let name = match crate::destination_kind(destination) {
         ("out", number) => format!("ROUTER OUT {number}"),
         ("ins_ch", number) => format!("ROUTER INS CH {number}"),
+        ("ins_pre_eq", number) => format!("ROUTER PRE EQ INS CH {number}"),
+        ("ins_post", number) => format!("ROUTER POST INS CH {number}"),
         (_, number) => format!("ROUTER INS SG {number}"),
     };
     let gain = output["gain_decibels"].as_f64().filter(|decibels| *decibels != 0.0).map(|decibels| format!(", then {decibels:+} dB")).unwrap_or_default();

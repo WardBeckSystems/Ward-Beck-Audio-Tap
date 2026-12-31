@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use wbs_rackio::lock;
 
-use crate::{destination_kind, router, usable, INSERT_CHANNELS, INSERT_CHANNELS_BEFORE, INSERT_SUBGROUPS, OUTPUTS, DESTINATIONS, GAIN_LOWEST, GAIN_HIGHEST};
+use crate::{destination_kind, router, usable, INSERT_CHANNELS, INSERT_CHANNELS_BEFORE, INSERT_SUBGROUPS, OUTPUTS, DESTINATIONS, RETURN_KINDS, GAIN_LOWEST, GAIN_HIGHEST};
 
 /// Gives the path of router.json, beside the log. Why: the routes stay after a restart.
 fn file() -> PathBuf {
@@ -49,10 +49,9 @@ pub(crate) fn restore() {
 /// Why: router.json files from before 2026-12-12 must keep their routes.
 pub(crate) fn saved_destination(index: usize, length: usize, entry: &Value) -> Option<usize> {
     let destination = if let (Some(kind), Some(number)) = (entry["kind"].as_str(), entry["n"].as_u64().map(|number| number as usize)) {
-        match kind {
-            "out" if (1..=OUTPUTS).contains(&number) => number,
-            "ins_ch" if (1..=INSERT_CHANNELS).contains(&number) => OUTPUTS + number,
-            "ins_sg" if (1..=INSERT_SUBGROUPS).contains(&number) => OUTPUTS + INSERT_CHANNELS + number,
+        match RETURN_KINDS.iter().find(|(name, ..)| *name == kind) {
+            Some((_, before, count)) if (1..=*count).contains(&number) => before + number,
+            None if kind == "out" && (1..=OUTPUTS).contains(&number) => number,
             _ => return None,
         }
     } else if length == OUTPUTS + INSERT_CHANNELS_BEFORE + INSERT_SUBGROUPS && index >= OUTPUTS + INSERT_CHANNELS_BEFORE {

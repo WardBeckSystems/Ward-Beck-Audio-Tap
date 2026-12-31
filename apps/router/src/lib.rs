@@ -30,18 +30,22 @@
 //! - Out 13 … 140 = insert channel 1 … 128 (wbs-router-ins-ch-<n>), the insert returns of the FADERS strips. 25 … 48 are there
 //!   since 2026-12-12, 49 … 128 since 2026-12-13.
 //! - Out 141 … 148 = insert SG 1 … 8 (wbs-router-ins-sg-<n>), the returns of the M473 sub-groups.
+//! - Out 149 … 276 = `PRE EQ` insert channel 1 … 128 (wbs-router-ins-preeq-ch-<n>), and out 277 … 404 = POST FADER insert
+//!   channel 1 … 128 (wbs-router-ins-post-ch-<n>): the returns of the two other INSERT points of a FADERS strip. They
+//!   are after the sub-groups, so that no older destination moves.
 //! - The worker sums a return in the same way. But a return has a flow only while something is routed to it. With
 //!   no route there is no flow, so the insert passes dry. A return is not a transmitter.
 //!
 //! API (Application Programming Interface):
 //! ```text
-//! GET  /api/router   {outputs: [{out, flow, label, kind: "out"|"ins_ch"|"ins_sg", n, inputs: [flow], channels,
-//!                    gain_decibels, dbfs: [..], error}] ×148, tick_ms, latency_samples}
-//! POST /api/router   {out: 1…148, inputs: [flow]}          the whole list
-//!                    {out: 1…148, flow, on: boolean}           one crosspoint
-//!                    {out: 1…148, label}                    its name (the transmitter's)
-//!                    {out: 1…148, gain_decibels: -96 … 20}  its gain, with any of the above or alone
-//!                    {ins_ch: 1…128, …} / {ins_sg: 1…8, …}  an insert return by name, in place of `out`
+//! GET  /api/router   {outputs: [{out, flow, label, kind: "out"|"ins_ch"|"ins_sg"|"ins_pre_eq"|"ins_post", n,
+//!                    inputs: [flow], channels, gain_decibels, dbfs: [..], error}] ×404, tick_ms, latency_samples}
+//! POST /api/router   {out: 1…404, inputs: [flow]}          the whole list
+//!                    {out: 1…404, flow, on: boolean}           one crosspoint
+//!                    {out: 1…404, label}                    its name (the transmitter's)
+//!                    {out: 1…404, gain_decibels: -96 … 20}  its gain, with any of the above or alone
+//!                    {ins_ch: 1…128, …} / {ins_sg: 1…8, …} / {ins_pre_eq: 1…128, …} / {ins_post: 1…128, …}
+//!                                                              an insert return by name, in place of `out`
 //! ```
 //! The routes stay in router.json beside the log.
 //!
@@ -109,19 +113,28 @@ pub const INSERT_CHANNELS: usize = 128;
 const INSERT_CHANNELS_BEFORE: usize = 24;
 /// The number of sub-group insert returns: one for each M473 sub-group. Why: each sub-group insert needs a return.
 pub const INSERT_SUBGROUPS: usize = 8;
+/// The destinations of the first two kinds of insert return. Why: the `PRE EQ` and POST FADER returns come after them.
+const FIRST_RETURNS_END: usize = OUTPUTS + INSERT_CHANNELS + INSERT_SUBGROUPS;
 /// The number of destinations: the twelve outputs, then the insert returns. Why: the state has one entry for each.
-pub const DESTINATIONS: usize = OUTPUTS + INSERT_CHANNELS + INSERT_SUBGROUPS;
+pub const DESTINATIONS: usize = FIRST_RETURNS_END + 2 * INSERT_CHANNELS;
 
-/// Gives the kind of destination `destination` (from 1): ("out", n), ("ins_ch", strip) or ("ins_sg", group).
+/// The kinds of insert return that a POST can name, each with its first destination less one and how many there are.
+const RETURN_KINDS: [(&str, usize, usize); 4] = [
+    ("ins_ch", OUTPUTS, INSERT_CHANNELS),
+    ("ins_sg", OUTPUTS + INSERT_CHANNELS, INSERT_SUBGROUPS),
+    ("ins_pre_eq", FIRST_RETURNS_END, INSERT_CHANNELS),
+    ("ins_post", FIRST_RETURNS_END + INSERT_CHANNELS, INSERT_CHANNELS),
+];
+
+/// Gives the kind of destination `destination` (from 1): ("out", n), ("ins_ch", strip), ("ins_sg", group),
+/// ("ins_pre_eq", strip) or ("ins_post", strip).
 /// Why: the status, the devices, the labels and the store name a destination by its kind.
 pub fn destination_kind(destination: usize) -> (&'static str, usize) {
-    if destination <= OUTPUTS {
-        ("out", destination)
-    } else if destination <= OUTPUTS + INSERT_CHANNELS {
-        ("ins_ch", destination - OUTPUTS)
-    } else {
-        ("ins_sg", destination - OUTPUTS - INSERT_CHANNELS)
-    }
+    RETURN_KINDS
+        .iter()
+        .rev()
+        .find(|(_, before, _)| destination > *before)
+        .map_or(("out", destination), |(kind, before, _)| (*kind, destination - before))
 }
 /// Tells if destination `destination` is an insert return. Why: a return is written only while something is routed to it.
 fn is_return(destination: usize) -> bool {
@@ -133,6 +146,8 @@ pub fn output_flow_id(destination: usize) -> String {
     match destination_kind(destination) {
         ("out", number) => format!("wbs-router-out-{number}"),
         ("ins_ch", number) => format!("wbs-router-ins-ch-{number}"),
+        ("ins_pre_eq", number) => format!("wbs-router-ins-preeq-ch-{number}"),
+        ("ins_post", number) => format!("wbs-router-ins-post-ch-{number}"),
         (_, number) => format!("wbs-router-ins-sg-{number}"),
     }
 }
@@ -178,6 +193,8 @@ fn label_of(destination: usize, output: &Output) -> String {
     match destination_kind(destination) {
         ("out", number) => format!("ROUTER OUT {number}"),
         ("ins_ch", number) => format!("INS CH {number}"),
+        ("ins_pre_eq", number) => format!("PRE EQ INS CH {number}"),
+        ("ins_post", number) => format!("POST INS CH {number}"),
         (_, number) => format!("INS SG {number}"),
     }
 }
@@ -215,6 +232,8 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
             let (id, device_kind, endpoint) = match kind {
                 "out" => (format!("rtr{number}"), "router-output", format!("/api/router#out={destination}")),
                 "ins_ch" => (format!("ins-ch-{number}"), "insert-return", format!("/api/router#ins_ch={number}")),
+                "ins_pre_eq" => (format!("ins-preeq-ch-{number}"), "insert-return", format!("/api/router#ins_pre_eq={number}")),
+                "ins_post" => (format!("ins-post-ch-{number}"), "insert-return", format!("/api/router#ins_post={number}")),
                 _ => (format!("ins-sg-{number}"), "insert-return", format!("/api/router#ins_sg={number}")),
             };
             wbs_plugin::Device {
@@ -250,6 +269,17 @@ fn no_loop(destination: usize, flow: &str) -> Result<(), String> {
     Err(format!("{flow}: not routed to {name}, because it is already fed by {name} (a loop: feedback)"))
 }
 
+/// Gives the destination that a POST names: an insert return by its kind and number, else `out`.
+/// Why: a caller names a return without its place in the list.
+fn destination_of(fields: &Map<String, Value>) -> Result<usize, String> {
+    for (kind, before, count) in RETURN_KINDS {
+        let Some(requested) = fields.get(kind) else { continue };
+        let number = requested.as_u64().filter(|candidate| (1..=count as u64).contains(candidate)).ok_or(format!("{kind}: 1 … {count}"))?;
+        return Ok(before + number as usize);
+    }
+    Ok(fields.get("out").and_then(Value::as_u64).ok_or(format!("out: 1 … {DESTINATIONS}"))? as usize)
+}
+
 /// Applies POST /api/router: the whole input list, one crosspoint or a label, for an output or an insert return.
 /// Gives the new status, or an error text.
 ///
@@ -257,15 +287,7 @@ fn no_loop(destination: usize, flow: &str) -> Result<(), String> {
 ///
 /// Why: the XTM ROUTER and the insert keys set the routes with it.
 pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
-    let destination = if let Some(requested) = fields.get("ins_ch") {
-        let number = requested.as_u64().filter(|candidate| (1..=INSERT_CHANNELS as u64).contains(candidate)).ok_or(format!("ins_ch: 1 … {INSERT_CHANNELS}"))? as usize;
-        OUTPUTS + number
-    } else if let Some(requested) = fields.get("ins_sg") {
-        let number = requested.as_u64().filter(|candidate| (1..=INSERT_SUBGROUPS as u64).contains(candidate)).ok_or(format!("ins_sg: 1 … {INSERT_SUBGROUPS}"))? as usize;
-        OUTPUTS + INSERT_CHANNELS + number
-    } else {
-        fields.get("out").and_then(Value::as_u64).ok_or(format!("out: 1 … {DESTINATIONS}"))? as usize
-    };
+    let destination = destination_of(fields)?;
     if !(1..=DESTINATIONS).contains(&destination) {
         return Err(format!("out: 1 … {DESTINATIONS}"));
     }
@@ -355,8 +377,9 @@ mod tests {
         assert_eq!(saved_destination(0, old, &entry), Some(1), "OUT 1");
         assert_eq!(saved_destination(OUTPUTS + 23, old, &entry), Some(OUTPUTS + 24), "INS CH 24");
         assert_eq!(saved_destination(OUTPUTS + 24, old, &entry), Some(OUTPUTS + INSERT_CHANNELS + 1), "INS SG 1 past the new channels");
-        assert_eq!(saved_destination(old - 1, old, &entry), Some(DESTINATIONS), "INS SG 8");
-        assert_eq!(saved_destination(5, DESTINATIONS, &json!({"kind": "ins_sg", "n": 8})), Some(DESTINATIONS), "by kind");
+        assert_eq!(saved_destination(old - 1, old, &entry), Some(FIRST_RETURNS_END), "INS SG 8");
+        assert_eq!(saved_destination(5, DESTINATIONS, &json!({"kind": "ins_sg", "n": 8})), Some(FIRST_RETURNS_END), "by kind");
+        assert_eq!(saved_destination(5, DESTINATIONS, &json!({"kind": "ins_post", "n": 128})), Some(DESTINATIONS), "by kind");
         assert_eq!(saved_destination(5, DESTINATIONS, &json!({"kind": "ins_ch", "n": 30})), Some(OUTPUTS + 30));
         assert_eq!(saved_destination(OUTPUTS + 24, DESTINATIONS, &entry), Some(OUTPUTS + 25), "a new file by place");
         // A router.json of the 48-channel console (68 entries, each with {kind, n}): insert SG 1 past channel 128, channel 48 kept.
@@ -378,8 +401,12 @@ mod tests {
         assert_eq!(output_flow_id(OUTPUTS + 48), "wbs-router-ins-ch-48");
         assert_eq!(output_flow_id(OUTPUTS + 24), "wbs-router-ins-ch-24");
         assert_eq!(output_flow_id(OUTPUTS + INSERT_CHANNELS + 1), "wbs-router-ins-sg-1");
-        assert_eq!(output_flow_id(DESTINATIONS), "wbs-router-ins-sg-8");
-        assert_eq!(DESTINATIONS, 148);
+        assert_eq!(output_flow_id(FIRST_RETURNS_END), "wbs-router-ins-sg-8");
+        assert_eq!(output_flow_id(149), "wbs-router-ins-preeq-ch-1");
+        assert_eq!(output_flow_id(277), "wbs-router-ins-post-ch-1");
+        assert_eq!(output_flow_id(DESTINATIONS), "wbs-router-ins-post-ch-128");
+        assert_eq!(DESTINATIONS, 404);
+        assert_eq!((label_of(149, &Output::default()), label_of(404, &Output::default())), ("PRE EQ INS CH 1".into(), "POST INS CH 128".into()));
         assert!(!is_return(12) && is_return(13) && !usable("wbs-router-ins-ch-1"), "a return never feeds the router");
         assert_eq!(label_of(14, &Output::default()), "INS CH 2");
         assert_eq!(label_of(148, &Output::default()), "INS SG 8");
@@ -400,9 +427,16 @@ mod tests {
         fields.insert("ins_sg".into(), json!(8));
         fields.insert("flow".into(), json!("wbs-faders-gins-8"));
         post(&fields).unwrap();
-        assert_eq!(lock(router()).outputs[DESTINATIONS - 1].inputs, ["wbs-faders-gins-8"]);
+        assert_eq!(lock(router()).outputs[FIRST_RETURNS_END - 1].inputs, ["wbs-faders-gins-8"]);
         fields.insert("ins_sg".into(), json!(9));
         assert!(post(&fields).is_err());
+        for (kind, flow) in [("ins_pre_eq", "wbs-router-ins-preeq-ch-4"), ("ins_post", "wbs-router-ins-post-ch-4")] {
+            let body = json!({kind: 4, "inputs": ["wbs-rack-m404"]});
+            post(body.as_object().unwrap()).unwrap();
+            let state = status();
+            let routed = state["outputs"].as_array().unwrap().iter().find(|output| output["kind"] == kind && output["n"] == 4).unwrap().clone();
+            assert_eq!((routed["flow"].as_str(), routed["inputs"][0].as_str()), (Some(flow), Some("wbs-rack-m404")));
+        }
     }
 
     /// Checks that a destination takes no list without end, and that a refused request changes nothing.
