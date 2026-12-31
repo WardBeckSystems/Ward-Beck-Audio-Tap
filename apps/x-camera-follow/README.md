@@ -33,7 +33,9 @@ AUTO change, with the house timecode (UTC, 100 frames a second) and `unix_second
 - Not tested with a real switcher.
 - A manual cut to an input and back between two looks (40 ms) is not seen.
 - When AUTO is switched on by a control protocol and not by a page, there is no page to lose: AUTO stays on.
-- The MXL (Media eXchange Layer) video mixer is not a target yet. `src/switcher.rs` has the interface for it.
+- The MXL (Media eXchange Layer) video mixer is not a target yet. `src/switcher.rs` has the interface for it. That mixer
+  has a follow of its own, X737 AUDIO FOLLOW (`apps/x-vmix/src/follow.rs`), with other rules: the last person to start
+  wins, a manual cut does not end it, and it keeps no log.
 
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
