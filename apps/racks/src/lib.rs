@@ -259,13 +259,15 @@ impl Snapshot {
             meters["video_alarm"] = json!(video["alarm"].as_str().is_some_and(|alarm| !alarm.is_empty()));
             meters["video"] = video;
         }
+        // A module can say itself what is wrong with it (the M423 with no memory for its TIME).
+        let error = if self.error.is_empty() { meters["error"].as_str().unwrap_or_default().to_string() } else { self.error };
         let (out_flow, out_label) = self.out.unzip();
         json!({
             "id": id, "module": self.module, "video": self.video, "on": self.on, "source": self.source, "source_label": self.source_label,
             "keyed": self.is_keyed, "key": self.key, "key_label": self.key_label, "key_dbfs": decibels_of(&self.key_peak), "key_db": self.key_decibels,
             "channels": self.channels, "rate": self.rate, "settings": self.settings, "meters": meters,
             "out_flow": out_flow, "out_label": out_label,
-            "in_dbfs": decibels_of(&self.in_peak), "out_dbfs": decibels_of(&self.out_peak), "error": self.error,
+            "in_dbfs": decibels_of(&self.in_peak), "out_dbfs": decibels_of(&self.out_peak), "error": error,
         })
     }
 }

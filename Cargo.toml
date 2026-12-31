@@ -346,7 +346,11 @@ wbs-fault-detectors = { path = "modules/SUB MODULE - Signal-Presence.WBSps.ca/ru
 [patch."https://github.com/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca"]
 wbs-bchain = { path = "modules/SUB MODULE - B-Chain-EQ.WBSps.ca/rust" }
 
-# Plugin-Core takes this one by git address: the folder of this checkout has the correction for low sample rates
+# Plugin-Core takes these by git address: the folders of this checkout have corrections (the flanger at low sample rates,
+# the memory of the long delay)
+[patch."https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca"]
+wbs-m423 = { path = "modules/SUB MODULE - Long-Delay.WBSps.ca/rust" }
+
 [patch."https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca"]
 wbs-flanger = { path = "modules/SUB MODULE - Flanger.WBSps.ca/rust" }
 

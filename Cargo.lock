@@ -5749,7 +5749,6 @@ source = "git+https://github.com/WardBeckSystems/MODULES.DYNAMICS.M406B-Compress
 [[package]]
 name = "wbs-m423"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M423-Long-Delay.WBSps.ca#dc0346daf3b4b2d9b188f7f66dcdac1b6fd38c88"
 dependencies = [
  "serde_json",
 ]
