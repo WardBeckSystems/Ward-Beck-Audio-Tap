@@ -5926,6 +5926,8 @@ version = "26.12.30"
 dependencies = [
  "libc",
  "serde_json",
+ "sha2 0.10.9",
+ "uuid",
  "wbs-log",
  "wbs-mxl",
  "wbs-plugin",
