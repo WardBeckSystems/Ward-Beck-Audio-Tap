@@ -26,15 +26,19 @@
 #   bash install.sh --without NAME[,NAME]   leaves lines of the list out
 #   bash install.sh --with NAME[,NAME]      puts lines in (chrony, snmp, or one that was left out before)
 #                               names: gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith
-#                               conditioning chrony
+#                               conditioning motion chrony
 #   The line "conditioning" (the colour corrector and the frame rate converter of the CONDITIONING bucket, in Docker) is
 #   there when Docker Compose is here, the module is picked and the profile is full or lab (or with --with conditioning).
 #   Both containers listen on this computer's network. Adding you to the group docker (the rights of root) is done only
 #   after the question was asked at a terminal, or with --with conditioning.
+#   The line "motion" gives the frame rate converter an NVIDIA GPU, so that MOTION makes real in-between pictures. It is
+#   the one line that starts unticked (--with motion, or its number), and it is there only with the line "conditioning",
+#   a GPU of compute capability 7.5 (Turing) or newer and the NVIDIA Container Toolkit. An update keeps the choice.
+#   --with motion on a computer that cannot do it stops with the reason (exit 2), before anything is changed.
 #
 # After the profile, the installer prints one list of everything it will change (packages, services, policy files,
 # firewall rules) and asks one time (install-list.sh): Enter = as marked, numbers = change those lines. Nothing is
-# installed or written before the answer. Every line starts ticked, chrony (it takes the place of the computer's clock
+# installed or written before the answer. Every line but motion starts ticked, chrony (it takes the place of the computer's clock
 # service), SNMP and the spectrolith too (user, 2026-12-17: "select all should be the default"). With no terminal and
 # no --yes, an update goes on as marked and a new install stops with exit 2.
 #
@@ -62,7 +66,7 @@ YES=no
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=install-list.sh
 . "$HERE/install-list.sh"
-NAMES="gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith conditioning chrony"
+NAMES="gstreamer caps realtime udev browsers firewall bridge obs snmp site nvidia spectrolith conditioning motion chrony"
 # Why: --snmp, --site and --spectrolith are the same choices as --with; their own code below reads these modes.
 # choose <with|without> <names>
 choose() {
@@ -239,6 +243,7 @@ fi
 # with the same profile keeps what is installed. Test hooks: TAP_TMPFILES=<folder> and TAP_MXL_DOMAINS=<folder> stand
 # in for /etc/tmpfiles.d and /dev/shm/mxl.
 CONDITIONING_FOLDER="$DATA_FOLDER/conditioning"
+MOTION_FILE="$CONDITIONING_FOLDER/compose.gpu.yml"   # there = the line "motion" was chosen
 MXL_DOMAINS="${TAP_MXL_DOMAINS:-/dev/shm/mxl}"
 TMPFILES_RULE="${TAP_TMPFILES:-/etc/tmpfiles.d}/ward-beck-audio-tap-mxl.conf"
 INSTALL_USER=$(id -un)
@@ -256,6 +261,7 @@ conditioning_in_docker_group() {
 # Why: a new group counts only after the next login, so until then Docker is reached as the administrator.
 conditioning_compose() {
   local compose=(docker compose --project-directory "$CONDITIONING_FOLDER" -f "$CONDITIONING_FOLDER/compose.yml")
+  [ ! -f "$MOTION_FILE" ] || compose+=(-f "$MOTION_FILE")
   if docker info >/dev/null 2>&1; then MXL_DOMAIN_DIRECTORY="$MXL_DOMAINS" "${compose[@]}" "$@"
   elif sudo -n true 2>/dev/null || [ -t 0 ]; then sudo env MXL_DOMAIN_DIRECTORY="$MXL_DOMAINS" "${compose[@]}" "$@"
   else return 1; fi
@@ -267,6 +273,30 @@ if [ -f "$HERE/conditioning/compose.yml" ] && command -v docker >/dev/null && do
     CONDITIONING_TEXT="CONDITIONING: the colour corrector and frame rate converter in Docker (images from ghcr.io, on this computer's network), so that APPLY on the console restarts them"
     conditioning_in_docker_group || CONDITIONING_TEXT="$CONDITIONING_TEXT; adds you to the group docker, which gives the rights of root (sudo usermod -aG docker $INSTALL_USER)"
     list_add conditioning yes "$CONDITIONING_TEXT"
+  fi
+fi
+# MOTION of the frame rate converter on a GPU (XTM.WBSps.ca#388): opt-in, and only on a GPU the converter has code for,
+# because it stops on an older one.
+MOTION_REFUSED=""
+if ! list_on conditioning; then
+  MOTION_REFUSED="it needs the line conditioning (Docker Compose, the module, and the profile full or lab or --with conditioning)"
+else
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=conditioning/gpu.sh
+  . "$HERE/conditioning/gpu.sh"
+  if converter_gpu_choose; then
+    list_add motion "$([ -f "$MOTION_FILE" ] && echo yes || echo no)" "FRAME RATE MOTION: gives the frame rate converter in Docker the GPU $CONVERTER_GPU_NAME, through the NVIDIA Container Toolkit; without it MOTION blends"
+  else
+    MOTION_REFUSED=$CONVERTER_GPU_REASON
+  fi
+fi
+if [ -n "$MOTION_REFUSED" ]; then
+  if [[ "$LIST_WITH" == *" motion "* ]]; then
+    echo "✘ --with motion: $MOTION_REFUSED. Nothing was installed." >&2; exit 2
+  elif list_on conditioning && [ -f "$MOTION_FILE" ]; then
+    list_always "the frame rate converter without the GPU it had, so MOTION blends: $MOTION_REFUSED"
+  elif list_on conditioning && command -v nvidia-smi >/dev/null; then
+    echo "• FRAME RATE MOTION on the GPU is not offered: $MOTION_REFUSED"
   fi
 fi
 # chrony: the Timing tab's NTP (Network Time Protocol) tracking asks chronyc. It is the computer's clock service, not the Tap's: last on the
@@ -556,6 +586,11 @@ if list_on conditioning && conditioning_picked "$MODULES_NOW"; then
   mkdir -p "$CONDITIONING_FOLDER"
   install -m 644 "$HERE/conditioning/compose.yml" "$CONDITIONING_FOLDER/compose.yml"
   install -m 755 "$HERE/conditioning/apply.sh" "$CONDITIONING_FOLDER/apply.sh"
+  if list_on motion; then
+    sed "s/CHOSEN_BY_THE_INSTALLER\"/$CONVERTER_GPU_IDENTIFIER\"/" "$HERE/conditioning/compose.gpu.yml" > "$MOTION_FILE"
+  else
+    rm -f "$MOTION_FILE"
+  fi
 elif [ -d "$CONDITIONING_FOLDER" ]; then
   if conditioning_compose down >/dev/null 2>&1; then
     rm -rf "$CONDITIONING_FOLDER"
@@ -627,10 +662,21 @@ d $MXL_DOMAINS 0755 $INSTALL_USER $(id -gn) -"
     echo "• $TMPFILES_RULE not written (no sudo): after a start of the computer $MXL_DOMAINS can belong to root"
   fi
   [ "$(id -u)" = 1000 ] || echo "⚠ CONDITIONING: the containers write $MXL_DOMAINS as user 1000 and you are user $(id -u): they cannot write there (the Tap keeps the folder writable by you only)"
+  CONDITIONING_STARTED="✔ CONDITIONING: colour corrector and frame rate converter started ($CONDITIONING_FOLDER)"
   if conditioning_compose up -d; then
-    echo "✔ CONDITIONING: colour corrector and frame rate converter started ($CONDITIONING_FOLDER)"
+    echo "$CONDITIONING_STARTED"
+    [ ! -f "$MOTION_FILE" ] || echo "✔ FRAME RATE MOTION: the converter has the GPU $CONVERTER_GPU_NAME"
+  # Why: a GPU that Docker cannot give (a driver older than the image asks for, Docker not restarted after the toolkit)
+  # must not leave the converter stopped: it starts again without one, and blends.
+  elif [ -f "$MOTION_FILE" ] && mv "$MOTION_FILE" "$MOTION_FILE.refused" && conditioning_compose up -d; then
+    rm -f "$MOTION_FILE.refused"
+    echo "$CONDITIONING_STARTED"
+    echo "⚠ FRAME RATE MOTION: Docker did not start the converter with the GPU $CONVERTER_GPU_NAME (its message is above), so it runs without one and blends. Update the NVIDIA driver or restart Docker (sudo systemctl restart docker), then install again with --with motion"
   else
-    echo "• CONDITIONING containers not started (start them: sudo docker compose --project-directory $CONDITIONING_FOLDER up -d)"
+    [ ! -f "$MOTION_FILE.refused" ] || mv "$MOTION_FILE.refused" "$MOTION_FILE"
+    CONDITIONING_FILES="-f $CONDITIONING_FOLDER/compose.yml"
+    [ ! -f "$MOTION_FILE" ] || CONDITIONING_FILES="$CONDITIONING_FILES -f $MOTION_FILE"
+    echo "• CONDITIONING containers not started (start them: sudo docker compose --project-directory $CONDITIONING_FOLDER $CONDITIONING_FILES up -d)"
   fi
 fi
 

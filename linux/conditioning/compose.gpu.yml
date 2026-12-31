@@ -1,0 +1,15 @@
+# MOTION on a GPU (Graphics Processing Unit) for the frame rate converter (XTM.WBSps.ca#388): read on top of compose.yml.
+# Only the installer's line "motion" puts it beside the installed compose.yml, with the identifier of the GPU it chose
+# (gpu.sh) in place of CHOSEN_BY_THE_INSTALLER. Needs the NVIDIA Container Toolkit.
+services:
+  frame-rate-converter:
+    environment:
+      # the container sees one GPU, so it is always number 0, also when its settings file names another
+      FRC_GPU: "0"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["CHOSEN_BY_THE_INSTALLER"]
+              capabilities: [gpu, compute, utility]

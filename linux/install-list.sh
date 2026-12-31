@@ -10,7 +10,8 @@
 #   "2 5"           changes those lines: one that is on is left out, one that is off goes in
 #   n, or Control+C stops; nothing is changed
 # --yes is Enter. With no terminal and no --yes, an update goes on as marked, and a new install stops with exit 2.
-# Every line starts on, an update too: only --without NAME, or its number at the question, leaves one out.
+# Every line starts on, an update too: only --without NAME, or its number at the question, leaves one out. The names
+# in LIST_BY_CHOICE are the exception: they start as the installer says, and go in only when a person chose them.
 #
 # macOS has bash 3.2: no associative arrays, and no "${array[@]}" of an empty array under set -u.
 # Test hook: WBS_INSTALL_TTY=1 asks as if the standard input were a terminal.
@@ -20,7 +21,8 @@ LIST_KEY=(); LIST_ON=(); LIST_TEXT=()
 LIST_ALWAYS=""
 LIST_WITH=" "; LIST_WITHOUT=" "   # the names of --with / --without
 LIST_OLD=" "                      # the names that an earlier install left out (tap.json)
-LIST_OWN=" snmp spectrolith "     # these have their own key in tap.json, so they are not in "left_out"
+LIST_OWN=" snmp spectrolith motion "   # these keep their choice elsewhere (tap.json, a file), so they are not in "left_out"
+LIST_BY_CHOICE=" motion "         # these start as list_add's second argument says
 
 # Why: --with and --without take one name or several ("a,b"); a wrong name must stop the install, not be skipped.
 # list_flag <with|without> <names> <every name this installer knows>
@@ -77,8 +79,9 @@ list_always() { LIST_ALWAYS="$LIST_ALWAYS$1"$'\n'; }
 
 # Why: one line of the list. list_add <name> <yes|no: how it stands when nobody chose> <text>
 list_add() {
-  # every line starts on (user, 2026-12-17: "select all should be the default"); $2 is kept for the callers
+  # every line starts on (user, 2026-12-17: "select all should be the default"); $2 counts only for LIST_BY_CHOICE
   local on=yes
+  case "$LIST_BY_CHOICE" in *" $1 "*) on="$2" ;; esac
   case "$LIST_WITH" in *" $1 "*) on=yes ;; esac
   case "$LIST_WITHOUT" in *" $1 "*) on=no ;; esac
   LIST_KEY[LIST_COUNT]="$1"; LIST_ON[LIST_COUNT]="$on"; LIST_TEXT[LIST_COUNT]="$3"
@@ -142,6 +145,7 @@ list_label() {
     nvidia) echo "NVIDIA NMOS controller" ;;
     chrony) echo "chrony replaces the clock service" ;;
     conditioning) echo "CONDITIONING in Docker (rights of root)" ;;
+    motion) echo "FRAME RATE MOTION on the NVIDIA GPU" ;;
     *) echo "$1" ;;
   esac
 }
