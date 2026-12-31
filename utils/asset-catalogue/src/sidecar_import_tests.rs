@@ -176,6 +176,8 @@ fn a_hostile_sidecar_is_refused_or_harmless() {
         ("entities that grow", format!("<!DOCTYPE x [<!ENTITY a \"aaaaaaaaaa\"><!ENTITY b \"&a;&a;&a;&a;\">]>{}", body.replace("Winter", "&b;"))),
         ("deep", deep(100)),
         ("very deep", deep(1_000_000)),
+        ("many namespaces", inside(&"<a xmlns:b='urn:b'/>".repeat(1_001))),
+        ("many values", inside(&(0..10_001).map(|number| format!("<ebucore:title><dc:title>Title {number}</dc:title></ebucore:title>")).collect::<String>())),
         ("many elements", inside(&"<a/>".repeat(1_100_000))),
         ("too long", format!("{good}{}", " ".repeat(LONGEST as usize))),
         ("cut short", good[..good.len() / 2].to_string()),

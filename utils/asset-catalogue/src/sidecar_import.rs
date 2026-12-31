@@ -9,17 +9,17 @@
 //! - **The sidecar has to be of this recording**: its UUID (Universally Unique Identifier) and its checksum are compared with
 //!   the header of the recording that it stands beside. The audio itself is not read; the ledger does that.
 //! - **Nothing in it is trusted.** No path in it is ever opened. A document type is refused, so there are no entities, and
-//!   the size, the number of elements and the depth have a limit. Rights are never taken from it.
+//!   the size, the number of elements and of values, and the depth have a limit. Rights are never taken from it.
 //! - A person who was named in it is private again: a document does not say who agreed.
 
-use crate::ebucore::{parse, read_back};
+use crate::ebucore::{parse, read_back, MOST_VALUES};
 use crate::entry::{DataType, Tier};
 use crate::error::{refused, Error, Result};
 use crate::exchange::{checksums_in, compare, CHECKSUM_NAME};
 use crate::fields::without_tier;
 use crate::inheritance::marks;
 use crate::sidecar::{checksum_of, is_known, make_known, queue_asset, read_bytes, read_recording, sidecar_of, ENDING};
-use crate::store::{add, asset, changed, check_edit, remove_entry, values, Edit, Store};
+use crate::store::{add_beside, asset, changed, check_edit, remove_entry, values, Edit, Store};
 use crate::types::DATA_TYPES;
 use crate::xml::{is_ebucore, tell_others};
 use roxmltree::{Document, Node};
@@ -30,8 +30,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// The most elements inside each other. A document of this program has fewer than twenty.
-const MOST_DEPTH: usize = 64;
 /// The most folders inside each other that are looked into, as in SPROCKETS, and the most names in all of them.
 const MOST_FOLDERS: usize = 8;
 const MOST_NAMES: usize = 200_000;
@@ -128,23 +126,8 @@ fn outside(data_type: &DataType, value: &Value) -> Option<Value> {
     read_back(data_type, &without_tier(value, data_type.fields, data_type.tier, Tier::Rights)?)
 }
 
-/// Checks that no element is inside more than `MOST_DEPTH` others.
-fn check_depth(document: &Document) -> Result<()> {
-    let mut depths: Vec<usize> = Vec::new();
-    // Every node comes after the one that it is in.
-    for node in document.root().descendants() {
-        let depth = node.parent().map_or(0, |parent| depths[parent.id().get_usize()] + 1);
-        if depth > MOST_DEPTH {
-            return refused(format!("the sidecar has more than {MOST_DEPTH} elements inside each other"));
-        }
-        depths.push(depth);
-    }
-    Ok(())
-}
-
 /// Gives `coreMetadata` of the document in `text`, when it is about this asset with this audio.
 fn core_of<'node>(document: &'node Document, asset: &str, audio_sha256: &str) -> Result<Node<'node, 'node>> {
-    check_depth(document)?;
     let main = document.root_element();
     let core = main.children().find(|child| is_ebucore(*child, "coreMetadata")).filter(|_| is_ebucore(main, "ebuCoreMain"));
     let core = core.ok_or_else(|| Error::Refused("the sidecar is not an EBUCore document".into()))?;
@@ -185,6 +168,10 @@ fn read_values(data_type: &DataType, asset: &str, core: Node, not_read: &mut Vec
     let always = (data_type.always)(asset);
     let mut read = Vec::new();
     for value in (data_type.read_xml)(core, not_read) {
+        // One more than is allowed is enough to refuse it.
+        if read.len() > MOST_VALUES {
+            break;
+        }
         match value {
             Err(error) => not_read.push(error.to_string()),
             Ok(value) if always.contains(&value) || read.contains(&value) => {}
@@ -211,8 +198,14 @@ fn compare_with(connection: &Transaction, sidecar: &Sidecar) -> Result<Compariso
     if revision_of(connection, &sidecar.asset)?.is_some() {
         compare(connection, &sidecar.asset, core, &mut not_read)?;
     }
+    let mut count = 0;
     for data_type in DATA_TYPES {
-        groups.extend(groups_of(connection, &sidecar.asset, data_type, read_values(data_type, &sidecar.asset, core, &mut not_read))?);
+        let read = read_values(data_type, &sidecar.asset, core, &mut not_read);
+        count += read.len();
+        if count > MOST_VALUES {
+            return refused(format!("the sidecar has more than {MOST_VALUES} values"));
+        }
+        groups.extend(groups_of(connection, &sidecar.asset, data_type, read)?);
     }
     Ok(Comparison { groups, not_read })
 }
@@ -292,8 +285,11 @@ fn take(transaction: &Transaction, asset: &str, group: &Group, choice: Choice, e
         }
     }
     let mut added = 0;
+    // Read once, and not for each value: the catalogue waits for this import.
+    let mut present: Vec<Value> = values(transaction, asset, group.data_type)?.into_iter().map(|kept| kept.value).collect();
+    present.extend((group.data_type.always)(asset));
     for value in &group.sidecar {
-        match add(transaction, asset, group.data_type, value, edit) {
+        match add_beside(transaction, asset, group.data_type, value, edit, &mut present) {
             Err(Error::Refused(reason)) if !is_asked => not_taken.push(reason),
             result => added += usize::from(result?),
         }

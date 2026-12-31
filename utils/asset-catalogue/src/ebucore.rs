@@ -30,7 +30,7 @@ const MOST_NAMESPACES: usize = 1_000;
 /// The most elements inside each other. Why: some readers call themselves for each, and a full stack ends the program.
 const MOST_DEPTH: usize = 64;
 /// The most values that one import adds or compares: more than the lines of a day of programmes would be.
-const MOST_VALUES: usize = 10_000;
+pub(crate) const MOST_VALUES: usize = 10_000;
 
 /// What came of an import.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
