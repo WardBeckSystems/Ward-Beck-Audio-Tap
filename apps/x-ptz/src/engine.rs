@@ -218,7 +218,8 @@ pub struct Engine {
     events: Mutex<VecDeque<(u64, String)>>,
     /// the DMX (Digital Multiplex lighting control) output's settings (dmx.rs)
     dmx: Mutex<crate::dmx::Output>,
-    freed_port: Mutex<Option<u16>>,
+    /// The address and the port of the FreeD listener.
+    freed_listen: Mutex<Option<(String, u16)>>,
     /// where TSL tally is listened for, as it was asked
     tsl_listen: Mutex<Option<(String, u16)>>,
     save_to: Option<PathBuf>,
@@ -240,6 +241,10 @@ pub(crate) fn refused_off_loopback(bind: &str, loopback_only: bool) -> Result<()
     Ok(())
 }
 
+/// The most cameras, and the highest number of one. Why: each camera has a thread, and every number up to the highest
+/// has its parameters (`plugin::declare_cameras`). The parameter `ptz/camera` ends here too.
+pub const MOST_CAMERAS: usize = 64;
+
 /// Smoothstep 0 … 1. Why: a fly-to eases out of one shot and into the next, as an operator would.
 fn ease(progress: f64) -> f64 {
     let progress = progress.clamp(0.0, 1.0);
@@ -249,13 +254,8 @@ fn ease(progress: f64) -> f64 {
 /// The pan and tilt (degrees) that aim a camera at `place` on a point. Why: LOOK-AT (#193).
 pub fn aim(place: &Place, across: f64, along: f64, height: f64) -> (f64, f64) {
     let (delta_across, delta_along, delta_height) = (across - place.across, along - place.along, height - place.height);
-    let mut pan = delta_across.atan2(delta_along).to_degrees() - place.heading;
-    while pan > 180.0 {
-        pan -= 360.0;
-    }
-    while pan < -180.0 {
-        pan += 360.0;
-    }
+    // Into -180 … 180 in one step: a heading comes from a caller or a file, and can be any number.
+    let pan = (delta_across.atan2(delta_along).to_degrees() - place.heading + 180.0).rem_euclid(360.0) - 180.0;
     let tilt = delta_height.atan2((delta_across * delta_across + delta_along * delta_along).sqrt()).to_degrees();
     (pan.clamp(-PAN_RANGE, PAN_RANGE), tilt.clamp(-TILT_RANGE, TILT_RANGE))
 }
@@ -273,7 +273,7 @@ impl Engine {
             path_at: Mutex::new(None),
             events: Mutex::new(VecDeque::new()),
             dmx: Mutex::new(Default::default()),
-            freed_port: Mutex::new(None),
+            freed_listen: Mutex::new(None),
             tsl_listen: Mutex::new(None),
             save_to,
         });
@@ -586,13 +586,19 @@ impl Engine {
     }
 
     /// Listens for FreeD D1 on UDP (User Datagram Protocol) `bind` ("0.0.0.0:40000"). Gives the port. Why: position
-    /// read-back from FreeD.
+    /// read-back from FreeD. One listener; a second call with another address is refused until the Tap restarts, as
+    /// `start_tsl` does: each listener is a socket and a thread.
     pub fn start_freed(&self, bind: &str) -> Result<u16, String> {
+        let mut listen = lock_any(&self.freed_listen);
+        if let Some((known, port)) = listen.as_ref() {
+            return if known == bind { Ok(*port) } else { Err(format!("FreeD is already listened for on {known}")) };
+        }
         refused_off_loopback(bind, wbs_common::profile::gates().loopback_only).map_err(|error| format!("FreeD {bind}: {error}"))?;
         let socket = UdpSocket::bind(bind).map_err(|error| format!("FreeD {bind}: {error}"))?;
         let port = socket.local_addr().map_err(|error| error.to_string())?.port();
         let _ = socket.set_read_timeout(Some(Duration::from_millis(200)));
-        *lock_any(&self.freed_port) = Some(port);
+        *listen = Some((bind.to_string(), port));
+        drop(listen);
         let me = self.me.clone();
         let _ = std::thread::Builder::new().name("ptz-freed".into()).spawn(move || {
             let mut buffer = [0u8; 256];
@@ -665,7 +671,7 @@ impl Engine {
 
     /// The FreeD port listened on, if any.
     pub fn freed_port(&self) -> Option<u16> {
-        *lock_any(&self.freed_port)
+        lock_any(&self.freed_listen).as_ref().map(|(_, port)| *port)
     }
 
     /// The last events, newest first.
@@ -732,7 +738,8 @@ pub fn configuration_of(camera: &Value) -> Option<Configuration> {
     }
     let place = &camera["place"];
     Some(Configuration {
-        number: camera["n"].as_u64().unwrap_or(0) as u32,
+        // A number past the last one is as none: the camera takes the lowest free one (`Engine::add`).
+        number: camera["n"].as_u64().filter(|number| *number <= MOST_CAMERAS as u64).unwrap_or(0) as u32,
         name: camera["name"].as_str().unwrap_or("").trim().to_uppercase(),
         protocol: camera["protocol"].as_str().and_then(Protocol::parse).unwrap_or(Protocol::Visca),
         profile: camera["model"].as_str().and_then(Profile::parse).unwrap_or(&STANDARD),

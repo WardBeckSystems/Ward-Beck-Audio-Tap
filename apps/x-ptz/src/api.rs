@@ -24,7 +24,7 @@
 
 use crate::profile::Profile;
 use crate::driver::Command;
-use crate::engine::{self, configuration_of, Camera, Engine, Protocol, PRESETS};
+use crate::engine::{self, configuration_of, Camera, Engine, Protocol, MOST_CAMERAS, PRESETS};
 use crate::visca;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -143,6 +143,9 @@ pub fn post_bucket(engine: &Engine, body: &Map<String, Value>) -> Result<Value, 
         }
         if let Some(model) = added_body["model"].as_str() {
             model_of(model)?;
+        }
+        if engine.cameras().len() >= MOST_CAMERAS || added_body["n"].as_u64().is_some_and(|number| number > MOST_CAMERAS as u64) {
+            return Err(format!("there are {MOST_CAMERAS} cameras at the most"));
         }
         let number = engine.add(camera, [None; PRESETS], 1.0);
         engine.save();

@@ -433,3 +433,28 @@ fn dmx_refuses_what_it_cannot_send() {
     engine.set_dmx(&serde_json::json!({"enabled": true, "universe": 7, "address": 17})).unwrap();
     assert_eq!((engine.dmx().enabled, engine.dmx().universe, engine.dmx().address), (true, 7, 17));
 }
+
+/// What a caller sends has limits: the number of a camera, its heading and its serial device.
+#[test]
+fn what_a_caller_sends_has_limits() {
+    let place = Place { across: 0.0, along: 0.0, height: 0.0, heading: 0.0 };
+    for (heading, pan) in [(90.0, -90.0), (270.0, 90.0), (-450.0, 90.0), (0.0, 0.0)] {
+        assert!((aim(&Place { heading, ..place }, 0.0, 1.0, 0.0).0 - pan).abs() < 1e-9, "{heading}");
+    }
+    assert!(aim(&Place { heading: 1e300, ..place }, 1.0, 0.0, 0.0).0.is_finite());
+    let engine = Engine::new(None);
+    let add = |number: u64| api::post(&engine, "/api/ptz", &body(json!({"add": {"address": "127.0.0.1:9", "protocol": "pelco-d", "n": number}}))).unwrap();
+    assert!(add(4_000_000_000).is_err() && engine.cameras().is_empty());
+    assert_eq!(crate::engine::configuration_of(&json!({"address": "127.0.0.1:9", "n": 4_000_000_000u64})).unwrap().number, 0);
+    let file = std::env::temp_dir().join(format!("wbs-ptz-not-a-device-{}", std::process::id()));
+    std::fs::write(&file, "as it was").unwrap();
+    for target in [file.to_str().unwrap().to_string(), format!("/dev/..{}", file.display())] {
+        assert!(crate::driver::PelcoDriver::open(&target, 1).is_err_and(|error| error.contains("not a serial device")), "{target}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "as it was");
+    let _ = std::fs::remove_file(&file);
+    // one FreeD listener
+    let port = engine.start_freed("127.0.0.1:0").unwrap();
+    assert_eq!(engine.start_freed("127.0.0.1:0"), Ok(port));
+    assert!(engine.start_freed("127.0.0.1:1").is_err());
+}

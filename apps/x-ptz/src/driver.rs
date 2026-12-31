@@ -297,6 +297,18 @@ enum PelcoLink {
     Serial(std::fs::File),
 }
 
+/// Tells if `target` is a character device below /dev.
+///
+/// Why: the address comes from a caller. Any other path is a file that the frames would write over, or a pipe that
+/// holds the camera's worker for ever.
+fn is_serial_device(target: &str) -> bool {
+    #[cfg(unix)]
+    let is_device = std::fs::metadata(target).is_ok_and(|metadata| std::os::unix::fs::FileTypeExt::is_char_device(&metadata.file_type()));
+    #[cfg(not(unix))]
+    let is_device = true;
+    is_device && target.starts_with("/dev/") && !target.split('/').any(|part| part == "..")
+}
+
 /// The Pelco-D driver.
 pub struct PelcoDriver {
     link: PelcoLink,
@@ -307,6 +319,9 @@ impl PelcoDriver {
     /// Opens `target` ("host:port" for TCP, "/dev/ttyUSB0" for a serial device) for camera address `address`.
     pub fn open(target: &str, address: u8) -> Result<PelcoDriver, String> {
         let link = if target.starts_with('/') {
+            if !is_serial_device(target) {
+                return Err(format!("{target}: not a serial device"));
+            }
             PelcoLink::Serial(std::fs::OpenOptions::new().write(true).open(target).map_err(|error| format!("{target}: {error}"))?)
         } else {
             let target_address = target.to_socket_addrs().map_err(|error| format!("{target}: {error}"))?.next().ok_or(format!("{target}: no address"))?;
