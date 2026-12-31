@@ -68,12 +68,12 @@ driver), not yet tested on a Mac. Each returns to the table above once it passes
 | **DOS release** (Windows 10.0 or higher, x64; one .bat, no installation) | [ward-beck-audio-tap-dos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-dos-site.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos.zip) · [with the XTM](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-dos-site.zip) | [dos/README.md](dos/README.md) |
 | **macOS** 14.2+ universal | [ward-beck-audio-tap-macos.zip](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/latest/download/ward-beck-audio-tap-macos.zip) | [nightly](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/releases/download/nightly/ward-beck-audio-tap-macos.zip) | [macos/README.md](macos/README.md) |
 
-**Uninstall** (also removes the firewall rule and the browser policy the installer set):
+**Uninstall** (on Linux and macOS it also removes the firewall rule and the browser policy the installer set):
 
 | Build | Command |
 |---|---|
 | Linux | `ward-beck-audio-tap-uninstall` (or `bash linux/uninstall.sh` from the download) |
-| DOS release | delete the folder (nothing was installed) |
+| DOS release | quit with **Q** and delete the folder (nothing was installed); [what stays, and an older installed release](dos/README.md#remove) |
 | macOS | `bash ~/Library/Application\ Support/Ward-Beck/Audio\ Tap/uninstall.sh` |
 
 On Linux and macOS it asks for your password one time, for the system parts. Without it, it names each part that stays
