@@ -36,6 +36,7 @@ data_types! {
     rights::Rights,
     // #186 version
     // #187 publicationHistory
+    publication_history::Publication,
     // #188 planning
     // #189 rating, audienceRating
     // #190 event, action
