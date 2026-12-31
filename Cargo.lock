@@ -5819,6 +5819,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-scte35"
+version = "26.12.30"
+dependencies = [
+ "wbs-anc-wire",
+]
+
+[[package]]
 name = "wbs-sdp"
 version = "26.12.22"
 dependencies = [
