@@ -408,7 +408,8 @@ LTC means Linear Timecode. There are six readers: `reader`, `reader2` … `reade
 ### M446 OT157 oscillator `/api/mxl/ot157`
 
 `GET` reads. `POST {"on": true, "freq": 1000, "level_db": -18}`. Frequency: 20 Hz to 20000 Hz. Level: -69 dBFS to
-1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409).
+1 dBFS. The flow is `wbs-flow-ot157`. It is silent when off. TEST MODE off refuses `"on": true` (409) and silences an oscillator that is on;
+`refused` then tells why, and it plays again with TEST MODE on.
 
 ### Console 1 `/api/console1`
 
