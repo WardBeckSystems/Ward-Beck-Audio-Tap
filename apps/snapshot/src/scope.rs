@@ -100,9 +100,9 @@ mod tests {
 
     #[test]
     fn momentary_keys_names_and_other_modules_are_in_no_snapshot() {
+        let part = |module, path, boolean| part_of(&parameter(module, path, boolean));
         // SOLO CLEAR is a command: a snapshot must not store it as a mute, and REWINDLE must not list it.
         assert_eq!(part("faders", "faders/listen_clear", true), None);
-        let part = |module, path, boolean| part_of(&parameter(module, path, boolean));
         assert_eq!(part("faders", "faders/1/solo", true), None);
         assert_eq!(part("faders", "faders/1/push", true), None);
         assert_eq!((part("faders", "faders/1/pfl", true), part("faders", "faders/1/afl", true)), (None, None));
