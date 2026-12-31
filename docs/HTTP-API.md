@@ -32,7 +32,8 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   The asking page reads `GET /api/confirm/<identifier>`: `{"state": "waiting" | "running" | "refused" | "done",
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
   call `/api/profile`, `/api/site/update`, `/api/companions` or `/api/settings`, and its `POST` path has no query or
-  spaces. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
+  spaces. Ember+, IS-12 and ST 2138 do not offer these four as commands, and a request that an application of the
+  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
   it. A restore of a console file from another computer is confirmed on the Tap's computer too. The limit of this control: a page of this
   computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
@@ -63,7 +64,7 @@ a press and its release are two; those that came before the journal opened stand
 `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
 the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
 password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
-written.
+written. An address loses its user name, its password and the keys and tokens of its query.
 
 | Route | Method | Gives |
 |---|---|---|

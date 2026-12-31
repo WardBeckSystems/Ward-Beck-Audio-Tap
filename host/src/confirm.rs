@@ -9,6 +9,8 @@
 //!   with `{"confirm": {"identifier", "page", "expires_seconds"}}`, and the request does not run.
 //! - **Not held:** a program with no Origin (curl, the installers, a second start of the Tap), and a page that this
 //!   computer serves (the Tap's own pages, the panel ports, a development server).
+//! - **Refused:** the same request from an application of the Tap (`sent_by_the_tap`). The control protocols do not offer
+//!   these routes (`endpoints` of their plugins), and LOGIC may not call them.
 //! - **Confirmed:** only by POST /api/confirm from /tap/confirm on the Tap port: the caller is on this computer, its
 //!   Origin is the address it asks, and it gives the token of that one request. A hosted page cannot read the token,
 //!   cannot send that Origin, and cannot put the page in a frame.
@@ -83,6 +85,18 @@ pub fn description_of(path: &str, body: &[u8]) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// The User-Agent of the requests that the applications of the Tap make: the default of their library for HTTP
+/// (HyperText Transfer Protocol), and the name that some of them give.
+const TAP_USER_AGENTS: [&str; 2] = ["ureq/", "ward-beck-audio-tap/"];
+
+/// Tells if an application of the Tap made `request`. None of them has a reason to ask what `description_of` names.
+///
+/// Why: a page can type the address of a device (a vision mixer, a multiviewer …) in the Tap, and the Tap then sends its
+/// commands there, from this computer and with no Origin. The address of the Tap itself would pass by the confirmation.
+pub fn sent_by_the_tap(request: &Request) -> bool {
+    request.header("User-Agent").is_some_and(|agent| TAP_USER_AGENTS.iter().any(|name| agent.to_ascii_lowercase().starts_with(name)))
 }
 
 /// Tells if `origin` is a page that this computer serves (http or https, a loopback name, any port).

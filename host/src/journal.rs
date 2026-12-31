@@ -45,10 +45,10 @@ use wbs_plugin::reply::unquote_plus;
 use wbs_plugin::Reply;
 
 /// The routes whose POST is a command of the console, the router, the intercom or the recorder.
-pub const COMMAND_ROUTES: [&str; 23] = [
+pub const COMMAND_ROUTES: [&str; 26] = [
     "/api/faders", "/api/racks", "/api/racks/gang", "/api/inserts", "/api/matrix", "/api/pods", "/api/premix", "/api/radiomix",
     "/api/a566", "/api/snapshot", "/api/params", "/api/params/undo",
-    "/api/router", "/api/receiver", "/api/set_source", "/api/toggle", "/api/reset_all",
+    "/api/router", "/api/receiver", "/api/set_source", "/api/toggle", "/api/reset_all", "/api/changeover", "/api/hw", "/api/x-record",
     "/api/coms", "/api/coms/talk", "/api/telephone", "/api/paging",
     "/api/sprockets", "/api/vrouter",
 ];
@@ -105,34 +105,8 @@ fn secret(name: &str) -> bool {
     SECRET_NAMES.iter().any(|word| name.contains(word))
 }
 
-/// Gives a text without the user and the password of a link in it (`scheme://user:password@host`).
-fn without_login(text: &str) -> String {
-    let Some((scheme, rest)) = text.split_once("://") else { return text.to_string() };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    authority.rfind('@').map_or_else(|| text.to_string(), |at| format!("{scheme}://[redacted]@{}", &rest[at + 1..]))
-}
-
-/// Replaces every secret in `value`: a field named like one, the `value` beside a `path` or `key` that names one
-/// (the form of POST /api/params), and the login in a link.
-///
-/// Why: a take's journal goes with its audio, and the log line of a POST (http.rs) is open to every caller of the Tap.
-pub fn redact(value: &mut Value) {
-    match value {
-        Value::Object(fields) => {
-            let names_a_secret = ["path", "key"].iter().any(|field| fields.get(*field).and_then(Value::as_str).is_some_and(secret));
-            for (name, field) in fields.iter_mut() {
-                if secret(name) || (names_a_secret && name == "value") {
-                    *field = json!("[redacted]");
-                } else {
-                    redact(field);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(redact),
-        Value::String(text) => *text = without_login(text),
-        _ => {}
-    }
-}
+mod secrets;
+pub use secrets::redact;
 
 impl Journal {
     /// Opens (or continues) the journal file and writes its header.
