@@ -81,7 +81,7 @@ fn order_of(entry: &Entry, part: &str, target: &Value) -> u8 {
 
 /// Gives the key and number of a router destination: ("out", 3).
 fn destination(entry: &Value) -> Option<(&'static str, u64)> {
-    ["out", "ins_ch", "ins_sg"].into_iter().find_map(|kind| entry[kind].as_u64().map(|number| (kind, number)))
+    ["out", "ins_ch", "ins_sg", "ins_pre_eq", "ins_post"].into_iter().find_map(|kind| entry[kind].as_u64().map(|number| (kind, number)))
 }
 
 /// Gives the routed destinations of the router's status, each as {kind: number, inputs}. Empty with no router.

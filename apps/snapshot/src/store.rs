@@ -18,7 +18,7 @@ pub struct Snapshot {
     pub saved_at: u64,
     /// parameter path → value
     pub values: BTreeMap<String, Value>,
-    /// the routed destinations of the router: {"out" | "ins_ch" | "ins_sg": number, "inputs": [flow]}
+    /// the routed destinations of the router: {"out" | "ins_ch" | "ins_sg" | "ins_pre_eq" | "ins_post": number, "inputs": [flow]}
     pub router: Vec<Value>,
     /// what the page that stored it keeps of its own (its monitor and meter routes); the Tap does not read it
     pub page: Value,
