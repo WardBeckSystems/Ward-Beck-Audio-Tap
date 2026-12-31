@@ -18,7 +18,7 @@ use wbs_plugin::reply::Reply;
 mod stand_in;
 
 const SAMPLE_RATE: u32 = 48_000;
-/// How long the tests of the players run a pass after a pass, and how long it takes until the ring is silent again.
+/// How long the players run for one item, and then until the ring is silent again.
 const PLAY: Duration = Duration::from_millis(1_100);
 const SILENCE: Duration = Duration::from_millis(1_500);
 /// The samples of each of the two items.
@@ -66,10 +66,16 @@ fn sounding(samples: &[f32]) -> &[f32] {
     &samples[first..=samples.iter().rposition(|sample| *sample != 0.0).unwrap()]
 }
 
-fn run(worker: &mut wbs_recording_player_app::FlowWorker, duration: Duration) {
+/// Runs the players in real time.
+///
+/// `clock` is the sample until which they ran. It goes on in steps of 100 milliseconds at most, as in recording_player.rs: a
+/// busy computer that holds this test up is then no stall of the audio thread, for which the players leave a gap.
+fn run(worker: &mut wbs_recording_player_app::FlowWorker, clock: &mut u64, duration: Duration) {
+    let step = u64::from(SAMPLE_RATE) / 10;
     let started = Instant::now();
-    while started.elapsed() < duration {
-        worker.pass_at(media_now(SAMPLE_RATE));
+    while started.elapsed() < duration || *clock + step < media_now(SAMPLE_RATE) {
+        *clock = media_now(SAMPLE_RATE).min(*clock + step);
+        worker.pass_at(*clock);
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -93,6 +99,7 @@ fn a_line_of_a_rundown_plays_its_recording_to_the_sample() {
     assert!(wbs_mxl::engine().shared_memory_base_folder().starts_with(home.to_str().unwrap()), "never the rings of a running Tap");
     for flow in worker.flows() {
         flow.birth();
+        flow.set_clock_locked(false);
     }
 
     let newsroom = stand_in::start(&home);
@@ -109,12 +116,13 @@ fn a_line_of_a_rundown_plays_its_recording_to_the_sample() {
     let part = format!("<itemEdStart>1000</itemEdStart><itemEdDur>{LENGTH}</itemEdDur>");
     newsroom.say(&format!("<roCreate><roID>SIX</roID><story><storyID>A</storyID>{}{}</story></roCreate>", item(1, &take, &part), item(2, clip["uuid"].as_str().unwrap(), "")));
     stand_in::done(json!({"action": "player", "player": 1}));
+    let mut clock = media_now(SAMPLE_RATE);
     for (number, first) in [(1, 1_000), (2, 2_000)] {
         newsroom.say(&format!("<roCtrl><roID>SIX</roID><storyID>A</storyID><itemID>{number}</itemID><command>EXECUTE</command></roCtrl>"));
         let state = read(wbs_plugin::route_get("/api/recording-player", "")).1["players"][0]["state"].clone();
         assert!(state == "empty" || state == "ended", "the message of the newsroom starts nothing: {state}");
         stand_in::done(json!({"action": "confirm", "identifier": stand_in::page()["held"][0]["identifier"], "arm": true}));
-        run(&mut worker, PLAY);
+        run(&mut worker, &mut clock, PLAY);
         let heard = tail(&worker.flows()[0], 70_000);
         let heard = sounding(&heard);
         assert_eq!(heard.len(), LENGTH);
@@ -123,7 +131,7 @@ fn a_line_of_a_rundown_plays_its_recording_to_the_sample() {
         }
         let item = number.to_string();
         stand_in::until("PLAY and STOP told", || newsroom.statuses(&item, "PLAY") == 1 && newsroom.statuses(&item, "STOP") == 1);
-        run(&mut worker, SILENCE);
+        run(&mut worker, &mut clock, SILENCE);
     }
     wbs_recording_player_app::bank().close();
     let _ = std::fs::remove_dir_all(&home);
