@@ -34,5 +34,9 @@ pub mod visca;
 
 pub use plugin::plug;
 
+/// The most cameras, and the highest number of one. Why: each camera has a thread, and every number up to the highest
+/// has its parameters (`plugin::declare_cameras`). The parameter `ptz/camera` ends here too.
+pub const MOST_CAMERAS: usize = 64;
+
 #[cfg(test)]
 mod tests;

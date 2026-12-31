@@ -241,10 +241,6 @@ pub(crate) fn refused_off_loopback(bind: &str, loopback_only: bool) -> Result<()
     Ok(())
 }
 
-/// The most cameras, and the highest number of one. Why: each camera has a thread, and every number up to the highest
-/// has its parameters (`plugin::declare_cameras`). The parameter `ptz/camera` ends here too.
-pub const MOST_CAMERAS: usize = 64;
-
 /// Smoothstep 0 … 1. Why: a fly-to eases out of one shot and into the next, as an operator would.
 fn ease(progress: f64) -> f64 {
     let progress = progress.clamp(0.0, 1.0);
@@ -739,7 +735,7 @@ pub fn configuration_of(camera: &Value) -> Option<Configuration> {
     let place = &camera["place"];
     Some(Configuration {
         // A number past the last one is as none: the camera takes the lowest free one (`Engine::add`).
-        number: camera["n"].as_u64().filter(|number| *number <= MOST_CAMERAS as u64).unwrap_or(0) as u32,
+        number: camera["n"].as_u64().filter(|number| *number <= crate::MOST_CAMERAS as u64).unwrap_or(0) as u32,
         name: camera["name"].as_str().unwrap_or("").trim().to_uppercase(),
         protocol: camera["protocol"].as_str().and_then(Protocol::parse).unwrap_or(Protocol::Visca),
         profile: camera["model"].as_str().and_then(Profile::parse).unwrap_or(&STANDARD),
