@@ -3,14 +3,12 @@
 # 101 to 108, with test passwords. It forgets its registrations when it stops, and starts again after 5 seconds.
 FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends asterisk openssl && rm -rf /var/lib/apt/lists/*
-# For the secure lines (106 to 108): a certificate authority of this image only, and the exchange's certificate from
-# it, for the name exchange.test. The tests read authority.pem out of the container and trust it.
+# For the secure lines (106 to 108): a certificate authority of this image only. start.sh makes the exchange's
+# certificate from it when the container starts, for the name exchange.test and for the container's own address. The
+# tests read authority.pem out of the container and trust it.
 RUN mkdir -p /etc/asterisk/keys && cd /etc/asterisk/keys \
  && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Test exchange authority" \
-      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout authority.key -out authority.pem \
- && openssl req -newkey rsa:2048 -nodes -subj "/CN=exchange.test" -keyout exchange.key -out exchange.request \
- && printf 'subjectAltName=DNS:exchange.test\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' > extensions \
- && openssl x509 -req -in exchange.request -CA authority.pem -CAkey authority.key -CAcreateserial -days 3650 -extfile extensions -out exchange.pem \
- && chmod a+r *
+      -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout authority.key -out authority.pem
 COPY pjsip.conf extensions.conf /etc/asterisk/
-CMD ["sh", "-c", "while true; do rm -f /var/lib/asterisk/astdb.sqlite3; asterisk -f; sleep 5; done"]
+COPY start.sh /start.sh
+CMD ["sh", "/start.sh"]

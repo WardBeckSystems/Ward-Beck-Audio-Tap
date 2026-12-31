@@ -13,7 +13,9 @@
 //! call. The lines and the audio run with no page open and register again after any failure.
 //!
 //! The model number M447 is a free number of the catalogue. The limits and what is not encrypted are stated in
-//! utils/telephone/README.md.
+//! utils/telephone/README.md. A line is plain unless it is set secure: then its signalling goes over TLS (Transport
+//! Layer Security) with the exchange's certificate checked, its audio is encrypted, and it makes and takes no plain
+//! call. Certificate authorities of one's own are trusted from `telephone-trusted-certificates.pem` (calls.rs).
 //!
 //! The password is written only to `telephone-accounts.json`, which only the user of the Tap can read; no reply, log
 //! line or other file holds it.
@@ -21,7 +23,7 @@
 //! API (Application Programming Interface):
 //! - GET /api/telephone (`status`).
 //! - POST /api/telephone (`post`): {"line": 1 … 4} with any of {"exchange", "user", "password"} · {"label"} ·
-//!   {"answer_by_itself"} · {"longest_call_seconds"} · {"send": [flow ids]} · {"dial": number} · {"answer": true} ·
+//!   {"answer_by_itself"} · {"secure"} · {"longest_call_seconds"} · {"send": [flow ids]} · {"dial": number} · {"answer": true} ·
 //!   {"drop": true} · {"hold"} · {"on_air"} · {"digits": keys} · {"store_preset": "A" … "D"} ·
 //!   {"recall_preset": "A" … "D"}; or {"chain": a command of the Tap's inserts, with
 //!   "slot": "caller1" … "send4"}.
@@ -74,13 +76,15 @@ pub struct Settings {
     pub user: String,
     pub label: String,
     pub answer_by_itself: bool,
+    /// encrypted signalling and audio, and no plain call; off: all plain, as a line was before this setting
+    pub secure: bool,
     pub longest_call_seconds: u64,
     pub send: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { exchange: String::new(), user: String::new(), label: String::new(), answer_by_itself: false, longest_call_seconds: DEFAULT_CALL_SECONDS, send: Vec::new() }
+        Settings { exchange: String::new(), user: String::new(), label: String::new(), answer_by_itself: false, secure: false, longest_call_seconds: DEFAULT_CALL_SECONDS, send: Vec::new() }
     }
 }
 
@@ -197,7 +201,7 @@ fn load() -> State {
 /// The settings of one line as the POST request that sets them; no password.
 fn request_of(index: usize, settings: &Settings) -> Value {
     json!({"line": index + 1, "exchange": settings.exchange, "user": settings.user, "label": settings.label,
-           "answer_by_itself": settings.answer_by_itself, "longest_call_seconds": settings.longest_call_seconds, "send": settings.send})
+           "answer_by_itself": settings.answer_by_itself, "secure": settings.secure, "longest_call_seconds": settings.longest_call_seconds, "send": settings.send})
 }
 
 /// One save at a time, each with the state as it is then: the newest state is written last.
@@ -266,6 +270,7 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
             "password" => line.password = value.as_str().ok_or("password is a text")?.to_string(),
             "label" => line.settings.label = text(value, key)?.chars().take(24).collect(),
             "answer_by_itself" => line.settings.answer_by_itself = flag(value, key)?,
+            "secure" => line.settings.secure = flag(value, key)?,
             "longest_call_seconds" => line.settings.longest_call_seconds = value.as_u64().ok_or("longest_call_seconds is a number")?.clamp(60, LONGEST_CALL_SECONDS),
             "send" => {
                 let list = value.as_array().filter(|list| list.len() <= SOURCES).ok_or("send is a list of at most four flows")?;
@@ -331,7 +336,7 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(usize, Orde
         }
     }
     let was = &state.lines[index];
-    let account = |line: &LineState| (line.settings.exchange.clone(), line.settings.user.clone(), line.password.clone(), line.settings.longest_call_seconds);
+    let account = |line: &LineState| (line.settings.exchange.clone(), line.settings.user.clone(), line.password.clone(), line.settings.longest_call_seconds, line.settings.secure);
     orders.configure = account(was) != account(&line);
     // told to the line as it runs: a change of this never drops a call
     if was.settings.answer_by_itself != line.settings.answer_by_itself && !orders.configure {
@@ -404,6 +409,7 @@ pub fn status() -> Value {
             json!({
                 "line": index + 1, "label": settings.label, "exchange": settings.exchange, "user": settings.user, "password_set": !line.password.is_empty(),
                 "answer_by_itself": settings.answer_by_itself, "longest_call_seconds": settings.longest_call_seconds,
+                "secure": settings.secure, "trusted_certificates": settings.secure && calls::trusted_certificates_path().is_file(),
                 "send": settings.send, "left_out": line.left_out, "receive_flow": worker::receive_flow(index),
                 "registration": match line.registration { Registration::Off => "off", Registration::Registering => "registering", Registration::Registered => "registered", Registration::Failed => "failed" },
                 "call": match line.call { Call::Idle => "idle", Call::Ringing => "ringing", Call::Dialling => "dialling", Call::Connected => "connected" },
@@ -497,6 +503,28 @@ mod tests {
         assert_eq!(state.chains.chains["caller1"].len(), 5);
         let preset = state.lines[0].presets[1].clone().unwrap();
         assert_eq!(presets::Preset::load(&preset.save()), Some(preset));
+    }
+
+    #[test]
+    fn a_line_is_plain_until_it_is_set_secure_and_then_starts_again() {
+        let mut state = State::default();
+        apply(&mut state, &request(json!({"line": 1, "exchange": "pbx.example", "user": "101"}))).unwrap();
+        assert!(!state.lines[0].settings.secure, "a line of before this setting stays plain");
+        assert!(apply(&mut state, &request(json!({"line": 1, "secure": "yes"}))).is_err());
+        let (_, orders) = apply(&mut state, &request(json!({"line": 1, "secure": true}))).unwrap();
+        assert!(orders.configure && orders.save, "the line registers again, over the encrypted connection");
+        let saved = request_of(0, &state.lines[0].settings);
+        assert_eq!(saved["secure"], json!(true));
+        let mut again = State::default();
+        apply(&mut again, saved.as_object().unwrap()).unwrap();
+        assert!(again.lines[0].settings.secure, "the setting is there after a restart");
+        // settings saved before this setting have no such key
+        let mut old = State::default();
+        apply(&mut old, &request(json!({"line": 1, "exchange": "pbx.example", "user": "101", "label": "", "answer_by_itself": false, "longest_call_seconds": 14400, "send": []}))).unwrap();
+        assert!(!old.lines[0].settings.secure);
+        assert_eq!(calls::exchange_address("pbx.example", false), ("pbx.example:5060".to_string(), "pbx.example".to_string()));
+        assert_eq!(calls::exchange_address("pbx.example", true), ("pbx.example:5061".to_string(), "pbx.example".to_string()));
+        assert_eq!(calls::exchange_address("pbx.example:5071", true), ("pbx.example:5071".to_string(), "pbx.example".to_string()));
     }
 
     #[test]

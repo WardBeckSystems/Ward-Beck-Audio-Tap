@@ -404,4 +404,5 @@ receiver from it.
 | `WBS_NDI_SOURCE` | not set | Tests only: the full name of the NDI (Network Device Interface) source that the same test takes. |
 | `WBS_TEST_EXCHANGE` | set by test-exchange/run.sh | Tests only: the address of the test telephone exchange (utils/telephone). |
 | `WBS_TEST_EXCHANGE_CONTAINER` | set by test-exchange/run.sh | Tests only: the container of the test telephone exchange, which one test restarts. |
+| `WBS_TEST_EXCHANGE_AUTHORITY` | set by test-exchange/run.sh | Tests only: the file with the certificate authority of the test telephone exchange, which the secure lines trust. |
 | `WBS_TEST_FLOW_WRITER` | set by the test | Tests only: the shared memory folder of the writer process that host/tests/flow_liveness.rs starts and kills. |

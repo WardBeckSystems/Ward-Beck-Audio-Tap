@@ -662,9 +662,14 @@ Four SIP (Session Initiation Protocol) telephone lines (M447 TELEPHONE, `apps/te
 (account without its password, registration, call, `codec`, caller, ON AIR, HOLD, send sources and the ones left out
 for mix-minus, levels), the chains and the flows. `codec` is `"G.722"`, `"G.711 A-law"` or `"G.711 mu-law"` while a
 call is connected, else `null`. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
-`answer_by_itself`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
-`digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. Not encrypted:
-trusted networks only (`utils/telephone/README.md`).
+`answer_by_itself`, `secure`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
+`digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. A line is plain
+(trusted networks only) unless `secure` is true: then its signalling goes over TLS (Transport Layer Security, port 5061
+unless `exchange` names one) with the exchange's certificate checked, its audio is encrypted (SRTP, the Secure Real-time
+Transport Protocol, with SDES keys), and it makes and takes no plain call; a change of `secure` starts the line again.
+`GET` gives `secure` and `trusted_certificates` (a secure line, and the file `telephone-trusted-certificates.pem` is
+there: the certificate authorities trusted besides the public ones, read when the line starts). A certificate that
+fails the check shows in `error` with `registration` `"failed"` (`apps/telephone/README.md`).
 
 ### Room response `/api/room-response`
 

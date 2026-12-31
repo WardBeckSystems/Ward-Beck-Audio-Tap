@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use wbs_telephone::companding::Law;
-use wbs_telephone::{Account, Audio, Codec, Command, Event, Line};
+use wbs_telephone::{Account, Audio, Codec, Command, Event, Line, Security};
 
 /// What a line's task is told.
 pub enum Order {
@@ -103,6 +103,22 @@ pub fn note(state: &mut crate::State, index: usize, event: Event) {
     }
 }
 
+/// The file of certificate authorities that the secure lines trust besides the public ones: beside the Tap log, PEM
+/// (Privacy-Enhanced Mail) text, put there by the owner of the Tap. Why a file and no request: what a line trusts is
+/// then changed only by someone who can write the Tap's own folder.
+pub fn trusted_certificates_path() -> std::path::PathBuf {
+    wbs_log::log_path().with_file_name("telephone-trusted-certificates.pem")
+}
+
+/// The exchange as the operator gave it, with its port (5061 for a secure line, else 5060, when none is given), and
+/// the name alone: what the certificate of a secure line's exchange must be for.
+pub fn exchange_address(exchange: &str, secure: bool) -> (String, String) {
+    match exchange.rsplit_once(':') {
+        Some((name, _)) => (exchange.to_string(), name.to_string()),
+        None => (format!("{exchange}:{}", if secure { 5061 } else { 5060 }), exchange.to_string()),
+    }
+}
+
 /// Starts the line's SIP side, resolving the exchange's name.
 async fn connect(index: usize) -> Result<Option<Line>, String> {
     let (settings, password) = {
@@ -113,7 +129,9 @@ async fn connect(index: usize) -> Result<Option<Line>, String> {
     if settings.exchange.is_empty() || settings.user.is_empty() {
         return Ok(None);
     }
-    let with_port = if settings.exchange.contains(':') { settings.exchange.clone() } else { format!("{}:5060", settings.exchange) };
+    let (with_port, server_name) = exchange_address(&settings.exchange, settings.secure);
+    // a file that is not there: the public certificate authorities only
+    let security = settings.secure.then(|| Security { server_name, authorities: std::fs::read(trusted_certificates_path()).unwrap_or_default() });
     let exchange = tokio::net::lookup_host(with_port.as_str()).await.map_err(|error| format!("{with_port}: {error}"))?.next().ok_or(format!("{with_port} has no address"))?;
     let account = Account {
         exchange,
@@ -122,6 +140,7 @@ async fn connect(index: usize) -> Result<Option<Line>, String> {
         registration_seconds: 120,
         answer_by_itself: settings.answer_by_itself,
         longest_call: Duration::from_secs(settings.longest_call_seconds),
+        security,
     };
     let audio = move |rate: u32| -> Box<dyn Audio> {
         crate::worker::queues(index).set_rate(rate as usize);
