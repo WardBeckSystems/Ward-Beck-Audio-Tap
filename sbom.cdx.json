@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:1ed7fa04-07ca-5c25-83ae-99080ddb2e2b",
+  "serialNumber": "urn:uuid:2cd14124-913f-5fce-ad7a-0e9425883984",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T11:40:30Z",
+    "timestamp": "2026-12-31T11:47:59Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@3120630adde558c0ccead742859f1a89b1f1815d",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@9d9ea1abe6ad74311385af3c1a43db16d96ec0b0",
       "properties": [
         {
           "name": "git:commit",
-          "value": "3120630adde558c0ccead742859f1a89b1f1815d"
+          "value": "9d9ea1abe6ad74311385af3c1a43db16d96ec0b0"
         }
       ]
     }
@@ -18024,7 +18024,7 @@
         },
         {
           "name": "cargo:origin",
-          "value": "registry"
+          "value": "workspace"
         }
       ],
       "description": "M423 Long Delay: 1 \u2026 4 taps 0 \u2026 60 s, fractional (Lagrange 3rd order), distance at a temperature, DUMP and a 2 % rebuild",
@@ -22450,10 +22450,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/C303-Captioner.WBSps.ca@e8fc26b49c8ae3cebe751151b67ad2f59d1d5a0e",
+      "bom-ref": "pkg:github/WardBeckSystems/C303-Captioner.WBSps.ca@50833013cf6fb932d89483004d7dfd525a8dd877",
       "type": "library",
       "name": "SUB MODULE - Captioner.WBSps.ca",
-      "version": "e8fc26b49c8a",
+      "version": "50833013cf6f",
       "scope": "required",
       "properties": [
         {
@@ -22466,10 +22466,10 @@
         },
         {
           "name": "git:commit",
-          "value": "e8fc26b49c8ae3cebe751151b67ad2f59d1d5a0e"
+          "value": "50833013cf6fb932d89483004d7dfd525a8dd877"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/C303-Captioner.WBSps.ca@e8fc26b49c8ae3cebe751151b67ad2f59d1d5a0e",
+      "purl": "pkg:github/WardBeckSystems/C303-Captioner.WBSps.ca@50833013cf6fb932d89483004d7dfd525a8dd877",
       "externalReferences": [
         {
           "type": "vcs",
@@ -23066,10 +23066,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@dc0346daf3b4b2d9b188f7f66dcdac1b6fd38c88",
+      "bom-ref": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@ad3bc2851e08b5e8750d888e0307daf855a4863b",
       "type": "library",
       "name": "SUB MODULE - Long-Delay.WBSps.ca",
-      "version": "dc0346daf3b4",
+      "version": "ad3bc2851e08",
       "scope": "required",
       "properties": [
         {
@@ -23082,10 +23082,10 @@
         },
         {
           "name": "git:commit",
-          "value": "dc0346daf3b4b2d9b188f7f66dcdac1b6fd38c88"
+          "value": "ad3bc2851e08b5e8750d888e0307daf855a4863b"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@dc0346daf3b4b2d9b188f7f66dcdac1b6fd38c88",
+      "purl": "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@ad3bc2851e08b5e8750d888e0307daf855a4863b",
       "externalReferences": [
         {
           "type": "vcs",
@@ -31018,7 +31018,7 @@
         "pkg:cargo/zune-jpeg@0.5.15",
         "pkg:github/LikeDotAudio/APK.plugin.clock.PTP@4335d3ab55901a01589987f03f67d7796426d201",
         "pkg:github/WardBeckSystems/A566-Automixer.WBSps.ca@19dd38aec15619f69c272864b0fe05375574e2b2",
-        "pkg:github/WardBeckSystems/C303-Captioner.WBSps.ca@e8fc26b49c8ae3cebe751151b67ad2f59d1d5a0e",
+        "pkg:github/WardBeckSystems/C303-Captioner.WBSps.ca@50833013cf6fb932d89483004d7dfd525a8dd877",
         "pkg:github/WardBeckSystems/CM-14-RTA.WBSps.ca@dd9c937e7f41f21221ed4aa34d637500f7a5c0b4",
         "pkg:github/WardBeckSystems/CM-15-Transfer-Function.WBSps.ca@9113ff5b8e7eec0e6256b4bca2f341711fef8264",
         "pkg:github/WardBeckSystems/CM444-Computer.WBSps.ca@ed48dd7124842fe9141906f424246ed403fe8c8a",
@@ -31035,7 +31035,7 @@
         "pkg:github/WardBeckSystems/M418-Crossover.WBSps.ca@689d89cd2e190c7edaf97498631f38d330b89ba9",
         "pkg:github/WardBeckSystems/M419-Cinema-Processor.WBSps.ca@eab10e4709254b98f3f9ebadcf2406963ed54730",
         "pkg:github/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca@fe0ae33db2199c85c3b5d3340c7dcd6578d0919b",
-        "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@dc0346daf3b4b2d9b188f7f66dcdac1b6fd38c88",
+        "pkg:github/WardBeckSystems/M423-Long-Delay.WBSps.ca@ad3bc2851e08b5e8750d888e0307daf855a4863b",
         "pkg:github/WardBeckSystems/M423C-CLD.WBSps.ca@52ab35b4e054913799ccb35022d8faaee815e2b0",
         "pkg:github/WardBeckSystems/M425-Trim.WBSps.ca@20bb0dbd7e2e15f93eb8ec9108328ad5a2f36920",
         "pkg:github/WardBeckSystems/M426-Pitch-Shifter.WBSps.ca@1adca6abcf7bca29ce2674dad42866ecb885e100",

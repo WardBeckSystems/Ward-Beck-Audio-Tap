@@ -2,7 +2,7 @@
 
 - **Version:** `26.12.30`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T11:40:30Z`
+- **Generated (UTC):** `2026-12-31T11:47:59Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
 - **Total Components:** `770`
 
@@ -260,7 +260,7 @@
 | `SUB MODULE - ANC.WBSps.ca` | `76f5add693ef` | `UNSPECIFIED` |
 | `SUB MODULE - B-Chain-EQ.WBSps.ca` | `fe0ae33db219` | `UNSPECIFIED` |
 | `SUB MODULE - Browser.WBSps.ca` | `c7f2bb90c2cb` | `UNSPECIFIED` |
-| `SUB MODULE - Captioner.WBSps.ca` | `e8fc26b49c8a` | `UNSPECIFIED` |
+| `SUB MODULE - Captioner.WBSps.ca` | `50833013cf6f` | `UNSPECIFIED` |
 | `SUB MODULE - Cart-Library.WBSps.ca` | `bf99d73c4053` | `UNSPECIFIED` |
 | `SUB MODULE - Channel-Shuffler.WBSps.ca` | `5d88c05994fe` | `UNSPECIFIED` |
 | `SUB MODULE - Cinema-Processor.WBSps.ca` | `eab10e470925` | `UNSPECIFIED` |
@@ -282,7 +282,7 @@
 | `SUB MODULE - Generators` | `c01c6645b339` | `UNSPECIFIED` |
 | `SUB MODULE - Graphic-EQ.WBSps.ca` | `ddbe21cb3e7b` | `UNSPECIFIED` |
 | `SUB MODULE - Leveler.WBSps.ca` | `7e43f4742566` | `UNSPECIFIED` |
-| `SUB MODULE - Long-Delay.WBSps.ca` | `dc0346daf3b4` | `UNSPECIFIED` |
+| `SUB MODULE - Long-Delay.WBSps.ca` | `ad3bc2851e08` | `UNSPECIFIED` |
 | `SUB MODULE - Loop-Player.WBSps.ca` | `d951c5710385` | `UNSPECIFIED` |
 | `SUB MODULE - Loudness.WBSps.ca` | `0dc322b3937b` | `UNSPECIFIED` |
 | `SUB MODULE - LTC.WBSps.ca` | `5ab843c2e772` | `UNSPECIFIED` |
