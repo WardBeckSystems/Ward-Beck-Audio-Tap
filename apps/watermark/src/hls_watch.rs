@@ -19,6 +19,35 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
     Ok(buffer)
 }
 
+/// The most master playlists that lead to one media playlist. Why: a playlist can name itself.
+const MOST_STEPS: usize = 3;
+
+/// Reads the playlist at `address`, and follows a master playlist to its variant with the lowest bandwidth. Gives the
+/// media playlist with its address.
+fn media_of(address: &str, read: impl Fn(&str) -> Result<Vec<u8>, String>) -> Result<(String, hls::Media), String> {
+    let mut address = address.to_string();
+    for _ in 0..=MOST_STEPS {
+        let text = String::from_utf8_lossy(&read(&address)?).into_owned();
+        match hls::variants(&address, &text).into_iter().next() {
+            Some(variant) => address = variant,
+            None => {
+                let media = hls::media(&address, &text);
+                return Ok((address, media));
+            }
+        }
+    }
+    Err(format!("more than {MOST_STEPS} master playlists follow each other"))
+}
+
+/// The seconds until the next read of a playlist: half its target duration. Why: the text of a number can say "nan".
+fn pause(target_duration_seconds: f64) -> f64 {
+    if target_duration_seconds.is_finite() {
+        (target_duration_seconds / 2.0).clamp(1.0, 10.0)
+    } else {
+        10.0
+    }
+}
+
 /// Starts a watch of an HLS stream on its own thread: it reads each new segment for Nielsen ID3 tags.
 /// Why: POST /api/watermark {"hls"} calls it. A URL that is not http:// or https:// gives `Err`.
 pub fn watch_hls(url: &str) -> Result<String, String> {
@@ -35,17 +64,13 @@ pub fn watch_hls(url: &str) -> Result<String, String> {
             let mut seen: HashSet<u64> = HashSet::new();
             let mut segments = 0u64;
             while !stop_flag.load(Ordering::SeqCst) && !wbs_common::shutdown_flag().load(Ordering::SeqCst) {
-                let wait = match get(&playlist).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()) {
+                let wait = match media_of(&playlist, get) {
                     Err(error) => {
                         set(&status, format!("playlist: {error}"));
                         10.0
                     }
-                    Ok(text) => {
-                        if let Some(variant) = hls::variants(&playlist, &text).into_iter().next() {
-                            playlist = variant; // A master playlist: follow its variant with the lowest bandwidth.
-                            continue;
-                        }
-                        let media = hls::media(&playlist, &text);
+                    Ok((address, media)) => {
+                        playlist = address;
                         // A live stream starts at the newest segment. A VOD reads all segments.
                         let skip_to = if seen.is_empty() && !media.ended { media.segments.len().saturating_sub(1) } else { 0 };
                         for (segment_index, segment) in media.segments.iter().enumerate().skip(skip_to) {
@@ -66,7 +91,7 @@ pub fn watch_hls(url: &str) -> Result<String, String> {
                         if media.ended {
                             break;
                         }
-                        (media.target_duration_seconds / 2.0).clamp(1.0, 10.0)
+                        pause(media.target_duration_seconds)
                     }
                 };
                 std::thread::sleep(Duration::from_secs_f64(wait));
@@ -80,6 +105,32 @@ pub fn watch_hls(url: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A master playlist that names itself is an error after a few reads; one that names a media playlist is followed.
+    #[test]
+    fn a_playlist_that_names_itself_ends() {
+        let reads = std::cell::Cell::new(0);
+        let read = |address: &str| {
+            reads.set(reads.get() + 1);
+            assert!(reads.get() < 20, "without end");
+            Ok(match address {
+                "http://host/loop.m3u8" => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nloop.m3u8\n".into(),
+                "http://host/master.m3u8" => "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmedia.m3u8\n".into(),
+                _ => "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\none.ts\n".into(),
+            })
+        };
+        assert!(media_of("http://host/loop.m3u8", read).is_err());
+        let (address, media) = media_of("http://host/master.m3u8", read).unwrap();
+        assert_eq!((address.as_str(), media.segments.len()), ("http://host/media.m3u8", 1));
+    }
+
+    /// A target duration that is no number gives a pause that a thread can sleep.
+    #[test]
+    fn a_pause_is_always_a_number() {
+        for (seconds, wanted) in [(6.0, 3.0), (0.0, 1.0), (1e9, 10.0), (f64::NAN, 10.0), (f64::INFINITY, 10.0)] {
+            assert_eq!(pause(seconds), wanted);
+        }
+    }
 
     /// Checks that a watch needs an http:// or https:// URL.
     #[test]
