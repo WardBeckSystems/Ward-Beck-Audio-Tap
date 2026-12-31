@@ -261,11 +261,26 @@ fn checksums(path: &Path, audio: Option<(u64, u64)>) -> Result<(String, Option<S
     }
 }
 
+/// The schema of the sidecar that SPROCKETS writes beside a take, at the name that the record would have.
+const SPROCKETS_SIDECAR: &str = "wbs-sprockets-sidecar/";
+
+/// Gives what a person can do when the name of the record is taken by the sidecar of a take of SPROCKETS: a take from before the
+/// recorder gave each file a UUID. Why not here: the sidecar is not replaced, and the take is never written to.
+fn advice_for(beside: &Path) -> &'static str {
+    let mut text = String::new();
+    let is_read = File::open(beside).and_then(|file| file.take(1 << 20).read_to_string(&mut text)).is_ok();
+    let schema = serde_json::from_str::<Value>(&text).ok().filter(|_| is_read).and_then(|sidecar| sidecar["schema"].as_str().map(String::from));
+    match schema {
+        Some(schema) if schema.starts_with(SPROCKETS_SIDECAR) => ". It is the sidecar of an older take of SPROCKETS. The import (POST /api/import) copies the take into a store and gives the copy its UUID and its checksum in a record; the take stays as it is",
+        _ => "",
+    }
+}
+
 /// Gives a file with no UUID one, in a new record beside it. The file is only read. A record that is there is never replaced.
 fn make_record(path: &Path) -> Result<Record> {
     let (fail, beside) = (disk_error(path), record_path(path));
     if beside.symlink_metadata().is_ok() {
-        return Err(Error::Refused(format!("{}: there is a file of this name, and it is not the record of this sound", beside.display())));
+        return Err(Error::Refused(format!("{}: there is a file of this name, and it is not the record of this sound{}", beside.display(), advice_for(&beside))));
     }
     let stamp = || path.metadata().map(|metadata| (metadata.len(), metadata.modified().ok())).map_err(&fail);
     let before = stamp()?;
