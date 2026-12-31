@@ -27,6 +27,7 @@ data_types! {
     formats::TechnicalFormat,
     // #179 format: audioFormatExtended (inside the parent element of #178)
     // #180 format: loudness (inside the parent element of #178)
+    loudness::Loudness,
     // #181 dc:source
     // #182 language
     // #183 relation, isVersionOf, hasPart and the other relations
