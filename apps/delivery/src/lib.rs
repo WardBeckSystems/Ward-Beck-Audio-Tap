@@ -15,9 +15,13 @@
 //! 400: a wrong request. `WBS_DELIVERY_FOLDER` is the folder of the packages; without it every delivery is refused.
 //! `WBS_DELIVERY_PROFILES` is a file with other profiles.
 //!
+//! A file of a recording whose beds and objects are declared in the asset catalogue gets that declaration as its `audio_model`
+//! when the request has none, the profile takes one, and it says what each channel of the layout is (audio_models.rs).
+//!
 //! A recording is found by its UUID (Universally Unique Identifier) with `GET /api/sprockets/asset`, and its metadata with
 //! `GET /api/catalogue/ebucore`. Why routes: no plugin uses another one directly.
 
+mod audio_models;
 mod desk;
 mod plugin;
 
