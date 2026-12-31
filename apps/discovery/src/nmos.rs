@@ -185,12 +185,16 @@ fn device(on: &[Wrapped]) -> Value {
     })
 }
 
+/// The most channels of a source that the node lists. Why: an AES67 stream has 64 at the most.
+const MOST_CHANNELS: u32 = 64;
+
 /// Gives the source resource of a wrapped stream (audio, one channel entry for each channel).
 ///
 /// Why: IS-04 needs a source for each flow.
 fn source(wrapped: &Wrapped) -> Value {
     let facts = sdp::facts(&wrapped.sdp);
-    let channel_count = facts.channels.unwrap_or(2);
+    // The count comes from a sender on the network, and the list has one entry for each channel.
+    let channel_count = facts.channels.unwrap_or(2).min(MOST_CHANNELS);
     json!({
         "id": ids(wrapped).0, "version": version(wrapped.nmos_at), "label": wrapped.name, "description": format!("wrapped from {}", wrapped.from),
         "tags": {}, "caps": {}, "device_id": device_id(), "parents": [], "clock_name": "clk0",
@@ -361,11 +365,10 @@ pub fn serving() -> Option<u16> {
                                     .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Methods", "GET, PATCH, OPTIONS").unwrap())
                                     .with_header(tiny_http::Header::from_bytes("Access-Control-Allow-Headers", "Content-Type, Authorization").unwrap())
                             } else if *request.method() == tiny_http::Method::Patch {
-                                let mut body = String::new();
-                                let _ = std::io::Read::read_to_string(request.as_reader(), &mut body);
+                                let body = body_of(request.as_reader());
                                 let peer = request.remote_addr().copied();
                                 let header = |name: &'static str| request.headers().iter().find(|header_entry| header_entry.field.equiv(name)).map(|header_entry| header_entry.value.as_str());
-                                match write(request.url(), &body, peer, header("Authorization"), header("Origin"), header("Host")) {
+                                match body.and_then(|body| write(request.url(), &body, peer, header("Authorization"), header("Origin"), header("Host"))) {
                                     Ok(value) => tiny_http::Response::from_string(value.to_string())
                                         .with_header(tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap()),
                                     Err((code, message)) => error_reply(code, &message),
@@ -399,6 +402,21 @@ pub fn serving() -> Option<u16> {
             }
         }
     })
+}
+
+/// The longest body of a PATCH, in bytes. A `staged` document is some kilobytes (its SDP is the largest part).
+const LONGEST_BODY: u64 = 1 << 20;
+
+/// Reads the body of a PATCH, or gives 413 for one that is longer than LONGEST_BODY.
+///
+/// Why: every machine on the network can send a PATCH, also one with a body that never ends.
+fn body_of(reader: &mut dyn std::io::Read) -> Result<String, (u16, String)> {
+    let mut body = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::Read::take(reader, LONGEST_BODY + 1), &mut body);
+    if body.len() as u64 > LONGEST_BODY {
+        return Err((413, format!("the body is longer than {LONGEST_BODY} bytes")));
+    }
+    String::from_utf8(body).map_err(|_| (400, "the body is not UTF-8 text".into()))
 }
 
 /// Serves a PATCH from the peer `peer`: only a receiver's `staged`, and only in the `full` and `lab` profiles. Each
@@ -498,6 +516,17 @@ mod tests {
         let refused = write("/x-nmos/connection/v1.1/single/receivers/none/staged", "{}", peer, None, None, None);
         wbs_common::guard::set_control_peers(None);
         assert_eq!(refused.unwrap_err(), (403, wbs_common::guard::CONTROL_PEER_REFUSAL.to_string()));
+    }
+
+    /// A body that never ends, or a stream that says it has thousands of millions of channels, takes no more than the limit.
+    #[test]
+    fn what_the_network_sends_has_a_limit() {
+        assert_eq!(body_of(&mut std::io::repeat(b'a')).unwrap_err().0, 413);
+        assert_eq!(body_of(&mut &b"{}"[..]).unwrap(), "{}");
+        let mut wrapped = test_wrapped();
+        assert_eq!(source(&wrapped)["channels"].as_array().unwrap().len(), 8);
+        wrapped.sdp = wrapped.sdp.replace("L24/48000/8", "L24/48000/4000000000");
+        assert_eq!(source(&wrapped)["channels"].as_array().unwrap().len(), 64);
     }
 
     fn test_wrapped() -> Wrapped {
