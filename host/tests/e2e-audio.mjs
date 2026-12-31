@@ -44,7 +44,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, writeSync
 import { createServer, request } from 'node:http';
 import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tapPortEnv } from './test-tap-ports.mjs';
+import { tapPortEnvironment } from './test-tap-ports.mjs';
 
 const commandArguments = process.argv.slice(2);
 
@@ -181,7 +181,7 @@ process.on('SIGINT', () => bail(1));
 const port = await freePort();
 // every control port free (Ember+, NMOS, ST 2138, RPC (Remote Procedure Call), OSC (Open Sound Control), SNMP (Simple
 // Network Management Protocol) and the rest: Tap #69), so the live Tap keeps its own
-const ports = await tapPortEnv();
+const ports = await tapPortEnvironment();
 tap = spawn(tapBinary, ['--no-browser'], {
   env: {
     ...process.env, ...ports, WBS_PORT: String(port), WBS_SHM_BASE: join(temporaryFolder, 'shm'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1',

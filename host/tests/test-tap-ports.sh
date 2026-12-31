@@ -8,7 +8,7 @@
 #      see that file). A port setting is a "WBS_*_PORT", or any "WBS_*" given to a function with "port" in its name
 #      (port_from("WBS_MOS_LOWER", 10540); Tap #87). Name a new one so, or the check does not see it;
 #   2. every script or Rust test that starts a Tap (sets WBS_PORT) uses that list (test-tap-ports.txt /
-#      test-tap-ports.mjs tapPortEnv / test_tap_ports.py tap_port_env), unless it runs the Tap in a network namespace
+#      test-tap-ports.mjs tapPortEnvironment / test_tap_ports.py tap_port_env), unless it runs the Tap in a network namespace
 #      of its own (unshare -n / -rn: no port it opens is the live Tap's).
 # Reads: every *.rs, *.mjs, *.js, *.py, *.sh of the repository (submodules included, target/ and node_modules/ left out).
 # Usage: bash host/tests/test-tap-ports.sh   (exit 1 and what is missing)
@@ -30,7 +30,7 @@ while IFS= read -r launcher; do
   [ -n "$launcher" ] || continue
   launcher_count=$((launcher_count + 1))
   if grep -qE 'unshare' "$launcher"; then continue; fi
-  grep -qE 'test-tap-ports|tapPortEnv|tap_port_env' "$launcher" || { echo "✘ $launcher starts a Tap (WBS_PORT) without the free control ports of $list"; fail=1; }
+  grep -qE 'test-tap-ports|tapPortEnvironment|tap_port_env' "$launcher" || { echo "✘ $launcher starts a Tap (WBS_PORT) without the free control ports of $list"; fail=1; }
 done <<< "$launchers"
 [ "$fail" = 0 ] || exit 1
 echo "✔ $(echo "$want" | wc -w) control port variables in $list; all $launcher_count Tap launchers move them (or run in a namespace of their own)"

@@ -29,7 +29,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tapPortEnv } from './test-tap-ports.mjs';
+import { tapPortEnvironment } from './test-tap-ports.mjs';
 
 const tapBin = process.argv[2] || 'target/release/ward-beck-audio-tap';
 if (!existsSync(tapBin)) { console.error(`no Tap binary at ${tapBin} (cargo build --release)`); process.exit(2); }
@@ -73,7 +73,7 @@ function cleanup() {
 const tapPort = await freePort();
 // every control port free (Ember+, NMOS (Networked Media Open Specifications), ST 2138, RPC, OSC (Open Sound Control),
 // SNMP (Simple Network Management Protocol)…: Tap #69), so the live Tap keeps its own
-const ports = await tapPortEnv();
+const ports = await tapPortEnvironment();
 const rpcPort = Number(ports.WBS_RPC_PORT);
 const tap = spawn(tapBin, ['--no-browser'], {
   env: { ...process.env, ...ports, WBS_PORT: String(tapPort), WBS_SHM_BASE: join(temporaryFolder, 'mxl'), WBS_DRY_RUN: '1', WBS_NO_BROWSER: '1', WBS_PROFILE: 'full',

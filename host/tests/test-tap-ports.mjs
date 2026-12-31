@@ -5,9 +5,9 @@
  * Procedure Call) :9016, OSC (Open Sound Control) :9017, SNMP (Simple Network Management Protocol) UDP (User Datagram
  * Protocol) 161…; Tap #69).
  *
- * Usage:   import { freePort, tapPortEnv } from './test-tap-ports.mjs';
- *          `spawn(tap, arguments, { env: { ...process.env, ...(await tapPortEnv()), WBS_PORT: String(await freePort()) } })`
- *          tapPortEnv({ WBS_RPC_PORT: 12345 }) keeps the ports given and fills in the rest.
+ * Usage:   import { freePort, tapPortEnvironment } from './test-tap-ports.mjs';
+ *          `spawn(tap, arguments, { env: { ...process.env, ...(await tapPortEnvironment()), WBS_PORT: String(await freePort()) } })`
+ *          tapPortEnvironment({ WBS_RPC_PORT: 12345 }) keeps the ports given and fills in the rest.
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -37,7 +37,7 @@ export async function freePort(udp = false) {
 }
 
 /** { WBS_EMBER_PORT: '…', … }: every variable of test-tap-ports.txt on a free port (those in `given` kept). */
-export async function tapPortEnv(given = {}) {
+export async function tapPortEnvironment(given = {}) {
   const environment = {};
   for (const variableName of TAP_PORT_VARIABLES) {
     environment[variableName] = String(given[variableName] ?? await freePort(variableName === 'WBS_SNMP_PORT' || variableName === 'WBS_OSC_PORT'));
