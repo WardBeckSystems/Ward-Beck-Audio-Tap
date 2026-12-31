@@ -265,4 +265,4 @@ fn queue(stream: &mut Stream, channels: usize, samples: &[f32]) {
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod tests;
+pub(crate) mod tests;
