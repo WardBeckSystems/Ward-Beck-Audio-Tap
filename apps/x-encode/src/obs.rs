@@ -13,7 +13,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tungstenite::Message;
 
 /// Gives the authentication string of obs-websocket v5 for `password`, `salt` and `challenge`.
@@ -23,9 +23,18 @@ pub fn authentication(password: &str, salt: &str, challenge: &str) -> String {
     base64_engine.encode(Sha256::digest(format!("{secret}{challenge}").as_bytes()))
 }
 
+/// The longest time of one session. Why: the read timeout starts again with each message, also with a ping.
+const LONGEST_SESSION: Duration = Duration::from_secs(5);
+
 /// Runs `requests` (type, data) in one session at `url` and gives each one's responseData, in order.
 /// Errors: OBS not there, a refused identify (a wrong password), or the first request that fails, in words.
 pub fn session(url: &str, password: &str, requests: &[(&str, Value)]) -> Result<Vec<Value>, String> {
+    session_within(url, password, requests, LONGEST_SESSION)
+}
+
+/// `session`, with its longest time. Why: a test uses a short one.
+fn session_within(url: &str, password: &str, requests: &[(&str, Value)], longest: Duration) -> Result<Vec<Value>, String> {
+    let deadline = Instant::now() + longest;
     let host_and_port = url.trim_start_matches("ws://").split('/').next().unwrap_or("");
     let address = host_and_port.to_socket_addrs().map_err(|error| format!("OBS {url}: {error}"))?.next().ok_or_else(|| format!("OBS {url}: no address"))?;
     let stream = TcpStream::connect_timeout(&address, Duration::from_millis(400)).map_err(|error| format!("OBS {url} not reachable: {error}"))?;
@@ -34,6 +43,9 @@ pub fn session(url: &str, password: &str, requests: &[(&str, Value)]) -> Result<
     let (mut websocket, _) = tungstenite::client(url, stream).map_err(|error| format!("OBS {url}: {error}"))?;
     let read = |websocket: &mut tungstenite::WebSocket<TcpStream>| -> Result<Value, String> {
         loop {
+            if Instant::now() > deadline {
+                return Err("OBS: no answer in time".into());
+            }
             match websocket.read().map_err(|error| format!("OBS: {error}"))? {
                 Message::Text(text) => return serde_json::from_str(text.as_str()).map_err(|error| format!("OBS: {error}")),
                 Message::Close(frame) => return Err(format!("OBS closed: {}", frame.map(|frame| frame.reason.to_string()).unwrap_or_default())),
@@ -141,5 +153,29 @@ pub mod mock {
             }
         });
         (url, seen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program that only sends pings does not hold the session longer than its time.
+    #[test]
+    fn pings_do_not_hold_a_session() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let mut websocket = tungstenite::accept(listener.accept().unwrap().0).unwrap();
+            for _ in 0..100 {
+                if websocket.send(Message::Ping(Vec::new().into())).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        assert!(session_within(&url, "", &[], Duration::from_millis(300)).unwrap_err().contains("in time"));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

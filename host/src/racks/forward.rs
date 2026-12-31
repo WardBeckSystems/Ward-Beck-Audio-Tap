@@ -217,7 +217,9 @@ fn after_post(path: &str, client: &str, body: &[u8]) {
         });
         sender
     });
-    let _ = sender.try_send((path.to_string(), client.to_string(), body.to_vec()));
+    // only the profile needs its body: the others would wait in memory for nothing
+    let body = if path == "/api/profile" { body.to_vec() } else { Vec::new() };
+    let _ = sender.try_send((path.to_string(), client.to_string(), body));
 }
 
 /// Moves a page's stream (SSE (Server-Sent Events), WebSocket) to its own thread and joins it to the rack `rack`.

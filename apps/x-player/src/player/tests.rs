@@ -106,3 +106,17 @@ fn the_path_follows_the_file_on_air() {
     player.tick(DECK, 100);
     assert!(origin(&player).contains("media file: b.mp4"));
 }
+
+#[test]
+fn many_cues_open_one_file_at_a_time_and_then_the_last_one() {
+    let order = |generation: u64| Order { generation, file: format!("{generation}.mp4"), format: FORMATS[0] };
+    let mut desk = Desk::default();
+    assert!(desk.order(order(1)), "the first one starts the thread");
+    assert_eq!(desk.next().map(|order| order.generation), Some(1));
+    // while the first file opens
+    let started = (2..100).filter(|generation| desk.order(order(*generation))).count();
+    assert_eq!(started, 0, "no more threads");
+    assert_eq!(desk.next().map(|order| order.generation), Some(99));
+    assert!(desk.next().is_none(), "the thread ends");
+    assert!(desk.order(order(100)), "and the next cue starts one");
+}

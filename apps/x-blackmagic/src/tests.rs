@@ -134,3 +134,17 @@ fn a_stand_in_recorder_is_read_and_driven() {
     tally_is("blackmagic/3/transport", json!(""));
     set(json!({"device": 3, "remove": true})).unwrap();
 }
+
+#[test]
+fn a_device_with_ever_new_inputs_cannot_fill_the_store() {
+    let mut written = HashMap::new();
+    let say = |written: &mut HashMap<String, Value>, first: usize, count: usize| changes(written, (first..first + count).map(|number| (format!("input/{number}"), ("NAME".to_string(), json!(true)))).collect());
+    assert_eq!(say(&mut written, 0, 1000).len(), 1000);
+    assert_eq!(say(&mut written, 0, 1000).len(), 0, "nothing changed");
+    assert_eq!(say(&mut written, 500, 1000).len(), 1000, "500 new ones, and 500 that go out");
+    for round in 1..20 {
+        say(&mut written, round * 1000, 1000);
+    }
+    assert_eq!(written.len(), MOST_PATHS);
+    assert_eq!(say(&mut written, 0, 1).iter().filter(|(path, _, value)| path == "input/0" && *value == true).count(), 1, "a known one still changes");
+}

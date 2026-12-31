@@ -219,21 +219,38 @@ fn unsupported(method: &str) -> Reply {
     Reply::Raw(501, vec![("Content-Type".into(), "text/html;charset=utf-8".into()), ("Connection".into(), "close".into())], body)
 }
 
+/// Tells if `refuse_peer` lets the caller of a request go on: a process of this Tap, this machine, or the token.
+///
+/// Why: the server asks it before it reads the body (server.rs `read_request`).
+pub(crate) fn known_caller(request: &Request) -> bool {
+    let peer = request.remote.map(|address| address.ip());
+    let policy = wbs_common::guard::policy();
+    crate::racks::trusted(request)
+        || (!wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), policy) && wbs_common::guard::peer_allowed(peer, request.header("Authorization"), policy))
+}
+
+/// Answers 403 to a GET that a page of another site sends to set a rack (crate::rack_link). None: the caller can go on.
+fn refuse_rack_link(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
+    if !crate::rack_link::comes_from_another_site(request, path) {
+        return None;
+    }
+    let peer = request.remote.map(|address| address.ip().to_string()).unwrap_or_default();
+    wbs_common::guard::log_refusal("a page of another site, which cannot set a rack with a link", &request.method, path, &peer);
+    Some(send(connection, request, Reply::Empty(403)))
+}
+
 /// Answers a caller that is not on this machine and names it by a loopback name (403), or gives no token (wbs_common::guard::peer_allowed): 401, and the
 /// browser then asks for the token. None: the caller can go on. The racks call the supervisor with their own secret,
 /// from the bind address. A preflight carries no token by design; it gets an empty 204 and does nothing else.
+/// A known caller is refused only for a rack link of another site (`refuse_rack_link`).
 ///
 /// Why: the Tap port and the panel ports listen on WBS_BIND (security audit 2026-12-24, H7).
 pub(crate) fn refuse_peer(connection: &mut Connection, request: &Request, path: &str) -> Option<Next> {
+    if known_caller(request) {
+        return refuse_rack_link(connection, request, path);
+    }
     let peer = request.remote.map(|address| address.ip());
-    if crate::racks::trusted(request) {
-        return None;
-    }
-    let borrowed = wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), wbs_common::guard::policy());
-    if !borrowed && wbs_common::guard::peer_allowed(peer, request.header("Authorization"), wbs_common::guard::policy()) {
-        return None;
-    }
-    if borrowed {
+    if wbs_common::guard::borrowed_loopback_name(peer, request.header("Host"), wbs_common::guard::policy()) {
         wbs_common::guard::log_refusal(&format!("host {} from another machine", request.header("Host").unwrap_or("")), &request.method, path, &peer.map(|address| address.to_string()).unwrap_or_default());
         return Some(send(connection, request, Reply::Empty(403)));
     }
@@ -276,7 +293,6 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
     let origin = sent_origin.clone().unwrap_or_default();
     // The supervisor already logged and guarded a request that it forwards to a rack.
     if !rack {
-        wbs_log::client_request(&ip, &origin, &method, &path);
         // Only Ward-Beck pages, scripts on this machine, and the names of this machine (crate::guard).
         let host = request.header("Host").map(str::to_string);
         match wbs_common::guard::check(&method, sent_origin.as_deref(), host.as_deref(), wbs_common::guard::policy()) {
@@ -290,6 +306,8 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
         if let Some(next) = refuse_peer(connection, &request, &path) {
             return next;
         }
+        // After the guard: a caller that is refused must not fill the table of the clients.
+        wbs_log::client_request(&ip, &origin, &method, &path);
     }
     // Who runs here, for a second start of the Tap on this port (crate::instance): from this computer, not from a page.
     // It is no want: it must not wake the audio.
@@ -384,10 +402,9 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             }
         }
         "POST" => {
-            // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2) or update the site (Tap #16).
-            if LOOPBACK_POSTS.contains(&path.as_str()) && !is_loopback(request.remote.map(|address| address.ip())) {
-                wbs_log::warn("http", &format!("POST {path} from {ip} refused: only from this machine"));
-                return send(connection, &request, wbs_plugin::reply::json_error(403, "only this machine can do this"));
+            if let Some(why) = refused_post(&request, &path, rack) {
+                wbs_log::warn("http", &format!("POST {path} from {ip} refused: {why}"));
+                return send(connection, &request, wbs_plugin::reply::json_error(403, why));
             }
             // A destructive request of a hosted page waits for a person (crate::confirm). The supervisor holds it.
             if let Some(origin) = sent_origin.as_deref().filter(|origin| !rack && !confirm::page_of_this_computer(origin)) {
@@ -414,6 +431,16 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             send(connection, &request, Reply::Empty(500))
         }
     }
+}
+
+/// Gives why this caller may not send this POST, or None.
+fn refused_post(request: &Request, path: &str, rack: bool) -> Option<&'static str> {
+    // Only this machine can change the profile (docs/INSTALL-PROFILES.md §2) or update the site (Tap #16).
+    if LOOPBACK_POSTS.contains(&path) && !is_loopback(request.remote.map(|address| address.ip())) {
+        return Some("only this machine can do this");
+    }
+    let itself = !rack && confirm::sent_by_the_tap(request) && confirm::description_of(path, &request.body).is_some();
+    itself.then_some("an application of the Tap may not do this")
 }
 
 /// Runs a POST that may run now: the host's own routes, else the plugin (or the rack) that owns the path. A confirmed
@@ -485,7 +512,7 @@ fn run_post(request: &mut Request, path: &str, query: &str) -> RouteResult {
         Ok(body) if wbs_plugin::quiet_post(path, &body) => do_post(path, &body, request),
         Ok(body) => {
             // Each POST changes something. The Tap always logs it, with the caller.
-            wbs_log::information("http", &format!("POST {path} from {ip} {origin} {}", body.chars().take(160).collect::<String>()));
+            wbs_log::information("http", &format!("POST {path} from {ip} {origin} {}", for_the_log(&body)));
             do_post(path, &body, request)
         }
         Err(read_error) => Err(read_error),
@@ -703,9 +730,41 @@ fn client_of(request: &Request) -> String {
     }
 }
 
+/// Gives the start of the body of a POST for the log, with no password in it.
+///
+/// Why: every caller of the Tap can read the log, and it goes into the diagnostics file that a user sends to somebody.
+fn for_the_log(body: &str) -> String {
+    // a body too large to read again is a file or a picture, not a setting
+    if body.len() > 65_536 {
+        return format!("({} bytes)", body.len());
+    }
+    match serde_json::from_str::<serde_json::Value>(body) {
+        Ok(mut value) => {
+            crate::journal::redact(&mut value);
+            value.to_string().chars().take(160).collect()
+        }
+        Err(_) => format!("({} bytes, not JSON)", body.len()),
+    }
+}
+
+#[cfg(test)]
+mod callers_tests;
+
+#[cfg(test)]
+mod confirm_page_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_log_shows_no_password() {
+        let line = for_the_log(r#"{"camera": 1, "password": "hunter2", "deep": [{"path": "x/stream_token", "value": "abc123"}], "url": "http://desk:letmein@radio.example/live"}"#);
+        assert!(line.contains("\"camera\":1") && line.contains("radio.example/live"), "{line}");
+        assert!(!["hunter2", "abc123", "letmein", "desk"].iter().any(|secret| line.contains(secret)), "{line}");
+        assert_eq!(for_the_log("password=hunter2"), "(16 bytes, not JSON)");
+        assert_eq!(for_the_log(&"x".repeat(70_000)), "(70000 bytes)");
+    }
 
     #[test]
     fn tap_page_at_tap() {
@@ -759,36 +818,6 @@ mod tests {
             let (headers, body) = run(&request_of(accept_encoding), content_type, original);
             assert!(!headers.iter().any(|(key, _)| key == "Content-Encoding") && body == original, "{accept_encoding:?} {content_type}");
         }
-    }
-
-    /// The status line that the Tap port answers to a GET of /api/instance from `peer`, with `host` as its Host.
-    fn status_of(peer: &str, host: &str) -> String {
-        use std::io::Read;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut connection = Connection::new(listener.accept().unwrap().0);
-        let request = Request {
-            method: "GET".into(),
-            url: "/api/instance".into(),
-            http11: true,
-            headers: vec![("Host".to_string(), host.to_string())],
-            remote: Some(std::net::SocketAddr::new(peer.parse().unwrap(), 50000)),
-            body: Vec::new(),
-            body_error: None,
-        };
-        handle(&mut connection, request, None);
-        drop(connection);
-        let mut answer = String::new();
-        client.read_to_string(&mut answer).unwrap();
-        answer.lines().next().unwrap_or("").to_string()
-    }
-
-    /// Another machine that names itself local is refused; this machine is answered (security audit 2026-12-24, H7).
-    #[test]
-    fn a_loopback_host_from_another_machine_is_refused() {
-        assert_eq!(status_of("192.0.2.7", "127.0.0.1:8467"), "HTTP/1.1 403 Forbidden");
-        assert_eq!(status_of("127.0.0.1", "127.0.0.1:8467"), "HTTP/1.1 200 OK");
-        assert!(LOOPBACK_POSTS.contains(&"/api/abandon"));
     }
 
     #[test]

@@ -32,7 +32,8 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   The asking page reads `GET /api/confirm/<identifier>`: `{"state": "waiting" | "running" | "refused" | "done",
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
   call `/api/profile`, `/api/site/update`, `/api/companions` or `/api/settings`, and its `POST` path has no query or
-  spaces. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
+  spaces. Ember+, IS-12 and ST 2138 do not offer these four as commands, and a request that an application of the
+  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
   it. A restore of a console file from another computer is confirmed on the Tap's computer too. The limit of this control: a page of this
   computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
@@ -339,7 +340,8 @@ is that of the audio file being written when the journal opens. One JSON (JavaSc
 Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in the
 Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The lines stand in the order in which they were
 written: sort by `tai`. The value of a field named like a password, a token or a secret is not written, nor are the
-`digits` of `/api/telephone`; a dialled number (`dial`) is written.
+`digits` of `/api/telephone`; a dialled number (`dial`) is written. An address loses its user name,
+its password and the keys and tokens of its query.
 
 | Route | Method | Gives |
 |---|---|---|
@@ -547,7 +549,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 | `/api/processes/upgrade` | POST | Replaces the processes one at a time. |
 | `/api/ports` | GET | Each row of the port table and the sockets open for it now ([PORT-DISCOVERY.md](PORT-DISCOVERY.md)). |
 | `/api/profile` | GET, POST | Install profile and TEST MODE. |
-| `/api/settings` | GET, POST | All saved settings (`apps/setup`). |
+| `/api/settings` | GET, POST | All saved settings (`apps/setup`), without the passwords, communities, tokens and logins; a `POST` keeps those that this Tap has for the same place. |
 | `/api/stream/flow?id=` | GET | SSE (Server-Sent Events) stream of the routes that you want. |
 | `/api/stream/want` | POST | `{"id", "want": ["/api/faders"]}`. |
 | `/api/stream/meters` | GET | SSE stream of meters. |

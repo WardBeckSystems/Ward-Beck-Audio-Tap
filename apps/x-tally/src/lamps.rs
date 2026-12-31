@@ -202,11 +202,7 @@ fn saved(lamps: &Lamps) -> Value {
 
 /// Writes the file, readable by this user alone: it holds the broker's password.
 fn save(text: &str) {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    if options.open(path()).and_then(|mut file| file.write_all(text.as_bytes())).is_err() {
+    if wbs_common::guard::write_private(&path(), text).is_err() {
         wbs_log::warn("tally", "tally_lamps.json could not be written");
     }
 }

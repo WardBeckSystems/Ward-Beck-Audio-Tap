@@ -8,6 +8,9 @@ use crate::Counters;
 
 /// The largest unit that is collected, in bytes. Why: a stream that never starts a new unit must not fill the memory.
 const LARGEST_UNIT: usize = 4 << 20;
+/// The most data of all units together that is collected, in bytes. Why: a stream can announce thousands of audio
+/// streams, and each may stop just below `LARGEST_UNIT`.
+pub(crate) const MOST_COLLECTED: usize = 64 << 20;
 
 /// One access unit of an audio stream: the payload of one PES packet (one or more coded frames).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,16 +28,26 @@ pub struct AccessUnit {
 #[derive(Default)]
 pub(crate) struct Units {
     partial: BTreeMap<u16, Vec<u8>>,
+    /// The bytes in `partial`.
+    collected: usize,
 }
 
 impl Units {
     pub(crate) fn retain(&mut self, keep: impl Fn(u16) -> bool) {
         self.partial.retain(|packet_identifier, _| keep(*packet_identifier));
+        self.collected = self.partial.values().map(Vec::len).sum();
+    }
+
+    /// Takes the unit in progress out.
+    fn take(&mut self, packet_identifier: u16) -> Option<Vec<u8>> {
+        let bytes = self.partial.remove(&packet_identifier)?;
+        self.collected -= bytes.len();
+        Some(bytes)
     }
 
     /// Throws away the unit in progress after a lost or unreadable packet.
     pub(crate) fn discard(&mut self, packet_identifier: u16, counters: &mut Counters) {
-        if self.partial.remove(&packet_identifier).is_some() {
+        if self.take(packet_identifier).is_some() {
             counters.damaged_units += 1;
         }
     }
@@ -42,7 +55,7 @@ impl Units {
     /// Reads the payload of one packet.
     pub(crate) fn read(&mut self, packet_identifier: u16, unit_start: bool, payload: &[u8], complete: &mut Vec<AccessUnit>, counters: &mut Counters) {
         if unit_start {
-            if let Some(bytes) = self.partial.remove(&packet_identifier) {
+            if let Some(bytes) = self.take(packet_identifier) {
                 close(packet_identifier, &bytes, complete, counters);
             }
             self.partial.insert(packet_identifier, Vec::new());
@@ -50,9 +63,10 @@ impl Units {
         // With no start seen (joined in the middle, or after a loss) the data waits for the next start.
         let Some(bytes) = self.partial.get_mut(&packet_identifier) else { return };
         bytes.extend_from_slice(payload);
+        self.collected += payload.len();
         let whole = declared_length(bytes).is_some_and(|length| bytes.len() >= length);
-        if whole || bytes.len() > LARGEST_UNIT {
-            if let Some(bytes) = self.partial.remove(&packet_identifier) {
+        if whole || bytes.len() > LARGEST_UNIT || self.collected > MOST_COLLECTED {
+            if let Some(bytes) = self.take(packet_identifier) {
                 if whole {
                     close(packet_identifier, &bytes, complete, counters);
                 } else {
@@ -64,6 +78,7 @@ impl Units {
 
     /// Ends every unit at the end of the stream.
     pub(crate) fn finish(&mut self, complete: &mut Vec<AccessUnit>, counters: &mut Counters) {
+        self.collected = 0;
         for (packet_identifier, bytes) in std::mem::take(&mut self.partial) {
             close(packet_identifier, &bytes, complete, counters);
         }

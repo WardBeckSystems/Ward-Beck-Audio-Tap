@@ -203,3 +203,54 @@ fn any_bytes_are_safe() {
         tables.read(0x20, true, &noise, &mut counters);
     }
 }
+
+/// Gives a table that names `count` programmes, over as many sections as it takes, all with their map on 0x1000.
+fn association_of(count: u16) -> Vec<u8> {
+    let numbers: Vec<u16> = (1..=count).collect();
+    let mut stream = Vec::new();
+    for (section_number, part) in numbers.chunks(200).enumerate() {
+        let entries: Vec<u8> = part.iter().flat_map(|number| [(number >> 8) as u8, *number as u8, 0xf0, 0x00]).collect();
+        let mut section = section(0, 1, &entries);
+        section[6] = section_number as u8;
+        section.truncate(section.len() - 4);
+        section.extend(checksum(&section).to_be_bytes());
+        // Each section starts its counter where the one before it stopped, or the break would throw it away.
+        let packets_before = stream.len() / PACKET_SIZE;
+        let mut packets = section_packets(0, &section);
+        for (number, packet) in packets.chunks_mut(PACKET_SIZE).enumerate() {
+            packet[3] = (packet[3] & 0xf0) | ((packets_before + number) & 0x0f) as u8;
+        }
+        stream.extend(packets);
+    }
+    stream
+}
+
+#[test]
+fn the_tables_keep_a_limited_number_of_programmes_and_streams() {
+    let mut demultiplexer = Demultiplexer::new();
+    demultiplexer.push(&association_of(1000));
+    assert_eq!(demultiplexer.programs().len(), tables::MOST_PROGRAMS);
+    let mut map = vec![0xe1, 0x00, 0xf0, 0x00];
+    for number in 0..200u8 {
+        map.extend([0x0f, 0xe2, number, 0xf0, 0x00]);
+    }
+    demultiplexer.push(&section_packets(0x1000, &section(2, 1, &map)));
+    assert_eq!(demultiplexer.programs()[0].streams.len(), tables::MOST_STREAMS_OF_A_PROGRAM);
+}
+
+#[test]
+fn all_units_together_have_a_limit() {
+    let mut units = units::Units::default();
+    let (mut complete, mut counters) = (Vec::new(), Counters::default());
+    // The length field is 0: each unit goes on until its next start. Forty of them, three mebibytes each.
+    let part = vec![0; 1 << 20];
+    for packet_identifier in 0..40 {
+        units.read(packet_identifier, true, &[0, 0, 1, 0xc0, 0, 0, 0x80, 0, 0], &mut complete, &mut counters);
+        (0..3).for_each(|_| units.read(packet_identifier, false, &part, &mut complete, &mut counters));
+    }
+    units.finish(&mut complete, &mut counters);
+    let collected: usize = complete.iter().map(|unit| unit.data.len()).sum();
+    assert!(collected <= units::MOST_COLLECTED, "{collected} bytes");
+    assert!(complete.len() >= 20, "the first units stay whole");
+    assert_eq!(complete.len() + counters.damaged_units as usize, 40);
+}

@@ -87,6 +87,12 @@ pub fn parse_sntp(packet: &[u8], send_time: f64, receive_time: f64) -> Option<Va
     }))
 }
 
+/// Tells if `packet` answers `query`: its origin time is the transmit time of the query. Why: anybody can send a packet
+/// with the address of the server, but not with the time that only the server was told.
+fn answers(query: &[u8; 48], packet: &[u8]) -> bool {
+    packet.get(24..32) == Some(&query[40..48])
+}
+
 /// Sends one SNTP query to `name` (UDP (User Datagram Protocol) port 123). Gives the answer, or a `state` that tells what went wrong.
 ///
 /// Why: `probes_loop` uses it for each server. The read times out after `COMMAND_TIMEOUT` (2 seconds).
@@ -108,14 +114,17 @@ pub fn probe(name: &str) -> Value {
     let ntp_time = send_time + NTP_EPOCH;
     query[40..44].copy_from_slice(&(ntp_time as u32).to_be_bytes());
     query[44..48].copy_from_slice(&(((ntp_time.fract()) * 4_294_967_296.0) as u32).to_be_bytes());
-    if socket.send_to(&query, address).is_err() {
+    // Connected: only the server that was asked can answer.
+    if socket.connect(address).and_then(|()| socket.send(&query)).is_err() {
         return json!({"state": "unreachable", "address": address.ip().to_string()});
     }
     let mut answer_bytes = [0u8; 68];
-    match socket.recv_from(&mut answer_bytes) {
-        Ok((length, _)) => {
+    match socket.recv(&mut answer_bytes) {
+        Ok(length) => {
             let receive_time = wbs_common::now_seconds();
-            let mut answer = parse_sntp(&answer_bytes[..length], send_time, receive_time).unwrap_or_else(|| json!({"state": "bad answer"}));
+            let packet = &answer_bytes[..length];
+            let parsed = if answers(&query, packet) { parse_sntp(packet, send_time, receive_time) } else { None };
+            let mut answer = parsed.unwrap_or_else(|| json!({"state": "bad answer"}));
             answer["address"] = json!(address.ip().to_string());
             answer["t"] = json!(receive_time);
             answer
@@ -145,5 +154,21 @@ pub fn probes_loop() {
             PROBES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get_or_insert_with(Map::new).insert(name, answer);
         }
         std::thread::sleep(PROBE_EVERY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_answer_to_the_query_is_taken() {
+        let mut query = [0u8; 48];
+        query[40..48].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let mut packet = [0u8; 48];
+        assert!(!answers(&query, &packet));
+        packet[24..32].copy_from_slice(&query[40..48]);
+        assert!(answers(&query, &packet));
+        assert!(!answers(&query, &packet[..30]));
     }
 }

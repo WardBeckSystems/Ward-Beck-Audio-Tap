@@ -168,6 +168,22 @@ pub fn diagnosis(group: &str, port: i64, interface: &str, base_rate: f64, rate: 
 }
 
 /// The aoip and GStreamer sources of a point.
+/// The sample rates that a receiver takes, in hertz.
+const RATES: std::ops::RangeInclusive<i64> = 8_000..=384_000;
+
+/// Gives the sample rate and the frames of one packet, from the rate and the packet time (milliseconds) of the SDP
+/// (Session Description Protocol) text. An error says that the rate is not one of an audio stream.
+///
+/// Why: any machine on the network can announce a stream. The receiver makes a ring of 10 seconds from the rate, and a
+/// receiver that was on starts again with the Tap: a rate of thousands of millions ended the Tap at each start.
+fn timing(sample_rate: i64, packet_milliseconds: f64) -> Result<(u32, usize), PointError> {
+    if !RATES.contains(&sample_rate) {
+        return Err(PointError::new(format!("a sample rate of {sample_rate} Hz is not received ({} to {} Hz only)", RATES.start(), RATES.end())));
+    }
+    let packet_frames = (sample_rate as f64 * packet_milliseconds.clamp(0.0, 1000.0) / 1000.0).round_ties_even();
+    Ok((sample_rate as u32, (packet_frames as usize).max(1)))
+}
+
 impl TestPoint {
     /// Finds the SDP of the point: a stream typed by hand, a SAP session (id or name), or the first stream of a device.
     ///
@@ -232,12 +248,12 @@ impl TestPoint {
             if wbs_values::is_switched_on(value) { Ok(wbs_values::whole_number_of(value)?) } else { Ok(default) }
         };
         let channels = integer_or("channels", 2)?.clamp(i64::MIN, MAXIMUM_CHANNELS as i64).max(1) as usize;
-        let sample_rate = integer_or("sample_rate", 48000)? as u32;
         let group = wbs_values::text_of(get("multicast_ip"));
         let port = wbs_values::whole_number_of(get("port"))?;
         let ptime_value = get("ptime");
         let ptime = if wbs_values::is_switched_on(ptime_value) { ptime_value.as_f64().unwrap_or(1.0) } else { 1.0 };
         let ptime_text = if wbs_values::is_switched_on(ptime_value) { wbs_values::text_of(ptime_value) } else { "1.0".into() };
+        let (sample_rate, packet_frames) = timing(integer_or("sample_rate", 48000)?, ptime)?;
         let source = format!(
             "{} \u{b7} {}:{} \u{b7} {}ch {} @ {}k \u{b7} ptime {} ms",
             wbs_values::text_of(get("session_name")),
@@ -248,7 +264,6 @@ impl TestPoint {
             sample_rate as f64 / 1000.0,
             ptime_text
         );
-        let packet_frames = ((sample_rate as f64 * ptime / 1000.0).round_ties_even() as i64).max(1) as usize;
         {
             let mut state = lock(&self.state);
             state.channels = channels;
@@ -422,4 +437,22 @@ impl TestPoint {
         state.fix = fix;
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stream with a rate that no audio has is refused before a ring is made for it, and a packet is one second long at
+    /// the most.
+    #[test]
+    fn an_announced_rate_has_limits() {
+        assert_eq!(timing(48_000, 1.0).ok(), Some((48_000, 48)));
+        assert_eq!(timing(44_100, 0.125).ok(), Some((44_100, 6)));
+        assert_eq!(timing(48_000, 1e300).ok(), Some((48_000, 48_000)));
+        assert_eq!(timing(48_000, -5.0).ok(), Some((48_000, 1)));
+        for rate in [-1, 0, 1, 100, 4_000_000_000, (1 << 32) + 48_000] {
+            assert!(timing(rate, 1.0).is_err(), "{rate}");
+        }
+    }
 }

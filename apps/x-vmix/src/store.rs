@@ -78,6 +78,12 @@ fn earlier_identifier(number: usize) -> String {
     }
 }
 
+/// Gives a saved source number, or `default` for one that the mixer does not have. Why: a recall of the preset uses the
+/// number as a place in the list of the sources.
+fn source_of(saved: &Value, default: usize) -> usize {
+    saved.as_u64().and_then(|number| usize::try_from(number).ok()).filter(|number| *number <= crate::engine::SOURCES).unwrap_or(default)
+}
+
 /// Reads what one M/E keeps into the delegated M/E.
 fn bank_from(mixer: &mut Vmix, value: &Value) {
     let transition = &value["trans"];
@@ -99,8 +105,8 @@ fn bank_from(mixer: &mut Vmix, value: &Value) {
                 keyers
             });
             *preset = Some(Preset {
-                program_source: stored["pgm"].as_u64().unwrap_or(1) as usize, preview_source: stored["pvw"].as_u64().unwrap_or(2) as usize,
-                kind: stored["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix), rate: stored["rate"].as_u64().unwrap_or(25) as u32, keys, chroma,
+                program_source: source_of(&stored["pgm"], 1), preview_source: source_of(&stored["pvw"], 2),
+                kind: stored["kind"].as_str().and_then(Kind::parse).unwrap_or(Kind::Mix), rate: stored["rate"].as_u64().unwrap_or(25).clamp(1, 999) as u32, keys, chroma,
             });
         }
     }
@@ -183,6 +189,18 @@ mod tests {
         let (mixer, ..) = super::from_json(&json!({"sources": sources}));
         let identifier = |number: usize| mixer.sources[number - 1].id.clone();
         assert_eq!([identifier(1), identifier(3), identifier(25), identifier(27), identifier(28)], ["cam-1", "cam-jib", "clip-1", "clip-3", "clip-4"]);
+    }
+
+    /// A preset of a damaged file, with sources that are not there, is recalled without a panic.
+    #[test]
+    fn a_preset_with_a_source_that_is_not_there() {
+        let saved = json!({"presets": [{"pgm": 999, "pvw": u64::MAX, "rate": 0}]});
+        let mut mixer = crate::engine::Vmix::default();
+        super::bank_from(&mut mixer, &saved);
+        let preset = mixer.presets[0].clone().unwrap();
+        assert_eq!((preset.program_source, preset.preview_source, preset.rate), (1, 2, 1));
+        mixer.apply(json!({"preset": 1}).as_object().unwrap()).unwrap();
+        mixer.shares();
     }
 
     /// What is saved comes back the same.

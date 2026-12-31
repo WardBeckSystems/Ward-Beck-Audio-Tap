@@ -26,7 +26,7 @@
 //!                     {output, destination (0: removed), address?, screen?, receiver?, show?} | {stale_seconds}
 //! ```
 
-use crate::display::{key_of, key_text, Content, Key, Table, FOLLOWED, HAND};
+use crate::display::{key_of, key_text, Content, Key, Table, DISPLAYS, FOLLOWED, HAND};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Write as _};
@@ -45,6 +45,9 @@ const ROUTE: &str = "/api/tally/tsl";
 const MODULE: &str = "xtally";
 /// How long a listener waits before it looks whether it was turned off.
 const LISTEN_WAIT: Duration = Duration::from_millis(200);
+/// How long a TCP connection can say nothing before it gives its place to a new one. Why: a sender can be silent while
+/// nothing changes, so it is closed only when all the places are taken and another one asks.
+const SILENT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 /// How long a TEST shows.
 const TEST_TIME: Duration = Duration::from_secs(3);
 
@@ -254,7 +257,13 @@ fn apply(control: &mut Control, body: &Map<String, Value>, now: Instant) -> Resu
         if let Some(preview_from) = text_in(body, "preview_from")? { binding.preview_from = preview_from; }
         if binding.program_from.is_empty() && binding.preview_from.is_empty() { control.table.release(key, FOLLOWED); }
         if by_hand { control.table.report(key, HAND, 255, content, now, stale_after); }
-        if binding == Binding::default() { control.bindings.remove(&key); } else { control.bindings.insert(key, binding); }
+        if binding == Binding::default() {
+            control.bindings.remove(&key);
+        } else if control.bindings.len() >= DISPLAYS && !control.bindings.contains_key(&key) {
+            return Err(format!("{DISPLAYS} displays have a picture or follow a tally: forget one first"));
+        } else {
+            control.bindings.insert(key, binding);
+        }
         return Ok(None);
     }
     if let Some(seconds) = number_in(body, "stale_seconds", 1, 3600)? {
@@ -272,7 +281,16 @@ fn take(control: &mut Control, place: usize, packet: &[u8], now: Instant) {
     }
     control.listening[place].packets += 1;
     let (priority, screen, stale_after) = (control.inputs[place].priority, control.inputs[place].screen, control.stale_after());
-    for display in found {
+    // The last "every display" of each screen in this packet. Why: it covers the ones before it, and each one is a write
+    // of every display.
+    let mut every: HashMap<u16, usize> = HashMap::new();
+    for (position, display) in found.iter().enumerate().filter(|(_, display)| display.index == u16::MAX) {
+        every.insert(screen.unwrap_or(display.screen), position);
+    }
+    for (position, display) in found.into_iter().enumerate() {
+        if display.index == u16::MAX && every.get(&screen.unwrap_or(display.screen)) != Some(&position) {
+            continue;
+        }
         // index 0xFFFF means every display
         let keys = if display.index == u16::MAX { control.table.keys().into_iter().filter(|key| key.0 == screen.unwrap_or(display.screen)).collect() } else { vec![(screen.unwrap_or(display.screen), display.index)] };
         let content = Content { left: display.left, middle: display.middle, right: display.right, brightness: display.brightness, text: display.text };
@@ -346,17 +364,20 @@ fn open_tcp(place: usize, generation: u64, input: &Input) -> Result<u16, String>
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     wbs_plugin::spawn_named("tally-tsl-in", move || {
         let open_connections = Arc::new(AtomicUsize::new(0));
+        // 1 when a connection was refused: one silent connection then closes
+        let refused = Arc::new(AtomicUsize::new(0));
         while wanted(place, generation) {
             match listener.accept() {
                 Ok((connection, _)) if open_connections.load(Ordering::Acquire) < CONNECTIONS => {
                     open_connections.fetch_add(1, Ordering::AcqRel);
-                    let open_connections = open_connections.clone();
+                    let (open_connections, refused) = (open_connections.clone(), refused.clone());
                     wbs_plugin::spawn_named("tally-tsl-connection", move || {
-                        read_connection(place, generation, connection);
+                        read_connection(place, generation, connection, &refused);
                         open_connections.fetch_sub(1, Ordering::AcqRel);
                     });
                 }
-                Ok(_) => {}
+                // all the places are taken: the next silent connection closes, and the sender comes again
+                Ok(_) => refused.store(1, Ordering::Release),
                 Err(_) => std::thread::sleep(Duration::from_millis(50)),
             }
             let mut control = lock();
@@ -368,14 +389,19 @@ fn open_tcp(place: usize, generation: u64, input: &Input) -> Result<u16, String>
     Ok(port)
 }
 
-fn read_connection(place: usize, generation: u64, mut connection: TcpStream) {
+fn read_connection(place: usize, generation: u64, mut connection: TcpStream, refused: &AtomicUsize) {
     let _ = connection.set_nonblocking(false);
     let _ = connection.set_read_timeout(Some(LISTEN_WAIT));
     let (mut stream, mut buffer) = (Stream::default(), [0u8; 4096]);
+    let mut heard = Instant::now();
     while wanted(place, generation) {
+        if heard.elapsed() > SILENT && refused.swap(0, Ordering::AcqRel) > 0 {
+            return;
+        }
         match connection.read(&mut buffer) {
             Ok(0) => return,
             Ok(length) => {
+                heard = Instant::now();
                 for packet in stream.push(&buffer[..length]) {
                     take(&mut lock(), place, &packet, Instant::now());
                 }
@@ -540,7 +566,13 @@ pub fn tick(sockets: &mut Sockets, lookup: &dyn Fn(&str) -> Option<String>) {
             control.table.release(key, HAND);
         }
         for key in control.table.keys() {
-            if control.declared.len() < crate::display::DISPLAYS && control.declared.insert(key) {
+            if !control.declared.contains(&key) {
+                // A display past the last place has no parameters and no tallies: each new one took places in the store
+                // that every module shares, and it never gave them back.
+                if control.declared.len() >= crate::display::DISPLAYS {
+                    continue;
+                }
+                control.declared.insert(key);
                 new_displays.push(key);
             }
             let Some(shown) = control.table.shown(key, now, stale_after) else { continue };
@@ -688,6 +720,21 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         let arrived = receive(&mut sockets, "sender-c");
         assert_eq!((arrived.text.as_str(), arrived.left), ("", Colour::Off));
+        // Ever new displays: the tallies of the first ones stay, and no more than the limit are written.
+        for round in 0..3u16 {
+            let mut control = lock();
+            for index in 0..400u16 {
+                control.table.report((40 + round, index), 1, 1, Content::default(), Instant::now(), Duration::from_secs(60));
+            }
+            // the table makes room as a new input would: it forgets the displays of the round before
+            drop(control);
+            tick(&mut Sockets::default(), &no_sender);
+            for index in 0..400u16 {
+                lock().table.release((40 + round, index), 1);
+            }
+        }
+        assert!(lock().declared.len() <= crate::display::DISPLAYS && lock().written.len() <= crate::display::DISPLAYS * 6, "{}", lock().written.len());
+
         // released by hand: the input's content again
         set(json!({"display": "1.5", "release": true}));
         assert_eq!(status()["displays"]["1.5"]["text"], "CAM 5");
@@ -702,6 +749,47 @@ mod tests {
         set(json!({"input": 2, "on": false}));
         assert!(post(json!({"input": 9}).as_object().unwrap()).is_err());
         assert!(post(json!({"display": "1.5", "left": "blue"}).as_object().unwrap()).is_err());
+    }
+
+    /// Eight silent connections do not keep the ninth out: one of them closes, and the sender that comes again is heard.
+    #[test]
+    fn a_silent_connection_gives_its_place() {
+        let state = set(json!({"input": 7, "address": "127.0.0.1", "port": 0, "protocol": "tcp", "on": true}));
+        let port = state["inputs"][6]["port"].as_u64().unwrap() as u16;
+        let _silent: Vec<TcpStream> = (0..CONNECTIONS).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+        let display = Display { version_5: true, screen: 70, index: 1, left: Colour::Red, middle: Colour::Off, right: Colour::Off, brightness: 3, text: "NINTH".into() };
+        let bytes = wbs_tsl::version_5_tcp(&wbs_tsl::display_message(&display, 70, true).unwrap());
+        let started = Instant::now();
+        while status()["displays"]["70.1"]["text"] != "NINTH" {
+            assert!(started.elapsed() < Duration::from_secs(10), "the ninth is never heard");
+            if let Ok(mut connection) = TcpStream::connect(("127.0.0.1", port)) {
+                let _ = connection.write_all(&bytes);
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        set(json!({"input": 7, "on": false}));
+    }
+
+    #[test]
+    fn the_last_word_for_every_display_counts_and_the_pictures_have_a_limit() {
+        let mut control = Control::new();
+        let (now, stale_after) = (Instant::now(), Duration::from_secs(60));
+        for index in 0..3 {
+            control.table.report((1, index), 1, 1, Content::default(), now, stale_after);
+        }
+        let display = |index: u16, left: Colour| Display { version_5: true, screen: 1, index, left, middle: Colour::Off, right: Colour::Off, brightness: 3, text: String::new() };
+        // one packet with four displays: the head of the first, then each display after its own head of six bytes
+        let messages = [display(u16::MAX, Colour::Red), display(1, Colour::Red), display(u16::MAX, Colour::Green), display(2, Colour::Red)].map(|display| wbs_tsl::display_message(&display, 1, true).unwrap());
+        let mut packet = messages[0].clone();
+        messages[1..].iter().for_each(|message| packet.extend_from_slice(&message[6..]));
+        let length = (packet.len() - 2) as u16;
+        packet[..2].copy_from_slice(&length.to_le_bytes());
+        take(&mut control, 0, &packet, now);
+        let left = |control: &Control, index: u16| control.table.shown((1, index), now, stale_after).unwrap().content.left;
+        assert_eq!((left(&control, 0), left(&control, 1), left(&control, 2)), (Colour::Green, Colour::Green, Colour::Red));
+        let mut bind = |index: usize| apply(&mut control, json!({"display": format!("2.{index}"), "picture": "a"}).as_object().unwrap(), now);
+        assert!((0..DISPLAYS).all(|index| bind(index).is_ok()));
+        assert!(bind(DISPLAYS).is_err() && bind(0).is_ok());
     }
 
     #[test]

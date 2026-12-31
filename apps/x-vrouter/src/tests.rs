@@ -205,3 +205,23 @@ fn reply_offers_video_only() {
     assert_eq!(rv["twin"], "ra");
     assert_eq!(answer["salvos"].as_array().unwrap().len(), SALVOS);
 }
+
+#[test]
+fn the_format_of_a_gone_receiver_is_forgotten() {
+    let mut formats: HashMap<String, String> = ["a", "b"].map(|id| (id.to_string(), "video".to_string())).into();
+    keep_listed(&mut formats, &[json!({"id": "b"}), json!({"id": "c"})]);
+    assert_eq!(formats.keys().collect::<Vec<_>>(), ["b"]);
+}
+
+#[test]
+fn an_agent_with_very_many_peers_is_read_in_part() {
+    let peers: Vec<Value> = (0..500).map(|number| json!({"host_id": format!("node-{number}"), "up": true, "link_up": true})).collect();
+    let (url, _) = mock(Box::new(move |_, path, _| match path {
+        "/api/v1/info" => (200, r#"{"host_id": "me"}"#.into()),
+        "/api/v1/peers" => (200, json!(peers).to_string()),
+        "/api/v1/replications" => (200, "[]".into()),
+        _ => (404, "{}".into()),
+    }));
+    let report = fabric::read(&url);
+    assert_eq!(report["rows"].as_array().unwrap().len(), 65, "this host and 64 peers: {report}");
+}

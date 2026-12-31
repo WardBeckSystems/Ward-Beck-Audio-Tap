@@ -30,6 +30,9 @@ const PLUGINS = join(DATA, 'plugins');
 const SAVED = join(DATA, 'instances.json');
 const LARGEST_DOWNLOAD = 40 * 1024 * 1024;
 const LARGEST_UNPACKED = 200 * 1024 * 1024;
+// The longest time for one answer of the catalogue, and for one download, in milliseconds.
+const LONGEST_ANSWER = 15_000;
+const LONGEST_DOWNLOAD = 90_000;
 
 mkdirSync(PLUGINS, { recursive: true });
 const note = (...words) => process.stderr.write(`companions: ${words.join(' ')}\n`);
@@ -51,6 +54,8 @@ function unpack(archive, folder) {
   for (let offset = 0; offset + 512 <= archive.length;) {
     if (archive[offset] === 0) break;
     const size = parseInt(text(offset + 124, 12).trim() || '0', 8);
+    // a size below zero went back in the archive, for ever
+    if (!(size >= 0)) throw new Error('a damaged archive');
     const kind = text(offset + 156, 1) || '0';
     const prefix = text(offset + 345, 155);
     const name = longName || (prefix ? `${prefix}/${text(offset, 100)}` : text(offset, 100));
@@ -101,7 +106,7 @@ const HEADERS = { 'User-Agent': 'Ward-Beck-Audio-Tap' };
 
 /** Gets one page of the catalogue of Bitfocus. */
 async function catalogue(path) {
-  const answer = await fetch(`${CATALOGUE}/${path}`, { headers: HEADERS });
+  const answer = await fetch(`${CATALOGUE}/${path}`, { headers: HEADERS, signal: AbortSignal.timeout(LONGEST_ANSWER) });
   if (!answer.ok) throw new Error(`the catalogue answers ${answer.status}`);
   return answer.json();
 }
@@ -113,12 +118,23 @@ async function newestRelease(kind, module, runnable) {
   return releases[0];
 }
 
+/** Collects the parts of a download, and stops at the first part that is over the limit. */
+async function gathered(parts, limit) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of parts) {
+    size += chunk.length;
+    if (size > limit) throw new Error('the plugin is too large');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
 /** Downloads one release and checks its SHA-256 (Secure Hash Algorithm). */
 async function download(release) {
-  const answer = await fetch(release.tarUrl, { headers: HEADERS });
+  const answer = await fetch(release.tarUrl, { headers: HEADERS, signal: AbortSignal.timeout(LONGEST_DOWNLOAD) });
   if (!answer.ok) throw new Error(`the download answers ${answer.status}`);
-  const packed = Buffer.from(await answer.arrayBuffer());
-  if (packed.length > LARGEST_DOWNLOAD) throw new Error('the plugin is too large');
+  const packed = await gathered(answer.body, LARGEST_DOWNLOAD);
   if (createHash('sha256').update(packed).digest('hex') !== release.tarSha) throw new Error('the checksum does not match');
   return packed;
 }
@@ -236,6 +252,7 @@ function soundControl(path, values) {
   return Buffer.concat([padded(path), padded(`,${list.map((entry) => entry.type).join('')}`), ...bytes]);
 }
 const socket = dgram.createSocket('udp4');
+socket.on('error', (error) => note('open sound control', error.message));
 
 /** The running plugins, by name. */
 const running = new Map();
@@ -320,7 +337,11 @@ function start(module) {
   });
   const instance = { name: module, child, nextCall: 1, waiting: new Map(), status: 'starting', message: null, actions: [], variableNames: [], values: {}, fields: [] };
   running.set(module, instance);
-  child.on('message', (message) => receive(instance, message));
+  child.on('message', (message) => {
+    // Why: an error here ended this process, and with it every plugin
+    try { receive(instance, message); } catch (error) { note(module, `a message that is not understood: ${error.message}`); }
+  });
+  child.on('error', (error) => note(module, error.message));
   child.on('exit', (code) => { Object.assign(instance, { status: 'stopped', message: `the plugin ended (${code})`, child: null }); });
   saved[module] = { ...saved[module], running: true };
   save();
@@ -348,6 +369,8 @@ const requests = {
   async configure({ module, settings }) {
     const instance = running.get(safeName(module));
     if (!instance?.child) throw new Error('start the plugin first');
+    // until the plugin has named its fields, nobody can tell which one is a password
+    if (instance.fields.length === 0 && Object.keys(settings ?? {}).length > 0) throw new Error('the plugin has not named its settings yet');
     // a secret field is kept and sent with the plugin's secrets, not its settings
     for (const [name, value] of Object.entries(settings ?? {})) {
       const secret = instance.fields.find((field) => field.id === name)?.type.startsWith('secret');

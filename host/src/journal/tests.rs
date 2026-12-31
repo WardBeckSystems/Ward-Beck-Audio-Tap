@@ -57,6 +57,22 @@ fn each_audio_file_of_the_take_has_one_line_with_its_identifier() {
 }
 
 #[test]
+fn the_held_commands_have_a_limit() {
+    let mut state = State::new();
+    let long = |length: usize| command(UNIX_EPOCH, "/api/a", &vec![b'1'; length], "");
+    for _ in 0..MOST_HELD + 5 {
+        state.hold(long(10));
+    }
+    assert_eq!(state.held.len(), MOST_HELD);
+    for _ in 0..5 {
+        state.hold(long(MOST_HELD_BYTES / 2));
+    }
+    assert_eq!(state.held.len(), 2, "the newest ones");
+    state.hold(long(MOST_HELD_BYTES * 2));
+    assert_eq!(state.held.len(), 1);
+}
+
+#[test]
 fn secrets_are_not_written() {
     let path = scratch("secrets");
     let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();

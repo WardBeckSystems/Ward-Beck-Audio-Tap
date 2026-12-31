@@ -9,6 +9,8 @@ Run these commands in this repository:
 
 ```sh
 cargo test -p ward-beck-audio-tap
+cargo test -p ward-beck-audio-tap --bins -- --ignored the_confirm_page_in_a_browser   # needs Node and Chrome; starts no Tap
+python3 -I host/tests/site-signing.py                      # the signing step of the release; needs openssl
 cargo test -p wbs-plugin -p wbs-common -p wbs-values -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
 cargo test -p wbs-transport-stream -- --include-ignored   # --include-ignored needs ffmpeg
 cargo test -p wbs-scte35
@@ -27,6 +29,9 @@ target/release/ward-beck-audio-tap --check
 | `utils/common/src/guard.rs` | The hosts that serve the XTM and pages of this machine are allowed; the installers name the same hosts. Other origins are refused (unlisted subdomains, suffix tricks, `http://` for an `https` domain, user info). `WBS_ALLOW_ORIGINS` and `WBS_ALLOW_HOSTS`. The Host check stops DNS rebinding. The CORS headers echo the origin, never `*`. |
 | `host/src/server.rs` | The parse of Content-Length, chunked and keep-alive requests. The response has a Content-Length. A connection that waited too long in the queue gets 503. The stream slots have a limit. |
 | `host/src/http.rs` | `/tap` serves the Tap page. Only loopback can POST `/api/profile`. The split of a request target. |
+| `host/src/http/callers_tests.rs` | Who may read `/api/ports` and `/api/aoip/clock`. A held route is held for a listed page and refused to an application of the Tap. |
+| `host/tests/confirm-page.mjs` | `/tap/confirm` in headless Chrome, with real clicks: what it shows, Confirm, Refuse, a route that fails, a console file, and the count on the Tap page. |
+| `apps/siteupdate/src/status/download_tests.rs` | A signed site goes from a release to the disk and back; an unsigned or wrongly signed one stays out. |
 | `host/src/site.rs` | The site is served offline: index.html for `/` and app routes, locale paths, the cache headers, 404 for a missing file and for `..`. |
 | `host/src/stream.rs` | A want needs an open flow. A late, older list is ignored. The pace of each target is kept between 100 ms and 10 s. The raw flow event is the head, then the body. |
 | `wbs-plugin` | The parameter registry (body, coerce, revisions). The signal path walk (straight, branches, loops, limits). The query helpers. The Bit Spitter batch groups (real multicast, unique, no MAC alias, one packet in one frame). |

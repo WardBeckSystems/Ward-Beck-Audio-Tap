@@ -121,10 +121,8 @@ pub fn find(id: &str) -> Option<ExternalFlow> {
         quantum: word_at(0x30).clamp(1, 48000),
         buffer_length: word_at(0x8C),
         folder,
-    };
-    if flow.buffer_length == 0 {
-        return None;
     }
+    .usable()?;
     cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id.to_string(), (Instant::now(), flow.clone()));
     Some(flow)
 }

@@ -21,6 +21,9 @@ pub const CHANNELS: [&str; 4] = ["KEY", "FILL", "BACK", "SET"];
 pub const MAXIMUM_FLOORS: usize = 8;
 /// The fixtures of one zone: a zone is KEY, FILL, BACK or SET of a floor (user, 2026-12-24: "break out 24 faders perzone").
 pub const FIXTURES: usize = 24;
+/// The most scenes, and the most characters of a scene's name. Why: all of them are in each status and in the file.
+const MOST_SCENES: usize = 256;
+const LONGEST_NAME: usize = 64;
 /// How long a bump holds after the last request of it, seconds. Why: the page renews it while the key is held, so a page
 /// that closes leaves no light at full.
 pub const BUMP_SECONDS: f64 = 1.5;
@@ -182,11 +185,15 @@ impl Desk {
     pub fn store(&mut self, floor: usize, scene_index: usize, name: Option<&str>, time: f64) -> Result<(), String> {
         let floor_entry = self.floors.get_mut(floor).ok_or("no such floor")?;
         let levels = [0, 1, 2, 3].map(|index| floor_entry.channels[index].at(time));
+        let name = name.map(|given| given.chars().take(LONGEST_NAME).collect::<String>());
+        let name = name.as_deref();
         if scene_index < self.scenes.len() {
             self.scenes[scene_index].levels = levels;
             if let Some(given_name) = name {
                 self.scenes[scene_index].name = given_name.to_uppercase();
             }
+        } else if self.scenes.len() >= MOST_SCENES {
+            return Err(format!("{MOST_SCENES} scenes at most: store over one"));
         } else {
             self.scenes.push(Scene { name: name.unwrap_or("SCENE").to_uppercase(), levels });
         }
@@ -269,6 +276,10 @@ mod tests {
         assert_eq!(desk.outputs(1.0)[0][1], 0.05, "the hand wins");
         desk.store(0, 99, Some("mine"), 5.0).unwrap();
         assert_eq!(desk.scenes.last().unwrap().name, "MINE");
+        desk.store(0, 0, Some(&"n".repeat(5000)), 5.0).unwrap();
+        assert_eq!(desk.scenes[0].name.len(), LONGEST_NAME);
+        while desk.store(0, usize::MAX, None, 5.0).is_ok() {}
+        assert_eq!(desk.scenes.len(), MOST_SCENES, "a new one only while there is room");
         assert!(desk.set(5, 0, 1.0).is_err());
         assert_eq!(dmx(1.0), 255);
         assert_eq!(kelvin(0.5), 4400);

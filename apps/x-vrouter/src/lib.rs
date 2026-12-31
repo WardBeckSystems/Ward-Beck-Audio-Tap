@@ -121,6 +121,13 @@ fn is04_rows(kind: &str) -> Vec<Value> {
     out
 }
 
+/// Forgets the formats of the receivers that `rows` no longer has. Why: a node with new ids at each start must not fill
+/// the memory.
+fn keep_listed(formats: &mut HashMap<String, String>, rows: &[Value]) {
+    let listed: std::collections::HashSet<&str> = rows.iter().filter_map(|row| row["id"].as_str()).collect();
+    formats.retain(|id, _| listed.contains(id.as_str()));
+}
+
 /// Reads the lists again: the MXL receivers, their rooms and formats (IS-04), the flows (MXL), and what each receiver
 /// takes now (GET active). Why: the worker calls it each 3 s while the face asks.
 fn refresh() {
@@ -139,6 +146,7 @@ fn refresh() {
             }
         }
     }
+    keep_listed(&mut formats, &rows);
     let destinations = catalog::destinations_from(&rows, &formats, &devices);
     let sources = catalog::sources_from_mxl(&plugin_get("/api/mxl", ""));
     let agent_client = is05::agent();

@@ -9,7 +9,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
-use wbs_common::limit::{ConnectionLimit, MAXIMUM_CONNECTIONS};
+use wbs_common::limit::{ConnectionLimit, RequestReader, MAXIMUM_CONNECTIONS};
+
+/// The most connections of one address at a time. Why: one machine must not take all the places.
+const MOST_OF_ONE_ADDRESS: usize = 8;
+
+/// The longest time that a caller takes to send one request, and to take its answer.
+const LONGEST_REQUEST: Duration = Duration::from_secs(10);
 
 /// The port of the RTSP responder after the first bind (None: the bind failed).
 ///
@@ -36,7 +42,8 @@ pub(crate) fn rtsp_listening() -> Option<u16> {
                         if quiet() {
                             continue;
                         }
-                        limit.spawn("disc-rtsp-c", move || rtsp_connection(connection));
+                        let Ok(address) = connection.peer_addr() else { continue };
+                        limit.spawn_from(address.ip(), MOST_OF_ONE_ADDRESS, "disc-rtsp-c", move || rtsp_connection(connection));
                     }
                 });
                 wbs_log::information("Discovery", &format!("RTSP on :{port} for wrapped streams"));
@@ -74,10 +81,11 @@ pub fn rtsp_lookup(url: &str) -> Option<String> {
 ///
 /// Why: RAVENNA receivers ask for the SDP by RTSP. A request over 8 KiB closes the connection.
 fn rtsp_connection(connection: TcpStream) {
-    let _ = connection.set_read_timeout(Some(Duration::from_secs(60)));
+    let _ = connection.set_write_timeout(Some(LONGEST_REQUEST));
     let Ok(mut out) = connection.try_clone() else { return };
-    let mut reader = BufReader::new(connection);
+    let mut reader = BufReader::new(RequestReader::new(connection, Duration::from_secs(60), LONGEST_REQUEST));
     loop {
+        reader.get_mut().next_request();
         let mut request = String::new();
         loop {
             let mut line = String::new();

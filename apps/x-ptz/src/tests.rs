@@ -253,6 +253,28 @@ fn scan_finds_the_simulator() {
     assert!(api::scan("10.0.0.0/16", 52381, Duration::from_millis(1)).is_err(), "only a /24");
 }
 
+/// A scan takes the answers of the addresses it asked, and no others.
+#[test]
+fn scan_takes_no_answer_it_did_not_ask_for() {
+    // This one waits for the inquiry to 127.0.0.1, then two others answer the scan: a port it did not ask, and a network
+    // it did not ask. A third answers with another sequence number, and the asked one as it must.
+    let asked = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = asked.local_addr().unwrap().port();
+    let camera = std::thread::spawn(move || {
+        let mut buffer = [0u8; 64];
+        let (length, scanner) = asked.recv_from(&mut buffer).unwrap();
+        let sequence = crate::visca::unwrap(&buffer[..length]).unwrap().1;
+        let answer = |sequence: u32| crate::visca::wrap(crate::visca::PAYLOAD_REPLY, sequence, &[0x90, 0x50, 0x00, 0x20, 0x05, 0x11, 0x01, 0x00, 0x02, 0xFF]);
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap().send_to(&answer(sequence), scanner).unwrap();
+        std::net::UdpSocket::bind(("127.0.9.1", port)).unwrap().send_to(&answer(sequence), scanner).unwrap();
+        std::net::UdpSocket::bind(("127.0.0.2", port)).unwrap().send_to(&answer(sequence + 1), scanner).unwrap();
+        asked.send_to(&answer(sequence), scanner).unwrap();
+    });
+    let found = api::scan("127.0.0.0/24", port, Duration::from_millis(600)).unwrap();
+    camera.join().unwrap();
+    assert_eq!(found, [format!("127.0.0.1:{port}")]);
+}
+
 /// FreeD read-back: the simulator's D1 messages set pan and the pedestal height of the camera with that id.
 #[test]
 fn freed_read_back() {
@@ -432,4 +454,29 @@ fn dmx_refuses_what_it_cannot_send() {
     assert_eq!(engine.dmx(), crate::dmx::Output::default());
     engine.set_dmx(&serde_json::json!({"enabled": true, "universe": 7, "address": 17})).unwrap();
     assert_eq!((engine.dmx().enabled, engine.dmx().universe, engine.dmx().address), (true, 7, 17));
+}
+
+/// What a caller sends has limits: the number of a camera, its heading and its serial device.
+#[test]
+fn what_a_caller_sends_has_limits() {
+    let place = Place { across: 0.0, along: 0.0, height: 0.0, heading: 0.0 };
+    for (heading, pan) in [(90.0, -90.0), (270.0, 90.0), (-450.0, 90.0), (0.0, 0.0)] {
+        assert!((aim(&Place { heading, ..place }, 0.0, 1.0, 0.0).0 - pan).abs() < 1e-9, "{heading}");
+    }
+    assert!(aim(&Place { heading: 1e300, ..place }, 1.0, 0.0, 0.0).0.is_finite());
+    let engine = Engine::new(None);
+    let add = |number: u64| api::post(&engine, "/api/ptz", &body(json!({"add": {"address": "127.0.0.1:9", "protocol": "pelco-d", "n": number}}))).unwrap();
+    assert!(add(4_000_000_000).is_err() && engine.cameras().is_empty());
+    assert_eq!(crate::engine::configuration_of(&json!({"address": "127.0.0.1:9", "n": 4_000_000_000u64})).unwrap().number, 0);
+    let file = std::env::temp_dir().join(format!("wbs-ptz-not-a-device-{}", std::process::id()));
+    std::fs::write(&file, "as it was").unwrap();
+    for target in [file.to_str().unwrap().to_string(), format!("/dev/..{}", file.display())] {
+        assert!(crate::driver::PelcoDriver::open(&target, 1).is_err_and(|error| error.contains("not a serial device")), "{target}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "as it was");
+    let _ = std::fs::remove_file(&file);
+    // one FreeD listener
+    let port = engine.start_freed("127.0.0.1:0").unwrap();
+    assert_eq!(engine.start_freed("127.0.0.1:0"), Ok(port));
+    assert!(engine.start_freed("127.0.0.1:1").is_err());
 }

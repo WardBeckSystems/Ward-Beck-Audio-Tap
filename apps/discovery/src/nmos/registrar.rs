@@ -28,6 +28,23 @@ fn registries() -> &'static Mutex<HashMap<String, Registry>> {
     REGISTRIES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The most registries that are kept. Why: any host on the network can announce them, and a site has one or two.
+const MOST_REGISTRIES: usize = 64;
+
+/// Keeps a registry that was heard. With MOST_REGISTRIES of them, one with a worse priority makes place for it.
+///
+/// Why: the registrar takes the registry with the lowest priority number, so a flood of others must not keep it out.
+fn keep(heard: &mut HashMap<String, Registry>, full_name: String, registry: Registry) {
+    if heard.len() >= MOST_REGISTRIES && !heard.contains_key(&full_name) {
+        let worst = heard.iter().max_by_key(|(_, known)| known.priority).map(|(name, known)| (name.clone(), known.priority));
+        match worst {
+            Some((name, priority)) if priority > registry.priority => heard.remove(&name),
+            _ => return,
+        };
+    }
+    heard.insert(full_name, registry);
+}
+
 /// Browses one registry type and keeps the list of registries (v1.3 and http only).
 ///
 /// Why: the registrar must know each registry on the network, and when one goes away.
@@ -51,7 +68,7 @@ pub(super) fn browse_registries(service_type: &'static str) {
                 let priority = get("pri").and_then(|text| text.parse().ok()).unwrap_or(100);
                 let url = format!("http://{ip}:{}", info.get_port());
                 wbs_log::information("Discovery", &format!("NMOS registry found: {url} (pri {priority})"));
-                registries().lock().unwrap().insert(info.get_fullname().to_string(), Registry { url, priority });
+                keep(&mut registries().lock().unwrap(), info.get_fullname().to_string(), Registry { url, priority });
             }
             mdns_sd::ServiceEvent::ServiceRemoved(_, full) => {
                 registries().lock().unwrap().remove(&full);
@@ -59,6 +76,14 @@ pub(super) fn browse_registries(service_type: &'static str) {
             _ => {}
         }
     }
+}
+
+/// Tells if a registry was heard that did not fail yet.
+///
+/// Why: when all of them failed, the list starts again from its top. Without a wait, the registrar then asked registries
+/// that are off as fast as it could, for as long as they were announced.
+fn another_is_left(heard: &HashMap<String, Registry>, failed: &HashMap<String, Instant>) -> bool {
+    heard.values().any(|registry| !failed.contains_key(&registry.url))
 }
 
 /// Registers the node with the best registry heard, keeps the registry in step and sends the heartbeats. With no
@@ -225,7 +250,8 @@ pub(super) fn registrar() {
             failed.insert(url.clone(), Instant::now());
             current = None;
             *REGISTERED.lock().unwrap() = None;
-            retry_now = true; // Try the next registry at once.
+            // Try the next registry at once, when there is one. Else wait: this one fails again.
+            retry_now = another_is_left(&registries().lock().unwrap(), &failed);
         }
     }
 }
@@ -255,5 +281,35 @@ pub fn advertise(on: bool, mdns: &mut Option<String>) {
                 let _ = unregistered.recv_timeout(Duration::from_millis(500));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list of registries has a limit, and the best ones are in it.
+    #[test]
+    fn the_registries_have_a_maximum() {
+        let registry = |priority: i64| Registry { url: format!("http://registry-{priority}"), priority };
+        let mut heard = HashMap::new();
+        for number in 0..MOST_REGISTRIES as i64 + 20 {
+            keep(&mut heard, format!("flood {number}"), registry(100 + number));
+        }
+        assert_eq!(heard.len(), MOST_REGISTRIES);
+        keep(&mut heard, "the site".into(), registry(10));
+        assert!(heard.len() == MOST_REGISTRIES && heard.contains_key("the site"));
+    }
+
+    /// The registrar goes on at once only while a registry is left that did not fail.
+    #[test]
+    fn the_registrar_waits_when_every_registry_failed() {
+        let registry = |url: &str| (url.to_string(), Registry { url: url.into(), priority: 0 });
+        let heard: HashMap<String, Registry> = [registry("http://a"), registry("http://b")].into();
+        let mut failed: HashMap<String, Instant> = [("http://a".to_string(), Instant::now())].into();
+        assert!(another_is_left(&heard, &failed));
+        failed.insert("http://b".into(), Instant::now());
+        assert!(!another_is_left(&heard, &failed));
+        assert!(!another_is_left(&HashMap::new(), &failed));
     }
 }

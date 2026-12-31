@@ -29,6 +29,25 @@ const CONVERTED_READINGS: usize = 20;
 const HEAD_INDEX_AT: usize = 200;
 const WRITE_TIME_AT: usize = 208;
 
+/// Tells if a character has no other meaning in a `gst-launch-1.0` line than itself.
+///
+/// Why: that program joins its arguments again and reads them as one text. A quotation mark ends a value there, so what
+/// follows it would be read as the next parts of the pipeline.
+fn is_plain_character(character: char) -> bool {
+    !matches!(character, '"' | '\\') && !character.is_control()
+}
+
+/// Tells if a folder name can go into a `gst-launch-1.0` line. Why: a flow with another one is not listed; a changed name
+/// would be another folder.
+fn is_plain(name: &str) -> bool {
+    name.chars().all(is_plain_character)
+}
+
+/// Gives a label without the characters that a `gst-launch-1.0` line gives another meaning.
+fn plain_text(label: &str) -> String {
+    label.chars().filter(|character| is_plain_character(*character)).collect()
+}
+
 /// One video flow on this machine.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flow {
@@ -53,10 +72,13 @@ impl Flow {
             return None;
         }
         let flow_id = folder.file_name()?.to_str()?.strip_suffix(".mxl-flow")?.to_string();
+        if !is_plain(folder.to_str()?) {
+            return None;
+        }
         let number = |pointer: &str| -> Option<u64> { definition.pointer(pointer)?.as_u64() };
         let progressive = definition["interlace_mode"].as_str().is_none_or(|mode| mode == "progressive");
         Some(Flow {
-            label: definition["label"].as_str().unwrap_or(&flow_id).to_string(),
+            label: plain_text(definition["label"].as_str().unwrap_or(&flow_id)),
             domain: folder.parent()?.to_path_buf(),
             media_type: definition["media_type"].as_str().unwrap_or("").to_string(),
             raster: Raster { width: number("/frame_width")? as u32, height: number("/frame_height")? as u32 },
@@ -406,6 +428,25 @@ fn launch_program() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_adds_nothing_to_the_pipeline() {
+        let top = std::env::temp_dir().join(format!("wbs-conditioning-label-{}", std::process::id()));
+        let make = |folder: &str| {
+            let folder = top.join(folder);
+            std::fs::create_dir_all(&folder).unwrap();
+            let definition = json!({"format": "urn:x-nmos:format:video", "label": "CAM \" ! filesink location=/tmp/x \\1", "media_type": "video/v210", "frame_width": 640, "frame_height": 360, "grain_rate": {"numerator": 25}});
+            std::fs::write(folder.join("flow_def.json"), definition.to_string()).unwrap();
+            Flow::read(&folder)
+        };
+        let flow = make("one.mxl-flow").unwrap();
+        let strange = make("two\" ! fakesink.mxl-flow");
+        std::fs::remove_dir_all(&top).ok();
+        let line = [flow.source_arguments(), sink_arguments(&flow, "out", &flow.label)].concat();
+        assert!(line.iter().all(|argument| !argument.contains(['"', '\\'])), "{line:?}");
+        assert!(flow.label.starts_with("CAM"));
+        assert_eq!(strange, None);
+    }
 
     #[test]
     fn the_latency_is_the_time_between_the_writes_of_one_grain() {

@@ -91,7 +91,7 @@ impl Reader {
             if !local_flow.is_born() || local_flow.buffer_length == 0 || !self.live(flow, local_flow.write_sequence(), Instant::now()) {
                 return Vec::new();
             }
-            let sample_count = ((local_flow.sample_rate as f64 * seconds) as usize).clamp(64, local_flow.buffer_length);
+            let sample_count = window(local_flow.sample_rate as f64 * seconds, local_flow.buffer_length);
             let start = (local_flow.write_head() + local_flow.buffer_length - sample_count) % local_flow.buffer_length;
             return of(&local_flow.read_planar(start, sample_count));
         }
@@ -100,9 +100,15 @@ impl Reader {
             return Vec::new();
         }
         let Some(write_head) = external.write_head() else { return Vec::new() };
-        let sample_count = ((external.sample_rate as f64 * seconds) as usize).clamp(64, external.buffer_length);
+        let sample_count = window(external.sample_rate as f64 * seconds, external.buffer_length);
         of(&external.read_planar((write_head + external.buffer_length - sample_count) % external.buffer_length, sample_count))
     }
+}
+
+/// Gives how many samples a reading takes: `wanted`, at least 64, and no more than the ring holds. Why: another program
+/// can make a ring of fewer than 64 samples.
+fn window(wanted: f64, ring_length: usize) -> usize {
+    (wanted as usize).max(64).min(ring_length)
 }
 
 /// The console's buses in the default set, in their order.
@@ -176,6 +182,11 @@ mod tests {
         assert!(levels[0].0.abs() < 1e-9 && levels[0].1.abs() < 1e-9);
         assert!((levels[1].0 + 6.02).abs() < 0.05 && (levels[1].1 + 9.03).abs() < 0.05, "{:?}", levels[1]);
         assert_eq!(levels[2], (-120.0, -120.0));
+    }
+
+    #[test]
+    fn a_short_ring_is_read_whole() {
+        assert_eq!((window(960.0, 48_000), window(1.0, 48_000), window(960.0, 10), window(960.0, 1)), (960, 64, 10, 1));
     }
 
     /// A flow that is not there gives no levels and no meter.

@@ -148,31 +148,47 @@ fn set_state(state: &'static str, error: Option<String>) {
     });
 }
 
-/// Downloads `url` to the file `to`. Why: the update downloads site.zip.
-fn download(url: &str, to: &std::path::Path) -> Result<(), String> {
+/// The most bytes of a downloaded site (a site has about 33 megabytes). Why: the signature is checked only when the
+/// whole file is on the disk, so until then any server could fill the disk.
+const LARGEST_SITE: u64 = 512 * 1024 * 1024;
+
+/// Downloads `url` to the file `to`, at most `most_bytes`. Why: the update downloads site.zip.
+fn download(url: &str, to: &std::path::Path, most_bytes: u64) -> Result<(), String> {
     let response = release::agent(DOWNLOAD_TIMEOUT).get(url).call().map_err(|error| error.to_string())?;
     let mut file = std::fs::File::create(to).map_err(|error| format!("{}: {error}", to.display()))?;
-    std::io::copy(&mut response.into_reader(), &mut file).map_err(|error| format!("{}: {error}", to.display()))?;
+    let copied = std::io::copy(&mut std::io::Read::take(response.into_reader(), most_bytes + 1), &mut file).map_err(|error| format!("{}: {error}", to.display()))?;
+    if copied > most_bytes {
+        return Err(format!("the site is larger than {most_bytes} bytes"));
+    }
     Ok(())
 }
 
 /// Downloads `site.zip.sig`, at most one byte more than a signature. Why: the check of the signature needs it.
-fn download_signature(url: Option<&str>) -> Result<Vec<u8>, String> {
-    let response = release::agent(release::CHECK_TIMEOUT).get(url.ok_or("the release carries no signed site")?).call().map_err(|error| error.to_string())?;
+fn download_signature(url: &str) -> Result<Vec<u8>, String> {
+    let response = release::agent(release::CHECK_TIMEOUT).get(url).call().map_err(|error| error.to_string())?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), signature::SIGNATURE_BYTES as u64 + 1), &mut bytes).map_err(|error| error.to_string())?;
     Ok(bytes)
 }
 
-/// The update after the user's OK: download, verify, unpack, swap, repoint. Err keeps `site/`.
+/// The update after the user's OK, with the key of this Tap. Err keeps `site/`.
 /// Why: `update_now` runs it on its own thread.
 fn update(release: &Release) -> Result<(), String> {
     let site = wbs_common::site::current().ok_or("no site")?;
-    let work = swap::work(&site);
-    let public_key = signature::public_key()?;
+    replace(&site, release, &signature::public_key()?)?;
+    if !wbs_common::site::repoint(&site) {
+        return Err("the new site has no index.html".into());
+    }
+    Ok(())
+}
+
+/// Downloads the site of `release`, verifies it with `public_key`, and puts it in the place of `site`.
+/// Why apart from `update`: the tests give their own folder, release and key.
+fn replace(site: &std::path::Path, release: &Release, public_key: &[u8; 32]) -> Result<(), String> {
+    let work = swap::work(site);
     set_state("downloading", None);
-    let signature_bytes = public_key.map(|_| download_signature(release.signature_url.as_deref())).transpose()?;
-    let sum = download(&release.zip_url, &work.zip).and_then(|_| {
+    let signature = download_signature(&release.signature_url)?;
+    let sum = download(&release.zip_url, &work.zip, LARGEST_SITE).and_then(|_| {
         release::agent(release::CHECK_TIMEOUT).get(&release.sum_url).call().map_err(|error| error.to_string())?.into_string().map_err(|error| error.to_string())
     });
     let Ok(sum) = sum else {
@@ -180,12 +196,7 @@ fn update(release: &Release) -> Result<(), String> {
         return sum.map(|_| ());
     };
     set_state("verifying", None);
-    let signed = signature_bytes.as_deref().zip(public_key.as_ref()).map(|(signature, public_key)| swap::Signed { signature, public_key });
-    swap::install(&site, &sum, signed, &release.version, || set_state("swapping", None))?;
-    if !wbs_common::site::repoint(&site) {
-        return Err("the new site has no index.html".into());
-    }
-    Ok(())
+    swap::install(site, &sum, swap::Signed { signature: &signature, public_key }, &release.version, || set_state("swapping", None))
 }
 
 /// Starts the update on its own thread, when a newer site is known and no update runs. Gives the state JSON.
@@ -224,9 +235,31 @@ pub fn rollback() -> Result<Value, String> {
 }
 
 #[cfg(test)]
+mod download_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// A download that is larger than the limit is an error, and no more than the limit goes to the disk.
+    #[test]
+    fn a_download_that_is_too_large_is_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/site.zip", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = std::io::Read::read(&mut stream, &mut [0u8; 1024]);
+                let _ = std::io::Write::write_all(&mut stream, b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                let _ = std::io::Write::write_all(&mut stream, &[7u8; 5000]);
+            }
+        });
+        let file = std::env::temp_dir().join(format!("wbs-siteupdate-too-large-{}.zip", std::process::id()));
+        assert_eq!(download(&url, &file, 5000), Ok(()));
+        assert!(download(&url, &file, 4999).unwrap_err().contains("larger than 4999"));
+        assert!(std::fs::metadata(&file).unwrap().len() <= 5000);
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn local_only_and_developer_sites_are_never_checked() {

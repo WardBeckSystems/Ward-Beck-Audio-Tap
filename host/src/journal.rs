@@ -64,10 +64,10 @@ use wbs_plugin::Reply;
 use reading::{read_after, read_keyframe};
 
 /// The routes whose POST is a command of the console, the router, the intercom or the recorder.
-pub const COMMAND_ROUTES: [&str; 23] = [
+pub const COMMAND_ROUTES: [&str; 26] = [
     "/api/faders", "/api/racks", "/api/racks/gang", "/api/inserts", "/api/matrix", "/api/pods", "/api/premix", "/api/radiomix",
     "/api/a566", "/api/snapshot", "/api/params", "/api/params/undo",
-    "/api/router", "/api/receiver", "/api/set_source", "/api/toggle", "/api/reset_all",
+    "/api/router", "/api/receiver", "/api/set_source", "/api/toggle", "/api/reset_all", "/api/changeover", "/api/hw", "/api/x-record",
     "/api/coms", "/api/coms/talk", "/api/telephone", "/api/paging",
     "/api/sprockets", "/api/vrouter",
 ];
@@ -84,8 +84,6 @@ const PARAMETERS_ROUTE: &str = "/api/params";
 /// The fields of a parameter that the keyframe keeps. Why `set`: a fader that a surface sets as a parameter is the same
 /// control as the one of POST /api/faders, and a reader must know it.
 const PARAMETER_FIELDS: [&str; 7] = ["path", "module", "label", "kind", "unit", "value", "set"];
-/// A field whose name holds one of these words is a secret.
-const SECRET_NAMES: [&str; 5] = ["password", "passphrase", "secret", "token", "credential"];
 /// Seconds that TAI is ahead of UTC.
 const ATOMIC_OFFSET: u64 = 37;
 /// The longest time from one keyframe to the next. Why: a take can be one long audio file.
@@ -107,6 +105,8 @@ const MOST_EMPTY_LOOKS: u32 = 40;
 const MOST_EVENTS: usize = 500;
 /// The most commands that wait for a journal to open; the oldest go first.
 const MOST_HELD: usize = 500;
+/// The most bytes of the bodies of those commands together.
+const MOST_HELD_BYTES: usize = 32 * 1024 * 1024;
 /// How long an audio file of SPROCKETS stays open after a cut (the overlap of two files).
 const OVERLAP: Duration = Duration::from_secs(1);
 
@@ -149,30 +149,11 @@ fn atomic_time(at: SystemTime) -> String {
     format!("{}.{:06}", since.as_secs() + ATOMIC_OFFSET, since.subsec_micros())
 }
 
-/// Tells if a field of this name holds a secret.
-fn secret(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    SECRET_NAMES.iter().any(|word| name.contains(word))
-}
+/// Tells if a field of this name holds a secret (the same list as the console file and the support zip).
+use wbs_common::secret_name::is_secret_name as secret;
 
-/// Replaces every secret in `value`: a field named like one, and the `value` beside a `path` or `key` that names one
-/// (the form of POST /api/params).
-fn redact(value: &mut Value) {
-    match value {
-        Value::Object(fields) => {
-            let names_a_secret = ["path", "key"].iter().any(|field| fields.get(*field).and_then(Value::as_str).is_some_and(secret));
-            for (name, field) in fields.iter_mut() {
-                if secret(name) || (names_a_secret && name == "value") {
-                    *field = json!("[redacted]");
-                } else {
-                    redact(field);
-                }
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(redact),
-        _ => {}
-    }
-}
+mod secrets;
+pub use secrets::redact;
 
 impl Journal {
     /// Opens (or continues) the journal file and writes its header.
@@ -302,6 +283,16 @@ impl State {
     /// Drops the commands that came before `at`: a look asked then saw no take roll.
     fn forget_before(&mut self, at: SystemTime) {
         self.held.retain(|command| command.at >= at);
+    }
+
+    /// Keeps a command until a journal opens. The oldest ones go when there are more than `MOST_HELD`, or more than
+    /// `MOST_HELD_BYTES` in all. Why: one body can have 16 megabytes.
+    fn hold(&mut self, command: Command) {
+        self.held.push_back(command);
+        let mut bytes: usize = self.held.iter().map(|command| command.body.len()).sum();
+        while self.held.len() > MOST_HELD || (bytes > MOST_HELD_BYTES && self.held.len() > 1) {
+            bytes -= self.held.pop_front().map_or(0, |command| command.body.len());
+        }
     }
 
     /// Takes `journal` as the open one and writes the held commands into it.
@@ -452,10 +443,7 @@ fn take(command: Command) {
     if state.open.is_some() {
         append(&mut state, &command);
     } else {
-        if state.held.len() == MOST_HELD {
-            state.held.pop_front();
-        }
-        state.held.push_back(command);
+        state.hold(command);
     }
     state.asked += 1;
     if !state.watched {
@@ -637,7 +625,8 @@ fn watch() {
     loop {
         let asked = state().asked;
         let (asked_at, asked_time) = (Instant::now(), SystemTime::now());
-        let status = answer_of("/api/sprockets");
+        // Why the guard: a route that fails must not end the watch (then no later take would have a journal)
+        let status = wbs_common::guard(|| answer_of("/api/sprockets")).flatten();
         let audio = status.as_ref().map(open_audio).unwrap_or_default();
         let take = status.map(|status| take_of(&status));
         let journal_open = state().open.is_some();

@@ -113,7 +113,10 @@ Param::number("example", "example/1/level", "EXAMPLE 1 · LEVEL", -80.0, 0.0, "d
 
 - Kinds: `boolean`, `number`, `options` (enum), `text`, `action`.
 - `read` gives the GET path and a JSON pointer. `write` gives the POST path and a body. `$v` is the value.
-- `on_air` marks a parameter that can remove signal from air.
+- `on_air` marks a parameter that can remove signal from air. It is a mark, not a lock: only an undo asks for `arm`
+  first. LOGIC writes nothing, marked or not, until its program is ARMED. No control protocol refuses a marked parameter;
+  RPC (`OnAir`) and ST 2138 (the hint `on_air`) tell the controller. What limits a protocol is its CONTROL key (on by
+  default) and `WBS_CONTROL_PEERS` ([HTTP-API.md](HTTP-API.md), Access rules).
 
 Each parameter is then available, with the same path, on these protocols:
 

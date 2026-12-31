@@ -261,6 +261,12 @@ fn rounded_to_tenth(value: f32) -> Value {
     }
 }
 
+/// Gives the flows of the list that have a record in the ring (its first `flow_count`). Why: after a restart of the worker
+/// the list can be longer than the ring, and a record after the end of the slot cannot be read.
+fn listed(list: &Value, flow_count: usize) -> Vec<Value> {
+    list["flows"].as_array().into_iter().flatten().take(flow_count).cloned().collect()
+}
+
 /// GET /api/spectrolith. Why: see the file comment.
 pub fn status(query: &str) -> Value {
     if !installed() {
@@ -293,7 +299,7 @@ pub fn status(query: &str) -> Value {
         "spectra": spectrum_count,
     });
     let record_of = |index: usize| read_floats(&slot, 16 + index * RECORD * 4, RECORD);
-    let flows = list["flows"].as_array().cloned().unwrap_or_default();
+    let flows = listed(&list, flow_count);
     let one = |index: usize, flow: &Value| {
         let record = record_of(index);
         json!({"id": flow["id"], "domain": flow["domain"], "channels": flow["channels"], "m": rounded_to_tenth(record[0]), "s": rounded_to_tenth(record[1]), "i": rounded_to_tenth(record[2]), "peak": rounded_to_tenth(record[3]), "tp": rounded_to_tenth(record[7])})
@@ -311,7 +317,7 @@ pub fn status(query: &str) -> Value {
         }
         answer["flow"] = flow_answer;
     } else if wbs_plugin::reply::query_value(query, "flows").as_deref() != Some("0") {
-        answer["flows"] = flows.iter().take(flow_count).enumerate().map(|(index, flow)| one(index, flow)).collect();
+        answer["flows"] = flows.iter().enumerate().map(|(index, flow)| one(index, flow)).collect();
     }
     answer
 }
@@ -367,6 +373,13 @@ mod tests {
 
     /// Tap #70: a hard link of the Tap named like the worker is skipped; the separate worker one folder up is chosen.
     #[cfg(unix)]
+    #[test]
+    fn a_flow_without_a_record_is_not_listed() {
+        let list = json!({"flows": [{"id": "one"}, {"id": "two"}, {"id": "three"}]});
+        assert_eq!(listed(&list, 2), [json!({"id": "one"}), json!({"id": "two"})]);
+        assert!(listed(&json!({}), 2).is_empty());
+    }
+
     #[test]
     fn the_worker_is_never_the_tap_itself() {
         let own_executable = std::env::current_exe().unwrap();

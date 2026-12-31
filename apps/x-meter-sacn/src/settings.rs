@@ -12,6 +12,9 @@ use serde_json::{json, Map, Value};
 /// The colour sets of the lamps.
 pub const COLOURS: [&str; 2] = ["CLASSIC", "MXL"];
 
+/// The most flows in the list of meters: the desk has 1024 universes at most.
+const MOST_METERS: usize = 1024;
+
 /// The settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -132,7 +135,13 @@ impl Settings {
         }
         if let Some(value) = fields.get("meters") {
             let list = value.as_array().ok_or("meters: a list of flow ids ([] = no list)")?;
+            if list.len() > MOST_METERS {
+                return Err(format!("meters: at most {MOST_METERS} flows"));
+            }
             next.meters = list.iter().map(|value| value.as_str().map(String::from).ok_or("meters: flow ids are text")).collect::<Result<_, _>>()?;
+            // each flow once, at its first place
+            let mut seen = std::collections::HashSet::new();
+            next.meters.retain(|flow| seen.insert(flow.clone()));
         }
         if let Some(value) = fields.get("every_flow") {
             next.every_flow = value.as_bool().ok_or("every_flow: true or false")?;
@@ -242,6 +251,9 @@ mod tests {
         assert!(settings.apply(json!({"dest": "nowhere"}).as_object().unwrap()).is_err());
         assert!(settings.apply(json!({"dest": "fe80::1"}).as_object().unwrap()).unwrap_err().contains("IPv6 address cannot be used"));
         assert_eq!(settings, before);
+        assert!(settings.apply(json!({"meters": vec!["a"; MOST_METERS + 1]}).as_object().unwrap()).is_err());
+        settings.apply(json!({"meters": ["b", "a", "b"]}).as_object().unwrap()).unwrap();
+        assert_eq!(settings.meters, ["b", "a"], "each flow once");
         // an address saved by an earlier version stays, and does not turn into multicast
         assert_eq!(Settings::from_json(&json!({"dest": "fe80::1"})).destination, "fe80::1");
         assert!(settings.apply(json!({"universe": 0}).as_object().unwrap()).is_err());

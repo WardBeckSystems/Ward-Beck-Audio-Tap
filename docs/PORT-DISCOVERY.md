@@ -27,7 +27,7 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
   "rows": [
     {"service": "tap-http", "protocol": "tcp", "port": "8467", "tier": "never", "owner": "tap",
      "bind": "wbs-bind", "callers": "token", "what": "The XTM and the Tap API",
-     "active": true, "sockets": [{"protocol": "tcp", "address": "127.0.0.1", "port": 8467, "process": "supervisor"}]}
+     "moved_to": [], "active": true, "sockets": [{"protocol": "tcp", "address": "127.0.0.1", "port": 8467, "process": "supervisor"}]}
   ],
   "other": [{"protocol": "udp", "address": "0.0.0.0", "port": 40000, "process": "engine"}],
   "unanswered": [],
@@ -42,9 +42,10 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
 | Field | Meaning |
 |---|---|
 | `rows` | Each row of the port table, but the `retired` ones. |
+| `moved_to` | The ports that a `WBS_*_PORT` or `WBS_MOS_*` variable gave the service in place of the default in `port`. A socket on one of them belongs to the row. The firewall rule stays on the default. |
 | `active` | `true` or `false`. `null`: the row gives no number to look for (`any`, `ephemeral`), or the system cannot be asked. |
 | `sockets` | The open sockets of the row. `process` is the process of the Tap that holds it (`host/racks.toml`). |
-| `other` | Open sockets of the Tap whose number is in no row: a port that the user chose, a port that the system chose, a socket that only sends, or a port that a `WBS_*_PORT` variable moved (the row of that service then says `false`). |
+| `other` | Open sockets of the Tap whose number is in no row: a port that the user chose, a port that the system chose, or a socket that only sends. |
 | `unanswered` | Processes that run, or start, and did not give their list. Their sockets are missing from the answer. |
 | `adapters` | Each network adapter of this computer, on every system ([DEPLOYMENT.md](DEPLOYMENT.md#network-adapters-and-wi-fi)). `medium`: `loopback`, `wired`, `wireless`, `virtual` or `unknown` (the system does not tell; never a guess). `policy`: `local_only` or `full`. `medium_from`, `policy_from`: `tap.json` when a person chose it. |
 | `adapter_warnings` | What a person must know: an adapter in use that is local only, with the line of `tap.json` that opens it, and a wireless adapter that `tap.json` opens in a profile that sends. Empty in Local only. |
@@ -53,6 +54,10 @@ A socket belongs to the narrowest row that holds its number. An `rtp` row takes 
 multicast group.
 
 ## Limits
+
+- **A UDP socket with a peer is not listed.** It hears that peer only, so nobody else can call it. `ss -uan` shows it
+  as `ESTAB`: a list of `ss` is longer than this answer.
+- **The answer is one moment.** A socket that opens or closes while the processes answer can be missing.
 
 - **Linux only.** On Windows and macOS `supported` is `false` and `active` is `null`.
 - **Sockets of the Tap's processes and of the GStreamer programs that they start** (`gst-launch-1.0`, under the name of

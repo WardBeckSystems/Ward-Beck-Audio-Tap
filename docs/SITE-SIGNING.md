@@ -4,9 +4,13 @@ The site self-update downloads `site.zip` from the Tap's GitHub release. `site.z
 release, so it finds a broken download only. The signature `site.zip.sig` (Ed25519) is made with a private key that
 is not in the release, and the Tap checks it with the public key in `apps/siteupdate/site-signing-key.pub`.
 
-While the key file names no key, the Tap checks the SHA-256 only and `release.yml` gives a warning.
+A Tap that was built with no key in that file takes no new site: it cannot tell who made it.
 
-## Turn it on (one time, by the owner of the repository)
+The tests of `apps/siteupdate` download a signed, an unsigned and a wrongly signed site from a server of their own and
+install the first only. `python3 -I host/tests/site-signing.py` runs the signing step of `release.yml` with a key that
+it throws away.
+
+## Turn it on (one time, by the owner of the repository; done, the key file names a key)
 
 On your own computer, not in a shared folder:
 

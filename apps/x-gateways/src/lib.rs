@@ -160,6 +160,22 @@ struct Seen {
     errors: [String; 4],
 }
 
+impl Seen {
+    /// Lights the loss lamps of the groups whose counters rose since the last poll. A group that `status` no longer has
+    /// is forgotten.
+    fn count_losses(&mut self, status: &Value) {
+        let earlier = std::mem::take(&mut self.counters);
+        self.loss.clear();
+        for group in status["groups"].as_array().into_iter().flatten() {
+            let unique_id = group["uid"].as_str().unwrap_or_default().to_string();
+            let now = group_counters(group);
+            let lit = earlier.get(&unique_id).map_or((false, false), |before| (now.0 > before.0 || now.2 > before.2, now.1 > before.1));
+            self.counters.insert(unique_id.clone(), now);
+            self.loss.insert(unique_id, lit);
+        }
+    }
+}
+
 /// One function: where it answers, whether it answered the last poll, and what went wrong.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Link {
@@ -364,13 +380,7 @@ impl Gateways {
         seen.st_status = st2110_status.ok();
         seen.st_configured = st2110_configuration.map(|document| configured_groups(&document)).unwrap_or_default();
         if let Some(status) = seen.st_status.clone() {
-            for group in status["groups"].as_array().into_iter().flatten() {
-                let unique_id = group["uid"].as_str().unwrap_or_default().to_string();
-                let now = group_counters(group);
-                let before = seen.counters.insert(unique_id.clone(), now);
-                let lit = before.map_or((false, false), |earlier| (now.0 > earlier.0 || now.2 > earlier.2, now.1 > earlier.1));
-                seen.loss.insert(unique_id, lit);
-            }
+            seen.count_losses(&status);
         }
         seen.errors[1] = srt_channels.as_ref().err().cloned().unwrap_or_default();
         seen.srt_channels = srt_channels.ok().map(|reply| reply["channels"].as_array().cloned().or_else(|| reply.as_array().cloned()).unwrap_or_default());

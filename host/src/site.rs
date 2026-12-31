@@ -67,7 +67,7 @@ fn cache_control(relative: &str) -> &'static str {
 /// Why: the Tap serves the XTM offline, on the same origin as the API (Application Programming Interface).
 pub fn site_file(folder: &std::path::Path, path: &str) -> Reply {
     let relative = path.trim_start_matches('/');
-    if relative.split('/').any(|segment| segment == "..") || relative.contains('\\') {
+    if relative.split('/').any(|segment| segment == "..") || relative.contains(['\\', ':']) {
         return Reply::Empty(404);
     }
     let found = |wanted: &str| -> Option<String> {
@@ -135,6 +135,10 @@ mod tests {
         assert!(!mark("/sw.js"), "scripts carry no mark");
         assert_eq!(served(&folder, "/assets/x.js").0, 404, "a missing file with an extension is missing, not the page");
         assert_eq!(served(&folder, "/../etc/passwd").0, 404);
+        // on Windows a path with a drive in it leaves the folder
+        std::fs::create_dir_all(folder.join("C:")).unwrap();
+        std::fs::write(folder.join("C:/outside.txt"), "x").unwrap();
+        assert_eq!(served(&folder, "/C:/outside.txt").0, 404);
         assert_eq!(served(&folder, "/fr-CA/nothing.css").0, 404);
         let _ = std::fs::remove_dir_all(&folder);
     }

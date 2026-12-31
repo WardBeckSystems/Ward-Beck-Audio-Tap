@@ -13,10 +13,15 @@
 use crate::is05;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The agent's default web port (its README: UI (User Interface), /api/v1, health, metrics). Why: "10.0.0.12" means :8095.
 pub const AGENT_PORT: u16 = 8095;
+
+/// The most peers shown, and how long their modes are asked for in all. Why: each peer is one more request, to a host
+/// that the agent names.
+const MOST_PEERS: usize = 64;
+const LONGEST_READ: Duration = Duration::from_secs(8);
 
 /// Gives the agent's base URL (Uniform Resource Locator) from what was typed: a host, host:port or a URL (lower case, no slash at the end).
 ///
@@ -124,14 +129,16 @@ pub fn read(base: &str) -> Value {
         "host_id": information.host_id, "me": true, "up": true, "link_up": true, "link_error": "",
         "lag_ms": worst_lag(&replications, None), "replications": replications.len(), "mode": mode_of(&agent_client, &api), "api": api,
     })];
-    for peer in peers {
+    let started = Instant::now();
+    for peer in peers.into_iter().take(MOST_PEERS) {
         let control = peer.control_url.trim_end_matches('/');
+        let ask = !control.is_empty() && started.elapsed() < LONGEST_READ;
         rows.push(json!({
             "host_id": peer.host_id, "me": false, "up": peer.up, "link_up": peer.link_up,
             "link_error": if peer.link_error.is_empty() { &peer.error } else { &peer.link_error },
             "lag_ms": worst_lag(&replications, Some(&peer.host_id)),
             "replications": replications.iter().filter(|replication| replication.peer == peer.host_id).count(),
-            "mode": if control.is_empty() { String::new() } else { mode_of(&agent_client, control) }, "api": control,
+            "mode": if ask { mode_of(&agent_client, control) } else { String::new() }, "api": control,
         }));
     }
     json!({ "agent": base, "ok": true, "error": null, "rows": rows })

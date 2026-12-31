@@ -23,6 +23,13 @@ pub struct Reader {
     opened: Instant,
 }
 
+/// Gives the position of the sample `head` in a ring of `ring_length` samples (None: the ring has no length).
+///
+/// Why: the length comes from the header of a flow of another program, and a division by 0 ends the thread.
+fn ring_position(head: u64, ring_length: usize) -> Option<usize> {
+    head.checked_rem(ring_length as u64).map(|position| position as usize)
+}
+
 impl Reader {
     /// Gives the flow's facts. Why: the engine sizes its reads with them.
     pub fn flow_information(&self) -> FlowInformation {
@@ -41,7 +48,7 @@ impl Reader {
     ///
     /// Why: the engine reads both readers with the same ring positions.
     pub fn write_head(&self) -> Option<usize> {
-        Some((self.head_index()? % self.flow_information.buffer_length as u64) as usize)
+        ring_position(self.head_index()?, self.flow_information.buffer_length)
     }
 
     /// Reads `count` samples of each channel from ring position `start`. The ring position becomes an index (the
@@ -56,7 +63,8 @@ impl Reader {
         let samples_reader = self.samples.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let Ok(runtime_information) = samples_reader.get_runtime_info() else { return silent() };
         let head = runtime_information.headIndex;
-        let back = ((head % ring_length) + ring_length - (start as u64 % ring_length)) % ring_length;
+        let Some(position) = ring_position(head, self.flow_information.buffer_length) else { return silent() };
+        let back = (position as u64 + ring_length - (start as u64 % ring_length)) % ring_length;
         let Some(first) = head.checked_sub(back) else { return silent() };
         let end = (first + count as u64).min(head);
         let got = end.saturating_sub(first) as usize;
@@ -189,4 +197,15 @@ pub fn compare(flow_id: &str, count: usize) -> Value {
         "max_diff": maximum_difference,
         "match": total > 0 && maximum_difference == 0.0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ring_with_no_length_has_no_position() {
+        assert_eq!(ring_position(1000, 480), Some(40));
+        assert_eq!(ring_position(1000, 0), None);
+    }
 }

@@ -286,6 +286,9 @@ fn run_stack(context: &mut ScriptContext, mut next: Option<&Value>) -> Result<()
                 let count = block.pointer("/extraState/elseIfCount").and_then(|value| value.as_u64()).unwrap_or(0);
                 let mut done = false;
                 for index in 0..=count {
+                    if index > 0 {
+                        step(context)?; // the script gives the count: an empty ELSE IF is a step too
+                    }
                     if truth(&value_of_block(context, input(block, &format!("IF{index}")))?) {
                         run(context, input(block, &format!("DO{index}")))?;
                         done = true;
@@ -308,6 +311,7 @@ fn run_stack(context: &mut ScriptContext, mut next: Option<&Value>) -> Result<()
             "controls_whileUntil" => {
                 let until = field_text(block, "MODE") == "UNTIL";
                 while alive(context) && truth(&value_of_block(context, input(block, "BOOL"))?) != until {
+                    step(context)?; // a loop with nothing in it never ends either
                     run(context, input(block, "DO"))?;
                 }
             }
@@ -425,6 +429,19 @@ mod tests {
         assert_eq!(value_of_block(&mut context, Some(&exclusive_or)).unwrap(), json!(true));
         let compare = json!({"type": "logic_compare", "fields": {"OP": "GT"}, "inputs": {"A": {"block": {"type": "math_number", "fields": {"NUM": 3}}}, "B": {"block": {"type": "math_number", "fields": {"NUM": 2}}}}});
         assert_eq!(value_of_block(&mut context, Some(&compare)).unwrap(), json!(true));
+    }
+
+    /// The empty branches of an IF and the passes of an empty loop count as steps.
+    #[test]
+    fn empty_branches_and_loops_are_stopped() {
+        state().programs.push(crate::Program { id: "empty".into(), name: "EMPTY".into(), mode: Mode::Simulate, workspace: Value::Null });
+        let script = || ScriptContext { id: "empty".into(), name: "EMPTY".into(), epoch: 0, steps: 0, depth: 0, midi: 0.0 };
+        let branches = |count: u64| json!({"type": "controls_if", "extraState": {"elseIfCount": count}});
+        assert!(run(&mut script(), Some(&branches(3))).is_ok());
+        assert!(run(&mut script(), Some(&branches(5_000))).is_err());
+        let endless = json!({"type": "controls_whileUntil", "fields": {"MODE": "UNTIL"}});
+        assert!(run(&mut script(), Some(&endless)).is_err());
+        state().programs.retain(|program| program.id != "empty");
     }
 
     #[test]

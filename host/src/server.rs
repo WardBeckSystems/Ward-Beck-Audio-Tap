@@ -34,6 +34,10 @@ const IDLE_SLICE: Duration = Duration::from_millis(20);
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
 /// The maximum time for the first request on a connection, and for each write. Why: a slow client must not hold a worker.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest time for the whole head of a request, and for its whole body. Why: IO_TIMEOUT is the time of one read, so
+/// a caller that sends one byte at a time could hold a worker of the pool for hours.
+const HEAD_TIME: Duration = Duration::from_secs(10);
+const BODY_TIME: Duration = Duration::from_secs(60);
 /// The server logs a request that takes longer than this (a warning with its path and time). Why: it shows slow routes.
 const SLOW: Duration = Duration::from_secs(2);
 
@@ -131,6 +135,14 @@ pub struct Connection {
     /// The number of answers `respond` began on this connection. Why: after a panic in a route the worker answers
     /// 500 only when the route had not begun its own answer (Tap #75).
     answers: usize,
+    /// The end of the time for the part of the request that is read now, or None between requests (`fill`).
+    ends: Option<Instant>,
+    /// The time for a head and for a body: HEAD_TIME and BODY_TIME. Why: a test takes shorter ones.
+    head_time: Duration,
+    body_time: Duration,
+    /// Tells if the caller can use the Tap (http.rs `known_caller`). Why: the body of a caller that will be refused is
+    /// not read; a test gives its own rule.
+    known_caller: fn(&Request) -> bool,
 }
 
 /// Gives the end of the request head (after the blank line), if the buffer holds it. Why: next_request parses up to it.
@@ -143,11 +155,18 @@ impl Connection {
     pub(crate) fn new(stream: TcpStream) -> Connection {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-        Connection { stream, buffer: Vec::new(), answers: 0 }
+        Connection { stream, buffer: Vec::new(), answers: 0, ends: None, head_time: HEAD_TIME, body_time: BODY_TIME, known_caller: crate::http::known_caller }
     }
 
     /// Reads up to 8 KiB more into the buffer. Gives 0 when the client closed. Why: the parse functions read through it.
     fn fill(&mut self) -> io::Result<usize> {
+        if let Some(ends) = self.ends {
+            let left = ends.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            let _ = self.stream.set_read_timeout(Some(left.min(IO_TIMEOUT)));
+        }
         let mut chunk = [0u8; 8192];
         let byte_count = self.stream.read(&mut chunk)?;
         self.buffer.extend_from_slice(&chunk[..byte_count]);
@@ -202,12 +221,22 @@ impl Connection {
         }
     }
 
-    /// Reads the next request. It gives None when the client closed, stopped (keep-alive) or sent no HTTP.
+    /// Reads the next request (`read_request`), each part within its time. Why: the worker loops on it for each request
+    /// of a connection.
+    pub fn next_request(&mut self) -> Result<Option<Request>, u16> {
+        self.ends = Some(Instant::now() + self.head_time);
+        let request = self.read_request();
+        self.ends = None;
+        let _ = self.stream.set_read_timeout(Some(IO_TIMEOUT));
+        request
+    }
+
+    /// Reads a request. It gives None when the client closed, stopped (keep-alive) or sent no HTTP.
     /// It gives Err(status) for a request to refuse (431, 413, 400) before the connection closes.
     ///
-    /// Why: the worker loops on it for each request of a connection.
-    pub fn next_request(&mut self, first: bool) -> Result<Option<Request>, u16> {
-        let _ = self.stream.set_read_timeout(Some(if first { IO_TIMEOUT } else { KEEP_ALIVE }));
+    /// The body of a caller that the Tap refuses stays unread, and the connection closes after the answer. Why: a
+    /// caller with no token must not fill the memory (16 MiB for each worker) or hold a worker.
+    fn read_request(&mut self) -> Result<Option<Request>, u16> {
         let end = loop {
             if let Some(head_end) = find_head_end(&self.buffer) {
                 break head_end;
@@ -220,7 +249,6 @@ impl Connection {
                 Ok(_) => {}
             }
         };
-        let _ = self.stream.set_read_timeout(Some(IO_TIMEOUT));
         let head: Vec<u8> = self.buffer.drain(..end).collect();
         let head = String::from_utf8_lossy(&head[..end - 4]).into_owned();
         let mut lines = head.split("\r\n");
@@ -249,6 +277,13 @@ impl Connection {
             }
             return Ok(Some(request));
         }
+        if !(self.known_caller)(&request) {
+            request.headers.retain(|(name, _)| !name.eq_ignore_ascii_case("Connection"));
+            request.headers.push(("Connection".into(), "close".into()));
+            request.body_error = Some("the body was not read".into());
+            return Ok(Some(request));
+        }
+        self.ends = Some(Instant::now() + self.body_time);
         if request.header("Expect").is_some_and(|expectation| expectation.eq_ignore_ascii_case("100-continue")) {
             let _ = self.stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
@@ -264,7 +299,17 @@ impl Connection {
             let size = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16).map_err(|_| 400u16)?;
             if size == 0 {
                 // The trailers, up to the blank line.
-                while !self.take_line().map_err(|_| 400u16)?.is_empty() {}
+                let mut trailer_bytes = 0;
+                loop {
+                    let trailer = self.take_line().map_err(|_| 400u16)?;
+                    trailer_bytes += trailer.len() + 2;
+                    if trailer_bytes > MAXIMUM_HEAD {
+                        return Err(431);
+                    }
+                    if trailer.is_empty() {
+                        break;
+                    }
+                }
                 break;
             }
             // Compare with the room that is left: a sum with the client's number can overflow.
@@ -423,7 +468,7 @@ fn work(job: Job) {
         if !first && !connection.wait_for_request(&QUEUED) {
             return;
         }
-        match connection.next_request(first) {
+        match connection.next_request() {
             Ok(Some(request)) => {
                 if !busy_now.0 {
                     busy_now.0 = true;
@@ -622,24 +667,71 @@ mod tests {
         let (mut client, mut connection) = pair();
         client.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
         assert!(connection.wait_for_request(&AtomicUsize::new(1)));
-        assert!(connection.next_request(false).unwrap().is_some());
+        assert!(connection.next_request().unwrap().is_some());
     }
 
     #[test]
     fn parses_length_chunked_and_keep_alive() {
         let (mut client, mut connection) = pair();
         client.write_all(b"POST /api/x?y=1 HTTP/1.1\r\nHost: h\r\nContent-Length: 3\r\n\r\nabcGET / HTTP/1.0\r\n\r\n").unwrap();
-        let request = connection.next_request(true).unwrap().unwrap();
+        let request = connection.next_request().unwrap().unwrap();
         assert_eq!((request.method.as_str(), request.url.as_str(), request.body.as_slice(), request.keep_alive()), ("POST", "/api/x?y=1", &b"abc"[..], true));
-        let request = connection.next_request(false).unwrap().unwrap();
+        let request = connection.next_request().unwrap().unwrap();
         assert_eq!((request.method.as_str(), request.keep_alive(), request.http11), ("GET", false, false));
         client.write_all(b"POST /c HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap();
-        let request = connection.next_request(false).unwrap().unwrap();
+        let request = connection.next_request().unwrap().unwrap();
         assert_eq!((request.body.as_slice(), request.keep_alive()), (&b"abcde"[..], false));
         client.write_all(b"POST /b HTTP/1.1\r\nContent-Length: x\r\n\r\n").unwrap();
-        assert!(connection.next_request(false).unwrap().unwrap().body_error.is_some());
+        assert!(connection.next_request().unwrap().unwrap().body_error.is_some());
         drop(client);
-        assert!(connection.next_request(false).unwrap().is_none());
+        assert!(connection.next_request().unwrap().is_none());
+    }
+
+    /// A caller that sends a byte now and then holds the worker for the time of the head, or of the body, not longer.
+    #[test]
+    fn a_slow_request_ends_at_its_time() {
+        for (start, status) in [("GET / HTTP/1.1\r\nHost: ", None), ("POST / HTTP/1.1\r\nContent-Length: 9000\r\n\r\n", Some(400)), ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n", Some(400))] {
+            let (mut client, mut connection) = pair();
+            (connection.head_time, connection.body_time) = (Duration::from_millis(300), Duration::from_millis(300));
+            client.write_all(start.as_bytes()).unwrap();
+            let sender = std::thread::spawn(move || {
+                let end = Instant::now() + Duration::from_secs(3);
+                while Instant::now() < end && client.write_all(b"x: y\r\n").is_ok() {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            });
+            let started = Instant::now();
+            assert_eq!(connection.next_request().err(), status, "{start}");
+            assert!(started.elapsed() < Duration::from_secs(2), "{start}: {:?}", started.elapsed());
+            drop(connection);
+            sender.join().unwrap();
+        }
+    }
+
+    /// The lines after the last chunk have a limit.
+    #[test]
+    fn endless_trailers_are_refused() {
+        let (mut client, mut connection) = pair();
+        let sender = std::thread::spawn(move || {
+            let _ = client.write_all(b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n");
+            let _ = client.write_all("a: b\r\n".repeat(20_000).as_bytes());
+            let _ = client.write_all(b"\r\n");
+        });
+        assert_eq!(connection.next_request().err(), Some(431));
+        drop(connection);
+        sender.join().unwrap();
+    }
+
+    /// The body of a caller that will be refused is not read: the request comes at once, and the connection closes.
+    #[test]
+    fn the_body_of_an_unknown_caller_stays_unread() {
+        let (mut client, mut connection) = pair();
+        connection.known_caller = |_| false;
+        client.write_all(b"POST / HTTP/1.1\r\nConnection: keep-alive\r\nContent-Length: 9000000\r\n\r\nabc").unwrap();
+        let started = Instant::now();
+        let request = connection.next_request().unwrap().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(request.body.is_empty() && request.body_error.is_some() && !request.keep_alive());
     }
 
     #[test]

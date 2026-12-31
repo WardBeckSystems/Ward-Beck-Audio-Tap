@@ -28,10 +28,6 @@ use wbs_common::is_shutting_down;
 struct Registries {
     /// {ip: node dict}
     nmos: Map<String, Value>,
-    /// {name: device dict}
-    dante: Map<String, Value>,
-    /// {name: stream dict}
-    ravenna: Map<String, Value>,
     /// The complete telemetry of the 4th layer ({} until the first discovery round).
     aoip: Value,
 }
@@ -42,8 +38,6 @@ fn registries() -> MutexGuard<'static, Registries> {
     REGISTRIES.get_or_init(|| {
         Mutex::new(Registries {
             nmos: Map::new(),
-            dante: Map::new(),
-            ravenna: Map::new(),
             aoip: Value::Object(Map::new()),
         })
     })
@@ -94,19 +88,8 @@ pub fn discover_aoip_network() {
     discover_nmos_nodes();
     let Some(aoip_data) = guard(|| services::pipeline().inspect_aoip(true)) else { return };
     let _state_guard = state_lock();
-    let mut locked_registries = registries();
-    locked_registries.aoip = aoip_data.clone();
-    let list = |section_key: &str, list_key: &str| -> Vec<Value> {
-        aoip_data.get(section_key).and_then(|section| section.get(list_key)).and_then(|list| list.as_array()).cloned().unwrap_or_default()
-    };
-    for device in list("dante", "devices") {
-        let Some(name) = device.get("name") else { return }; // In Python, a KeyError ended the round.
-        locked_registries.dante.insert(wbs_values::text_of(name), device.clone());
-    }
-    for stream in list("ravenna", "streams") {
-        let Some(name) = stream.get("name") else { return };
-        locked_registries.ravenna.insert(wbs_values::text_of(name), stream.clone());
-    }
+    // The Dante devices and the RAVENNA streams are in it. No list of every name ever heard: nothing read it, and it only grew.
+    registries().aoip = aoip_data;
 }
 
 /// Runs in the background: each 5 s it refreshes the NMOS, Dante and RAVENNA announcements, the CBC (Canadian Broadcasting Corporation) Test Generator and

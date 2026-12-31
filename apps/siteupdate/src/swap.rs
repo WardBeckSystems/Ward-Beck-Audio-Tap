@@ -140,14 +140,13 @@ fn same_version(folder: &Path, version: &str) -> Result<(), String> {
     }
 }
 
-/// Installs a downloaded `site.zip` (at `work(site).zip`): verify the checksum and, when this Tap has a key, the
-/// signature, unpack to `site.new`, check the version, swap. `swapping` is called after the checks of the zip
+/// Installs a downloaded `site.zip` (at `work(site).zip`): verify the checksum and the signature, unpack to `site.new`, check the version, swap. `swapping` is called after the checks of the zip
 /// passed. The work files go in all cases.
 /// Why: the update after the download; one call, so that a fault anywhere keeps `site/`.
-pub fn install(site: &Path, sum_text: &str, signed: Option<Signed>, version: &str, swapping: impl FnOnce()) -> Result<(), String> {
+pub fn install(site: &Path, sum_text: &str, signed: Signed, version: &str, swapping: impl FnOnce()) -> Result<(), String> {
     let work = work(site);
     let result = verify(&work.zip, sum_text)
-        .and_then(|_| signed.map_or(Ok(()), |signed| signature::verify(&work.zip, signed.signature, signed.public_key)))
+        .and_then(|_| signature::verify(&work.zip, signed.signature, signed.public_key))
         .and_then(|_| {
             swapping();
             unpack(&work.zip, &work.new)?;
@@ -205,6 +204,17 @@ mod tests {
         format!("{}  site.zip\n", sha256_hexadecimal(path).unwrap())
     }
 
+    /// Gives the signature of a file by the key of the tests.
+    fn signature_of(path: &Path) -> Vec<u8> {
+        signature::test_key::sign(&std::fs::read(path).unwrap())
+    }
+
+    /// Gives `signature` with the key of the tests.
+    fn signed(signature: &[u8]) -> Signed<'_> {
+        static KEY: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+        Signed { signature, public_key: KEY.get_or_init(signature::test_key::public) }
+    }
+
     #[test]
     fn sums() {
         let temporary = TemporaryFolder::new("sum");
@@ -224,7 +234,7 @@ mod tests {
         let work = work(&site_folder);
         zip_of(&work.zip, &[("index.html", "<div id=app>26.12.13-1"), ("site-version.json", "{\"xtm_version\":\"26.12.13-1\"}"), ("assets/b.js", "new")]);
         let sum = sum_line(&work.zip);
-        install(&site_folder, &sum, None, "26.12.13-1", || ()).unwrap();
+        install(&site_folder, &sum, signed(&signature_of(&work.zip)), "26.12.13-1", || ()).unwrap();
         assert_eq!(std::fs::read_to_string(site_folder.join("index.html")).unwrap(), "<div id=app>26.12.13-1", "the new site is in place");
         assert!(site_folder.join("assets/b.js").is_file() && !site_folder.join("assets/a.js").exists(), "the new files only");
         assert_eq!(std::fs::read_to_string(work.previous.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "the old site is kept");
@@ -243,18 +253,18 @@ mod tests {
         let work = work(&site_folder);
         zip_of(&work.zip, &[("index.html", "x"), ("site-version.json", "{}")]);
         let wrong = format!("{}  site.zip", "0".repeat(64));
-        let error = install(&site_folder, &wrong, None, "26.12.13-1", || panic!("no swap after a bad checksum")).unwrap_err();
+        let error = install(&site_folder, &wrong, signed(&signature_of(&work.zip)), "26.12.13-1", || panic!("no swap after a bad checksum")).unwrap_err();
         assert!(error.contains("checksum mismatch"), "{error}");
         assert_eq!(std::fs::read_to_string(site_folder.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "refused: the site stays");
         assert!(!work.previous.exists() && !work.zip.exists());
         // the right sum, but no site-version.json in the zip
         zip_of(&work.zip, &[("index.html", "x")]);
-        let error = install(&site_folder, &sum_line(&work.zip), None, "26.12.13-1", || ()).unwrap_err();
+        let error = install(&site_folder, &sum_line(&work.zip), signed(&signature_of(&work.zip)), "26.12.13-1", || ()).unwrap_err();
         assert!(error.contains("site-version.json"), "{error}");
         assert!(site_folder.join("assets/a.js").is_file(), "the site stays");
         // an entry that climbs out of the folder
         zip_of(&work.zip, &[("../evil.html", "x"), ("index.html", "x"), ("site-version.json", "{}")]);
-        let error = install(&site_folder, &sum_line(&work.zip), None, "26.12.13-1", || ()).unwrap_err();
+        let error = install(&site_folder, &sum_line(&work.zip), signed(&signature_of(&work.zip)), "26.12.13-1", || ()).unwrap_err();
         assert!(error.contains("outside"), "{error}");
         assert!(!temporary.0.join("evil.html").exists());
     }
@@ -267,13 +277,12 @@ mod tests {
         let work = work(&site_folder);
         let files = [("index.html", "x"), ("site-version.json", "{\"xtm_version\":\"26.12.11-1\"}")];
         zip_of(&work.zip, &files);
-        let signed = Signed { signature: &[0; 64], public_key: &[7; 32] };
-        let error = install(&site_folder, &sum_line(&work.zip), Some(signed), "26.12.13-1", || panic!("no swap after a bad signature")).unwrap_err();
+        let error = install(&site_folder, &sum_line(&work.zip), signed(&[0; 64]), "26.12.13-1", || panic!("no swap after a bad signature")).unwrap_err();
         assert!(error.contains("bad signature"), "{error}");
         assert!(!work.zip.exists());
         // an old site under a newer version
         zip_of(&work.zip, &files);
-        let error = install(&site_folder, &sum_line(&work.zip), None, "26.12.13-1", || ()).unwrap_err();
+        let error = install(&site_folder, &sum_line(&work.zip), signed(&signature_of(&work.zip)), "26.12.13-1", || ()).unwrap_err();
         assert!(error.contains("26.12.11-1"), "{error}");
         assert_eq!(std::fs::read_to_string(site_folder.join("index.html")).unwrap(), "<div id=app>26.12.12-1", "the site stays");
     }
