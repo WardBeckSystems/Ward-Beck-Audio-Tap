@@ -177,7 +177,7 @@ impl Drop for Partial {
 }
 
 /// Renames a file, and never over another one.
-pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     match rename_no_replace(from, to) {
         // A disk that does not know the flag.
@@ -204,7 +204,7 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 /// Waits until the disk has the names in `folder`. A disk that cannot do that is not an error.
-pub(crate) fn settle_folder(folder: &Path) {
+pub fn settle_folder(folder: &Path) {
     if let Ok(folder) = File::open(folder) {
         let _ = folder.sync_all();
     }
@@ -218,8 +218,9 @@ pub(crate) fn check_space(folder: &Path, bytes: u64, reserve: u64) -> Result<(),
     }
 }
 
+/// Gives the free bytes on the disk of `folder`. None: this system does not tell.
 #[cfg(unix)]
-fn free_bytes(folder: &Path) -> Option<u64> {
+pub fn free_bytes(folder: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let folder = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
     // SAFETY: the text ends with a zero, and the call fills the structure when it gives zero.
@@ -230,6 +231,6 @@ fn free_bytes(folder: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_bytes(_: &Path) -> Option<u64> {
+pub fn free_bytes(_: &Path) -> Option<u64> {
     None
 }

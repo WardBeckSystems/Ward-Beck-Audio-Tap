@@ -167,6 +167,7 @@ wbs-ledger = { workspace = true, optional = true }
 wbs-as-run-app = { workspace = true, optional = true }
 wbs-as-run.workspace = true
 wbs-as-run-log.workspace = true
+wbs-delivery = { workspace = true, optional = true }
 wbs-x-companions = { workspace = true, optional = true }
 # by path, not from the workspace table: the root Cargo.toml is under an open pull request (build.rs reads either)
 wbs-x-blackmagic = { path = "../apps/x-blackmagic", optional = true }
@@ -207,7 +208,7 @@ plugins = [
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
     "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1", "wbs-x-vlc",
     "wbs-x-companions", "wbs-x-blackmagic", "wbs-transport-stream-receiver", "wbs-transport-stream-sender",
-    "wbs-x-player", "wbs-x-camera-follow", "wbs-proxies", "wbs-catalogue", "wbs-import", "wbs-ledger", "wbs-as-run-app",
+    "wbs-x-player", "wbs-x-camera-follow", "wbs-proxies", "wbs-catalogue", "wbs-import", "wbs-ledger", "wbs-as-run-app", "wbs-delivery",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),

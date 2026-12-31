@@ -138,6 +138,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | import | IMPORT (`/api/import`): audio files from a card, a folder or an upload into a store, one at a time and at the lowest priority |
 | ledger | The asset ledger (`/api/ledger`): the record of what happened to each recording, and the scrubber that reads them again at the lowest priority |
 | as-run | The as-run log (`/api/as-run`): what the players really played on a day, the comparison with a planned log, and the hand-over to the asset catalogue. The writer is not here: it is a thread in each process that has a player |
+| delivery | Delivery packages (`/api/delivery`): files rendered to a delivery profile, checked, in one folder with a manifest, one job at a time at the lowest priority |
 | x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
 | x-camera-follow | CAMERA FOLLOW: the automatic camera director; it reads the A566 speech gates and the faders and gives orders to `x-blackmagic` |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |

@@ -150,6 +150,32 @@ A message of a newsroom system never loads, starts or stops a player: it is held
 confirming one of them, need `"arm": true`. No player is chosen at first: `{"action": "player", "player": 1}` chooses it.
 400: a wrong request. 409: it cannot be done, with the reason.
 
+### Delivery packages `/api/delivery`
+
+Files for a receiver, rendered from recordings and virtual clips to a delivery profile, checked, in one folder with a manifest
+and SHA-256 (Secure Hash Algorithm, 256 bits) checksums (WBSps.ca-Site-building-tools #159,
+[utils/delivery-package](../utils/delivery-package/README.md)). A check that fails stops the delivery and says why. The
+loudness is told, never corrected. The package stays in `WBS_DELIVERY_FOLDER` ([DEPLOYMENT.md](DEPLOYMENT.md)): no route sends it.
+
+| GET | Gives |
+|---|---|
+| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files}`. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
+| `/api/delivery?profiles=1` | Each whole profile, with the document that each value comes from |
+| `/api/delivery?packages=1` | `{packages: [{package, uuid, title, made_at, profile}]}` |
+| `/api/delivery?verify=<package>` | `{is_whole, problems}`: reads all the files of the package again |
+
+| POST body | Does |
+|---|---|
+| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}` |
+| `{"action": "stop", "job"?}` | Stops one job, or all of them. Nothing of a stopped package stays |
+
+400: a wrong request.
+
+```sh
+curl -s -X POST http://127.0.0.1:8467/api/delivery -d '{"action": "deliver", "profile": "EBU R 128 exchange", "title": "Harbour at night",
+  "files": [{"role": "mix", "layout": "stereo", "asset": "0195d3a0-0000-7000-8000-0000000000aa"}]}'
+```
+
 ### Declare who, where and on what microphone: `/api/sprockets/declaration`
 
 A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules
@@ -185,7 +211,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
-| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
 
 | POST body | Does |
 |---|---|

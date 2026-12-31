@@ -161,6 +161,16 @@ fn an_address_gives_the_file_where_it_is_now() {
     *REPORTS.lock().unwrap() = [None, None, None];
 }
 
+/// Checks the document with named data types only, as a package that leaves asks for it: it never has the rights.
+fn check_the_named_data_types() {
+    let only = |data_types: &str| send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}&data_types={data_types}"));
+    assert!(only("titles,languages").1.contains("Nuit d’été") && !only("languages").1.contains("Nuit d’été"));
+    for (data_types, reason) in [("titles,rights", "stay in the catalogue"), ("tittles", "no data type"), ("", "no data type")] {
+        let (status, answer) = only(data_types);
+        assert!(status == 400 && answer.contains(reason), "{answer}");
+    }
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -179,6 +189,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(status, 409);
     let (status, document) = send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}"));
     assert!(status == 200 && document.contains("Nuit d’été") && !document.contains("A. Person"), "{document}");
+    check_the_named_data_types();
     let (status, answer) = act(json!({"action": "import", "uuid": ASSET, "xml": document}));
     assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
     assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
