@@ -75,6 +75,52 @@ fn check_people() {
     assert!(!send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}")).1.contains("Testa"));
 }
 
+/// The quarantine and the last check, as their own routes give them.
+struct Reporters;
+static REPORTS: std::sync::Mutex<[Option<Value>; 2]> = std::sync::Mutex::new([None, None]);
+
+impl wbs_plugin::Plugin for Reporters {
+    fn name(&self) -> &'static str {
+        "reporters"
+    }
+
+    fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
+        let place = ["/api/import", "/api/ledger/scrub"].iter().position(|own| *own == path)?;
+        assert_eq!(query, ["quarantine=1", ""][place]);
+        REPORTS.lock().unwrap()[place].as_ref().map(|report| Ok(wbs_plugin::json_reply(report)))
+    }
+}
+
+/// Checks the list for one asset, and for everything that is quarantined or damaged now. `ASSET` is derived from `source`.
+fn what_a_bad_recording_affects(source: &str) {
+    let expected = json!({"uuid": ASSET, "steps": 1, "source": source, "through": {"asset": source, "relation": "isDerivedFrom"}, "in_catalogue": true, "files": []});
+    assert_eq!(get(&format!("affected={source}")), (200, json!({"count": 1, "complete": true, "affected": [expected]})));
+    assert_eq!((get("affected=take").0, get(&format!("affected={source}&limit=0")).0), (400, 400));
+    // Nobody can be asked: that is told, and is not the same as nothing bad.
+    wbs_plugin::register(&Reporters);
+    let (_, answer) = get("affected=1");
+    assert_eq!((&answer["count"], &answer["sources"], answer["not_known"].as_array().unwrap().len()), (&json!(0), &json!([]), 2), "{answer}");
+    let other = "019b7212-0000-7000-8000-00000000000e";
+    *REPORTS.lock().unwrap() = [
+        Some(json!({"quarantine": [{"uuid": source, "path": "/store/Quarantine/take.wav", "reasons": ["cut short"]}], "closed": ["/other"]})),
+        Some(json!({"run": {"finished": "2026-12-31T00:00:00Z", "unread": []}, "error": null, "problems": [
+            {"path": "/bin/take.wav", "asset": source, "outcome": "changed", "good_copies": ["/copy/take.wav"]},
+            {"path": "/bin/lost.wav", "asset": other, "outcome": "missing", "good_copies": []},
+            {"path": "/bin/old.wav", "asset": null, "outcome": "unreadable", "message": "input/output error", "good_copies": []}]})),
+    ];
+    let (_, answer) = get("affected=1");
+    assert_eq!((&answer["count"], &answer["affected"][0]["uuid"], &answer["not_known"]), (&json!(1), &json!(ASSET), &json!(["/api/import: the store /other is not open"])));
+    let faults = json!([
+        {"fault": "quarantined", "path": "/store/Quarantine/take.wav", "reasons": ["cut short"], "good_copies": []},
+        {"fault": "changed", "path": "/bin/take.wav", "reasons": [], "good_copies": ["/copy/take.wav"]}]);
+    assert_eq!((&answer["sources"][0], &answer["sources"][1]["uuid"]), (&json!({"uuid": source, "faults": faults}), &json!(other)));
+    assert_eq!(answer["without_identity"], json!([{"fault": "unreadable", "path": "/bin/old.wav", "reasons": ["input/output error"], "good_copies": []}]));
+    // A check that never ran, or did not finish, says nothing about the recordings.
+    REPORTS.lock().unwrap()[1] = Some(json!({"run": null, "problems": [], "error": "the disk is full"}));
+    assert_eq!(get("affected=1").1["not_known"].as_array().unwrap().len(), 3);
+    *REPORTS.lock().unwrap() = [None, None];
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -103,6 +149,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get(&format!("lineage={source}")).1["descendants"], json!([{"uuid": ASSET, "steps": 1, "in_catalogue": true}]));
     assert_eq!(get("lineage=019b7212-0000-7000-8000-00000000000d").0, 404);
     assert_eq!(get("search=nuit").1, json!({"found": []}));
+    what_a_bad_recording_affects(source);
     the_plan_is_beside_the_history();
     the_provider_is_in_the_documents();
     the_other_tiers_are_not_edited_here();

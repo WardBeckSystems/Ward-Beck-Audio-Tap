@@ -4805,6 +4805,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-asset-address"
+version = "26.12.22"
+dependencies = [
+ "serde_json",
+ "sha2 0.10.9",
+ "wbs-plugin",
+]
+
+[[package]]
 name = "wbs-asset-catalogue"
 version = "26.12.30"
 dependencies = [
@@ -4814,6 +4823,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "uuid",
+ "wbs-asset-address",
 ]
 
 [[package]]

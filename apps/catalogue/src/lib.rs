@@ -9,6 +9,10 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
+//! GET  /api/catalogue?affected=1         {sources: [{uuid, faults}], affected, count, complete, without_identity, not_known}:
+//!                                        everything that a quarantined or damaged recording affects; &limit= &offset=
+//! GET  /api/catalogue?affected=<uuid>    {count, complete, affected: [{uuid, steps, source, through, in_catalogue, files}]}:
+//!                                        the same for one asset, whatever its state
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
 //! GET  /api/catalogue?reconcile=<uuid>   {planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}:
 //!                                        the plan of the asset beside what was published; &tolerance=<seconds>
@@ -32,6 +36,7 @@
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
 
+mod affected;
 mod plugin;
 mod queue;
 
@@ -98,12 +103,21 @@ fn number(query: &str, key: &str, otherwise: u32) -> Result<u32> {
     query_value(query, key).map_or(Ok(otherwise), |text| text.trim().parse().map_err(|_| Error::Refused(format!("{key} is a whole number"))))
 }
 
+/// Gives what every bad recording affects (`1`), or what the asset `which` does.
+fn affected(which: &str, query: &str) -> Result<Value> {
+    let (offset, limit) = (number(query, "offset", 0)? as usize, number(query, "limit", 1000)? as usize);
+    let store = store()?;
+    if which == "1" { affected::of_every_fault(&store, offset, limit) } else { store.affected(&[which.to_string()], offset, limit) }
+}
+
 /// Answers GET /api/catalogue.
 fn read(query: &str) -> Result<Value> {
     if let Some(uuid) = query_value(query, "uuid") {
         store()?.asset(&uuid)
     } else if let Some(uuid) = query_value(query, "lineage") {
         store()?.lineage(&uuid)
+    } else if let Some(which) = query_value(query, "affected") {
+        affected(which.trim(), query)
     } else if let Some(words) = query_value(query, "search") {
         let search = Search { words, language: query_value(query, "language"), data_type: query_value(query, "data_type"), limit: number(query, "limit", 0)? };
         Ok(json!({"found": store()?.search(&search)?}))
