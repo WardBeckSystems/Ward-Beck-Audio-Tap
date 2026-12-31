@@ -25,7 +25,7 @@ mod verify;
 mod wave;
 
 pub use chain::{Chain, Found, Head, SEGMENT_BYTES};
-pub use entry::{place_of, Actor, ActorKind, Entry, Event, Ledger, Outcome};
+pub use entry::{place_of, Actor, ActorKind, Entry, Event, Ledger, Outcome, TAKEN_AWAY};
 pub use error::{Error, Result};
 pub use line::{Interruption, Line, Missed, LONGEST_LINE, NOTHING_BEFORE};
 pub use list::{FileList, KnownFile, Listing, SidecarList, Unread};

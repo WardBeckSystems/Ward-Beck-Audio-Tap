@@ -23,6 +23,8 @@ const LONGEST_METADATA: u64 = 16 << 20;
 const MOST_CHUNKS: usize = 1000;
 /// Why the chunks of a file with sizes of 64 bits are not copied.
 const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64)";
+/// Why the chunks of a FLAC (Free Lossless Audio Codec) file are not copied: it has none.
+const IS_FLAC: &str = "it is a FLAC file";
 /// The size of one read of audio.
 const READ_SIZE: usize = 1 << 20;
 
@@ -159,7 +161,7 @@ impl WaveFile {
             audio_sha256: comment("AUDIO_SHA256").and_then(checksum_in),
             made: comment("RECIPE").and_then(made_by),
             length,
-            fault: Some("it is a FLAC file".into()),
+            fault: Some(IS_FLAC.into()),
             ..WaveFile::default()
         })
     }
@@ -186,6 +188,15 @@ impl WaveFile {
         let audio = self.chunks.iter().find(|chunk| &chunk.name == b"data").filter(|_| self.fault.is_none());
         let file_length = (!self.is_export()).then_some(self.length);
         FileFacts { asset, format: &self.format, broadcast: &self.broadcast, audio_length: audio.map(|chunk| chunk.length), file_length }
+    }
+
+    /// Gives where the audio starts and how many bytes it has, also in a file above 4 gigabytes. None: there is none to be found.
+    pub fn audio_place(&self) -> Option<(u64, u64)> {
+        self.chunks.iter().find(|chunk| &chunk.name == b"data").map(|chunk| (chunk.start, chunk.length))
+    }
+
+    pub fn is_flac(&self) -> bool {
+        self.fault.as_deref() == Some(IS_FLAC)
     }
 
     /// Tells whether the file has exactly this document.

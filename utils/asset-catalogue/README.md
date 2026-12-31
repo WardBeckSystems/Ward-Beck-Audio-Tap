@@ -216,6 +216,7 @@ catalogue is filled from the sidecars.
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/lifecycle.rs`, `src/holds.rs` | The states, the purge list, the legal holds and what they cover |
+| `src/storage_tiers.rs` | The storage tiers, the rule for each state, and how far each move is ([utils/storage-tiers](../storage-tiers/README.md)) |
 | `src/held_files.rs` | Are the files of the held assets still there |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
@@ -223,7 +224,7 @@ catalogue is filled from the sidecars.
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
 | `src/sidecar.rs`, `sidecar_import.rs` | The sidecars of archived recordings, and the way back from them |
-| `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `sidecars/` | The shared tables, the provider, the history, what is inherited, and the sidecars |
+| `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `storage_tiers/`, `sidecars/` | The shared tables, the provider, the history, what is inherited, the storage tiers, and the sidecars |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type

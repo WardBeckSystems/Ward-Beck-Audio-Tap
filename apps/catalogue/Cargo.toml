@@ -15,12 +15,12 @@ wbs-asset-address.workspace = true
 wbs-asset-catalogue.workspace = true
 wbs-asset-ledger.workspace = true
 wbs-common.workspace = true
+wbs-hold-gate.workspace = true
+wbs-ingest.workspace = true
 wbs-log.workspace = true
 wbs-music-analysis.workspace = true
 wbs-plugin.workspace = true
-
-[dev-dependencies]
-wbs-hold-gate.workspace = true
+wbs-storage-tiers.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

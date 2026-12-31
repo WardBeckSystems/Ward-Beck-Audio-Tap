@@ -32,7 +32,7 @@ fn only_the_allowed_transitions_are_taken() {
 
 #[test]
 fn the_history_has_who_when_and_why_and_stays() {
-    let folder = Folder::new("history");
+    let folder = Folder::new("lifecycle-history");
     let store = folder.store();
     store.register_asset(TAKE).unwrap();
     assert_eq!((&store.life(TAKE).unwrap()["state"], store.life(TAKE).unwrap()["history"].as_array().unwrap().len()), (&json!(null), 0));
