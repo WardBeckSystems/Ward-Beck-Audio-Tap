@@ -224,3 +224,6 @@ catalogue = ["wbs-catalogue"]
 # IMPORT: audio files from a card, a folder or an upload into a store: a process of its own, so that the disk work is away
 # from the audio (WBSps.ca-Site-building-tools#144). Appended, as above.
 import = ["wbs-import"]
+# ASSET LEDGER: the record of what happened to each recording, and the scrubber that reads them again: a process of its own,
+# so that the disk work is away from the audio (WBSps.ca-Site-building-tools#154). Appended, as above.
+ledger = ["wbs-ledger"]

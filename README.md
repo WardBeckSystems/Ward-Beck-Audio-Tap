@@ -589,6 +589,7 @@ answers with an inert default, so any application can be left out of a build.
 | `apps/x-vlc` | `/api/vlc` | VLC REMOTE: a relay to the web interface of a VLC media player |
 | `apps/x-camera-follow` | `/api/camera-follow`, `/api/camera-follow/log` | CAMERA FOLLOW: an automatic camera director; an ATEM switcher follows the person who talks ([README](apps/x-camera-follow/README.md)) |
 | `apps/daw` | `/api/daw` | The list of Ward-Beck plug-ins that run in a DAW (Digital Audio Workstation) on this computer |
+| `apps/ledger` | `/api/ledger` | The asset ledger: what happened to each recording, and the scrubber that finds changed audio ([utils/asset-ledger](utils/asset-ledger/README.md)) |
 | `apps/snapshot` | `/api/snapshot` | Snapshots and cues of the console |
 | `apps/proxies` | `/api/proxies` | Peak files, waveform pictures and Opus listening proxies of finished recordings, in a cache ([utils/audio-proxies](utils/audio-proxies/README.md)) |
 | `apps/import` | `/api/import` | IMPORT: audio files from a card, a folder or an upload into a store, verified by their hash, with every header in one record ([utils/ingest](utils/ingest/README.md)) |

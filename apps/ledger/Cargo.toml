@@ -1,0 +1,20 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-ledger"
+description = "The routes of the asset ledger: read it, check its chain, read the last scrub report, and the thread that scrubs the recordings (WardBeckSystems/WBSps.ca-Site-building-tools#154)"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid = "1"
+wbs-asset-ledger.workspace = true
+wbs-common.workspace = true
+wbs-log.workspace = true
+wbs-plugin.workspace = true
+
+[build-dependencies]
+wbs-plugin-build.workspace = true

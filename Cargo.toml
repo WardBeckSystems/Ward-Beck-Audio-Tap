@@ -128,6 +128,9 @@ wbs-audio-profile = { path = "utils/audio-profile" }
 wbs-tally = { path = "SUB MODULE - core/utils/tally" }
 # what is known of each recording: the EBUCore metadata in a SQLite database (WBSps.ca-Site-building-tools#140)
 wbs-asset-catalogue = { path = "utils/asset-catalogue" }
+# what happened to each recording, in a hash-chained record, and the scrubber that finds changed audio
+# (WBSps.ca-Site-building-tools#154)
+wbs-asset-ledger = { path = "utils/asset-ledger" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }
@@ -227,6 +230,8 @@ wbs-proxies = { path = "apps/proxies" }
 wbs-catalogue = { path = "apps/catalogue" }
 # IMPORT: the queue and the routes of ingest (tools #144)
 wbs-import = { path = "apps/import" }
+# the routes of the asset ledger, and the thread that scrubs the recordings (WBSps.ca-Site-building-tools#154)
+wbs-ledger = { path = "apps/ledger" }
 wbs-carts = { path = "modules/SUB MODULE - Cart-Library.WBSps.ca/rust" }
 wbs-loops = { path = "modules/SUB MODULE - Loop-Player.WBSps.ca/rust" }
 wbs-stage = { path = "modules/SUB MODULE - ENGINE.PLACE.WBSps.ca/rust/stage" }

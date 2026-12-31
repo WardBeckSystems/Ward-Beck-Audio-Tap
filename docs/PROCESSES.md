@@ -136,6 +136,7 @@ Why a file beside `Cargo.toml`: a module goes in or out in one place, and the ho
 | x-player | A/V PLAYER (PLAYOUT): media files with picture and sound on MXL flows, and the loop player; its decoders are its GStreamer children |
 | catalogue | The asset catalogue (`/api/catalogue`): the metadata of the recordings in its SQLite database, and the write-back into export files |
 | import | IMPORT (`/api/import`): audio files from a card, a folder or an upload into a store, one at a time and at the lowest priority |
+| ledger | The asset ledger (`/api/ledger`): the record of what happened to each recording, and the scrubber that reads them again at the lowest priority |
 | x-blackmagic | BLACKMAGIC: ATEM switchers, Videohub routers and HyperDeck recorders over their network protocols, control only |
 | x-camera-follow | CAMERA FOLLOW: the automatic camera director; it reads the A566 speech gates and the faders and gives orders to `x-blackmagic` |
 | spectrolith | The spectrolith (an install option): `/api/spectrolith`; when installed, its worker `ward-beck-spectrolith` (the meters and spectra of every flow on the GPU, [GPU.md](GPU.md) §5.6) is this process's child |
