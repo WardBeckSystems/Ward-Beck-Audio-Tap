@@ -75,6 +75,8 @@ const MOST_EMPTY_LOOKS: u32 = 40;
 const MOST_EVENTS: usize = 500;
 /// The most commands that wait for a journal to open; the oldest go first.
 const MOST_HELD: usize = 500;
+/// The most bytes of the bodies of those commands together.
+const MOST_HELD_BYTES: usize = 32 * 1024 * 1024;
 /// How long an audio file of SPROCKETS stays open after a cut (the overlap of two files).
 const OVERLAP: Duration = Duration::from_secs(1);
 
@@ -176,6 +178,16 @@ impl State {
         self.held.retain(|command| command.at >= at);
     }
 
+    /// Keeps a command until a journal opens. The oldest ones go when there are more than `MOST_HELD`, or more than
+    /// `MOST_HELD_BYTES` in all. Why: one body can have 16 megabytes.
+    fn hold(&mut self, command: Held) {
+        self.held.push_back(command);
+        let mut bytes: usize = self.held.iter().map(|command| command.body.len()).sum();
+        while self.held.len() > MOST_HELD || (bytes > MOST_HELD_BYTES && self.held.len() > 1) {
+            bytes -= self.held.pop_front().map_or(0, |command| command.body.len());
+        }
+    }
+
     /// Takes `journal` as the open one and writes the held commands into it.
     fn start(&mut self, journal: Journal) {
         self.open = Some(journal);
@@ -220,10 +232,7 @@ pub fn heard(path: &str, body: &[u8], from: &str, at: SystemTime, status: u16) {
     if state.open.is_some() {
         append(&mut state, at, path, body, from);
     } else {
-        if state.held.len() == MOST_HELD {
-            state.held.pop_front();
-        }
-        state.held.push_back(Held { at, path: path.into(), body: body.into(), from: from.into() });
+        state.hold(Held { at, path: path.into(), body: body.into(), from: from.into() });
     }
     state.asked += 1;
     if !state.watched {
@@ -363,7 +372,8 @@ fn watch() {
     loop {
         let asked = state().asked;
         let (asked_at, asked_time) = (Instant::now(), SystemTime::now());
-        let take = answer_of("/api/sprockets").map(|status| take_of(&status));
+        // Why the guard: a route that fails must not end the watch (then no later take would have a journal)
+        let take = wbs_common::guard(|| answer_of("/api/sprockets")).flatten().map(|status| take_of(&status));
         let journal_open = state().open.is_some();
         match watch.step(take, journal_open, asked_at, Instant::now()) {
             Step::Keep => {}
@@ -539,6 +549,22 @@ mod tests {
         assert_eq!(events[0]["tai"], format!("{}.500000", 20000u64 * 86400 + 50602 + 37));
         assert_eq!(read_after(&path, 1).events.len(), 1);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_held_commands_have_a_limit() {
+        let mut state = State::new();
+        let command = |length: usize| Held { at: UNIX_EPOCH, path: "/api/a".into(), body: vec![b'1'; length], from: String::new() };
+        for _ in 0..MOST_HELD + 5 {
+            state.hold(command(10));
+        }
+        assert_eq!(state.held.len(), MOST_HELD);
+        for _ in 0..5 {
+            state.hold(command(MOST_HELD_BYTES / 2));
+        }
+        assert_eq!(state.held.len(), 2, "the newest ones");
+        state.hold(command(MOST_HELD_BYTES * 2));
+        assert_eq!(state.held.len(), 1);
     }
 
     #[test]

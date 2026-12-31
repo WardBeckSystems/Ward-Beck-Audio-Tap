@@ -36,15 +36,31 @@ pub fn panel_port(model: &str, number: u8) -> Option<u16> {
     PANEL_SOCKETS.iter().find(|(panel_model, _)| *panel_model == model).map(|(_, base)| base + number as u16)
 }
 
+/// The most bytes of one fetched file, and of all the kept ones together. Why: a whole
+/// XTM has about 33 megabytes.
+const LONGEST_FILE: u64 = 64 * 1024 * 1024;
+const MOST_KEPT_BYTES: usize = 256 * 1024 * 1024;
+
+/// The kept files: path → bytes and media type.
+type Assets = std::collections::HashMap<String, (Vec<u8>, &'static str)>;
+
+/// Keeps a fetched file. When all of them together would have more than `most_bytes`, the others go. Why: each new
+/// deploy names new files, and a Tap runs for months.
+fn keep(assets: &mut Assets, path: &str, file: &(Vec<u8>, &'static str), most_bytes: usize) {
+    if assets.values().map(|(bytes, _)| bytes.len()).sum::<usize>() + file.0.len() > most_bytes {
+        assets.clear();
+    }
+    assets.insert(path.to_string(), file.clone());
+}
+
 /// With no site: gives the XTM file from WBS_LAUNCH_URL (https://ward-beck.ca) for the panel ports, and keeps the
 /// assets. An app route (no extension) is the page. A missing file is missing. Never on :8467, which is offline or
 /// the Tap page.
 ///
 /// Why: a panel port shows the full panel also when the Tap has no site.
 fn fetched_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
-    use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<String, (Vec<u8>, &'static str)>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<Assets>> = OnceLock::new();
     let relative = path.trim_start_matches('/');
     let relative = if relative.is_empty() || relative.contains("..") { "index.html" } else { relative };
     let cache = CACHE.get_or_init(Default::default);
@@ -55,15 +71,16 @@ fn fetched_file(path: &str) -> Option<(Vec<u8>, &'static str)> {
     let get = |wanted: &str| -> Option<Vec<u8>> {
         let response = ureq::get(&format!("{}/{wanted}", base.trim_end_matches('/'))).timeout(Duration::from_secs(15)).call().ok()?;
         let mut bytes = Vec::new();
-        response.into_reader().read_to_end(&mut bytes).ok()?;
-        Some(bytes)
+        // a file that is larger is not given at all: half a file is no file
+        response.into_reader().take(LONGEST_FILE + 1).read_to_end(&mut bytes).ok()?;
+        (bytes.len() as u64 <= LONGEST_FILE).then_some(bytes)
     };
     match get(relative) {
         Some(bytes) => {
             let hit = (bytes, mime(relative));
             // The Tap fetches the page each time, because a new deploy names new assets. It keeps the assets.
             if relative != "index.html" {
-                cache.lock().ok()?.insert(relative.to_string(), hit.clone());
+                keep(&mut *cache.lock().ok()?, relative, &hit, MOST_KEPT_BYTES);
             }
             Some(hit)
         }
@@ -117,5 +134,20 @@ fn panel_request(connection: &mut Connection, request: Request, panel: Option<&'
     match fetched_file(&path) {
         Some((body, content_type)) => send(connection, &request, Reply::Raw(200, vec![("Content-Type".into(), content_type.into()), ("Cache-Control".into(), "no-cache".into())], body)),
         None => send(connection, &request, Reply::Empty(404)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kept_files_have_a_limit() {
+        let mut assets = Assets::new();
+        for number in 0..10 {
+            keep(&mut assets, &format!("assets/{number}.js"), &(vec![0; 10], "text/javascript"), 45);
+            assert!(assets.values().map(|(bytes, _)| bytes.len()).sum::<usize>() <= 45);
+            assert!(assets.contains_key(&format!("assets/{number}.js")), "the newest one is there");
+        }
     }
 }
