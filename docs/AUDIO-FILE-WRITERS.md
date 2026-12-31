@@ -26,7 +26,7 @@ in SPROCKETS and are closed:
 | SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second, changes of the capture context in their room in the header, the checksum at the close | No. The checksum is the last write, then the file is read-only |
 | SPROCKETS, `derive.rs` | Exports and repaired copies, through the same `WaveWriter` | No. It opens the source for reading only, and makes a new file |
 | MOS (Media Object Server protocol), `transfer.rs` | Copies of the media of another machine, in the MOS media folder (`<family>-<machine>_<file>`) | No, since #144. When the name is taken by other bytes, the copy becomes `<name>-2` |
-| IMPORT, `utils/ingest/src/store.rs` | Copies of files from a card, a folder or an upload (#144): into `.wbs-import` in the store, read back, then renamed to a name that is free, then read-only | No. The source is opened for reading only, and a name that is taken is never used |
+| IMPORT, `utils/ingest/src/store.rs` | Copies of files from a card, a folder or an upload (#144): into `.wbs-import` in the store, read back, then renamed to a name that is free, then read-only. An override renames a file from `Quarantine` to a free name in the store (#145) | No. The source is opened for reading only, and a name that is taken is never used |
 | Loop Player, `samples.rs` | The sixteen counting voices, when they are missing | No. A file that exists is kept |
 | X757 RECORD DESTINATION, `x-encode` | Nothing itself. OBS (Open Broadcaster Software) Studio writes the video file with its sound | Outside the Tap: the file belongs to OBS |
 | X751 ISO RECORD, `x-replay` | Nothing itself. mxl-replay writes the cameras | Outside the Tap: the files belong to mxl-replay |

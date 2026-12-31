@@ -30,6 +30,11 @@ audio, when its audio is cut short, when an RF64 size is missing, when its audio
 with a checksum, or when a gate says so. It is a verified copy too: a damaged take must not be lost with the card. Any other
 fault is a `finding` in the record, and the file is imported.
 
+A person can take out a file that only a gate rejected (`Store::release`). It is read again first. Then it gets a name in the
+store, and `overrides` in its record says when, who, why, and against which reasons. The name is what the request says: the
+Tap has no users. The record is a plain file. It becomes proof against changes only with the ledger of #154. A file with
+damage stays in the quarantine.
+
 ## Limits against hostile files
 
 | What | Limit |
@@ -43,7 +48,7 @@ fault is a `finding` in the record, and the file is imported.
 
 ## Where the next parts join
 
-`Hooks` (`src/hooks.rs`) has gates (the checks of #145) and followers (the profiling of #146, the catalogue of #140).
+`Hooks` (`src/hooks.rs`) has gates (the checks of #145, [utils/asset-checks](../asset-checks/README.md)) and followers (the profiling of #146, the catalogue of #140).
 `apps/import/src/desk.rs`, `Desk::from_environment`, puts them in. The record has `asset.uuid` and `asset.audio_sha256` in the
 same places as the sidecar of a SPROCKETS take.
 

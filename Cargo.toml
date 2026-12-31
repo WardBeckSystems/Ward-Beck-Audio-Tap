@@ -113,6 +113,8 @@ wbs-sdp = { path = "SUB MODULE - core/utils/sdp" }
 wbs-sacn = { path = "utils/sacn" }
 # ingest: a file from a card, a folder or an upload into a store, verified, with its headers in one record (tools #144)
 wbs-ingest = { path = "utils/ingest" }
+# asset-checks: the gate checks of ingest: sample rate, start time, frame rate, clock and channel layout (tools #145)
+wbs-asset-checks = { path = "utils/asset-checks" }
 # the NMOS IS-12 device model and ids (IS-12 serves it; SNMP and Ember+ mirror it) and the store of IS-07 tallies (IS-07
 # serves it; SNMP mirrors it): libraries, so that no plugin depends on another (Tap #19)
 wbs-nmos-model = { path = "SUB MODULE - core/utils/nmos-model" }

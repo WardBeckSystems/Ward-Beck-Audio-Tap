@@ -54,7 +54,7 @@ impl Job {
             Ok(Outcome::Arrived(record, path)) => {
                 let is_good = record.state == State::Imported;
                 let count = if is_good { &mut self.counts.imported } else { &mut self.counts.quarantined };
-                (count, json!({"source": source, "outcome": record.state, "uuid": record.asset.uuid, "file": path.to_string_lossy(), "reasons": record.reasons, "findings": record.headers.findings}))
+                (count, json!({"source": source, "outcome": record.state, "uuid": record.asset.uuid, "file": path.to_string_lossy(), "reasons": record.reasons, "overrides": record.overrides, "findings": record.headers.findings}))
             }
             Ok(Outcome::AlreadyThere { uuid, file, state, headers_differ }) => {
                 (&mut self.counts.already_there, json!({"source": source, "outcome": "already_there", "uuid": uuid, "file": file, "state": state, "headers_differ": headers_differ}))

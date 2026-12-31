@@ -63,10 +63,13 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 | `/api/import` | POST | `{"action": "import", "store", "files": [path]}` or `{"action": "import", "store", "folder": path}` (with the folders in it). The answer is `{job}` |
 | `/api/import` | POST | `{"action": "stop", "job"?}`: one job, or all jobs and uploads. A copy that is stopped is removed |
 | `/api/import` | POST | `{"action": "upload", "store", "name", "bytes", "sha256"?}`: `{upload, parts}` |
+| `/api/import` | POST | `{"action": "override", "store", "file", "by", "why"}`: takes the file with this name out of the quarantine and into the store. `by` and `why` go into its record (`overrides`). A damaged file is `refused`. The answer is `{job}` |
 | `/api/ingest/import/<upload>/<offset>` | POST | One part of the upload as it is, at most 4 mebibytes, in order. The last one gives `{received, job}` |
 
 A result has `outcome`: `imported`, `quarantined` (with `reasons`), `already_there` (with the `uuid` and `file` in the store;
-`headers_differ` when only the audio is the same), `failed`, `refused` or `stopped`. 400 is a wrong request.
+`headers_differ` when only the audio is the same), `failed`, `refused` or `stopped`. 400 is a wrong request. What sends a file
+to the quarantine is in [utils/ingest](../utils/ingest/README.md) and [utils/asset-checks](../utils/asset-checks/README.md)
+(#145: sample rate, timecode, clock, channel layout).
 
 ```sh
 curl -s -X POST http://127.0.0.1:8467/api/import -d '{"action": "import", "store": "/srv/assets", "folder": "/media/card/DAY1"}'

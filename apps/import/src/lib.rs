@@ -7,14 +7,15 @@
 //! - The folders are set where the Tap is started, and nowhere else: `WBS_IMPORT_SOURCES` and `WBS_IMPORT_STORES`, each a
 //!   list of whole paths with `:` between them (`;` on Windows). Why not over the network: then who can reach the Tap could
 //!   read every folder of the computer. Without them every import is refused.
-//! - The gate checks, the profiling and the catalogue join in `Desk::from_environment` (wbs_ingest::Hooks).
+//! - The gate checks (utils/asset-checks), the profiling and the catalogue join in `Desk::from_environment` (wbs_ingest::Hooks).
 //!
 //! ```text
 //! GET  /api/import                 the folders, the stores and the jobs
 //! GET  /api/import?find=<words>    the assets whose names and headers have every word
 //! GET  /api/import?uuid=<uuid>     the record of an asset
 //! POST /api/import                 {action: "import", store, files: [path] | folder: path} · {action: "stop", job?} ·
-//!                                  {action: "upload", store, name, bytes, sha256?}
+//!                                  {action: "upload", store, name, bytes, sha256?} ·
+//!                                  {action: "override", store, file, by, why}: out of the quarantine
 //! POST /api/ingest/import/<upload>/<offset>   one part of an upload, as it is (at most 4 mebibytes)
 //! ```
 

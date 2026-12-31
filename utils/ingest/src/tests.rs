@@ -4,6 +4,7 @@
 mod formats;
 mod hostile;
 mod imports;
+mod releases;
 mod stops;
 
 use crate::{Allowed, Control, Failure, Hooks, Outcome, Record, Source, Store};
