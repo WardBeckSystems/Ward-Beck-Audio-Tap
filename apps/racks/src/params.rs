@@ -87,7 +87,7 @@ pub(crate) fn declare_module(id: &str, settings: &Value) {
 /// controls are there before any face is opened.
 pub(crate) fn declare_models() {
     for module in wbs_insert_dsp::MODULES.iter() {
-        if let Some(insert) = wbs_insert_dsp::Insert::new(module.id) {
+        if let Some(insert) = wbs_insert_dsp::InsertSlot::new(module.id) {
             declare_module(module.id, &insert.dsp.settings());
         }
     }
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn the_cancellers_ranges_are_the_ones_their_dsp_takes() {
         for id in ["AEC-1", "CTC-1"] {
-            let mut insert = wbs_insert_dsp::Insert::new(id).unwrap();
+            let mut insert = wbs_insert_dsp::InsertSlot::new(id).unwrap();
             let parameters = of(id, &insert.dsp.settings());
             let mut seen = 0;
             for parameter in parameters.iter().filter(|candidate| !candidate.path.ends_with("_gain_db") && !candidate.path.ends_with("_drive") && !candidate.path.ends_with("out_db")) {
@@ -155,7 +155,7 @@ mod tests {
     fn every_modules_ranges_are_the_ones_its_dsp_takes() {
         for module in wbs_insert_dsp::MODULES.iter() {
             let id = module.id;
-            let settings = wbs_insert_dsp::Insert::new(id).unwrap().dsp.settings();
+            let settings = wbs_insert_dsp::InsertSlot::new(id).unwrap().dsp.settings();
             for parameter in of(id, &settings) {
                 let Some((low, high)) = parameter.kind.range() else { continue };
                 let key = parameter.path.rsplit('/').next().unwrap().to_string();
@@ -168,7 +168,7 @@ mod tests {
                 // A refusal that is about another setting (the M418's points must rise and its LR (Linkwitz-Riley) slopes
                 // step by 12, the CTC-1's head is less than its speaker distance) is not about this range.
                 let relation = |error: &String| ["must rise", "an LR's slope", "is not less than"].iter().any(|words| error.contains(words));
-                let answer = |value: f64| wbs_insert_dsp::Insert::new(id).unwrap().dsp.set(json!({key.clone(): number(value)}).as_object().unwrap());
+                let answer = |value: f64| wbs_insert_dsp::InsertSlot::new(id).unwrap().dsp.set(json!({key.clone(): number(value)}).as_object().unwrap());
                 let takes = |value: f64| answer(value).map_or_else(|error| relation(&error), |()| true);
                 assert!(takes(low) && takes(high), "{id} {key}: the DSP refuses an end of {low} … {high}");
                 let outside = |value: f64| answer(value).is_err_and(|error| !relation(&error));
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn every_model_declares() {
         for module in wbs_insert_dsp::MODULES.iter() {
-            let insert = wbs_insert_dsp::Insert::new(module.id).unwrap();
+            let insert = wbs_insert_dsp::InsertSlot::new(module.id).unwrap();
             assert!(of(module.id, &insert.dsp.settings()).len() > 1, "{} has controls", module.id);
         }
     }
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn temporary_list_open() {
         for module in wbs_insert_dsp::MODULES.iter() {
-            let settings = wbs_insert_dsp::Insert::new(module.id).unwrap().dsp.settings();
+            let settings = wbs_insert_dsp::InsertSlot::new(module.id).unwrap().dsp.settings();
             let open: Vec<String> = of(module.id, &settings).iter().filter(|parameter| parameter.kind.range().is_some_and(|(_, high)| high >= OPEN))
                 .map(|parameter| { let key = parameter.path.rsplit('/').next().unwrap(); format!("{key}={}", settings[key]) }).collect();
             if !open.is_empty() { println!("OPEN {} {}", module.id, open.join(" ")); }

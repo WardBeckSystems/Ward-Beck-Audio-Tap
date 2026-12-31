@@ -106,7 +106,7 @@ fn inserts(budget: f64) {
     println!("|---|---|---|---|---|");
     let block_samples = 48;
     for module in wbs_inserts::MODULES {
-        let Some(mut insert) = wbs_inserts::Insert::new(module.id) else { continue };
+        let Some(mut insert) = wbs_inserts::InsertSlot::new(module.id) else { continue };
         // switch the module in if it has an in / insert key
         if let Some(settings) = insert.dsp.settings().as_object() {
             let mut switched_on = serde_json::Map::new();
@@ -259,7 +259,7 @@ fn stft(gpu: &Gpu, budget: f64, quick: bool) {
         }
         // the whole M466S noise reduction (frame, gains, inverse FFT, overlap-add) on all channels, 20 millisecond blocks
         let block_samples = 960;
-        let mut insert = wbs_inserts::Insert::new("M466S").unwrap();
+        let mut insert = wbs_inserts::InsertSlot::new("M466S").unwrap();
         let mut channel_buffers: Vec<Vec<f32>> = (0..channel_count).map(|channel| noise(block_samples, 20 + channel as u32)).collect();
         let timing = measure(budget, || {
             let mut channels: Vec<&mut [f32]> = channel_buffers.iter_mut().map(|buffer| buffer.as_mut_slice()).collect();

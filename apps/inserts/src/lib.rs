@@ -33,19 +33,19 @@ pub use plugin::plug;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use wbs_insert_dsp::Chains;
+use wbs_insert_dsp::InsertChains;
 
 /// The receivers that can have inserts. Why: the chains have one slot for each.
 pub const SLOTS: [&str; 2] = ["network", "moip"];
 
 /// Gives the chains. The first call loads inserts.json. Why: the routes and the receivers share one set of chains.
-fn state() -> &'static Mutex<Chains> {
-    static CHAINS: OnceLock<Mutex<Chains>> = OnceLock::new();
+fn state() -> &'static Mutex<InsertChains> {
+    static CHAINS: OnceLock<Mutex<InsertChains>> = OnceLock::new();
     CHAINS.get_or_init(|| Mutex::new(load()))
 }
 
 /// Locks the chains. Why: the receiver threads and the routes use them at the same time.
-fn lock() -> std::sync::MutexGuard<'static, Chains> {
+fn lock() -> std::sync::MutexGuard<'static, InsertChains> {
     state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -77,7 +77,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
 }
 
 /// Makes the devices from a set of chains. Why: the unit test can give fixed chains.
-fn devices_of(chains: &Chains) -> Vec<wbs_plugin::Device> {
+fn devices_of(chains: &InsertChains) -> Vec<wbs_plugin::Device> {
     chains.slots
         .iter()
         .map(|slot| {
@@ -116,7 +116,7 @@ fn declare_parameters() {
 
 /// Applies one command to the chains. A command with `module` and no `index` names the insert by its module and copy
 /// number. Why: a parameter of the registry must reach the same insert after a move in the chain.
-fn apply(chains: &mut Chains, body: &Map<String, Value>) -> Result<String, String> {
+fn apply(chains: &mut InsertChains, body: &Map<String, Value>) -> Result<String, String> {
     match (body.get("module").and_then(Value::as_str), body.get("index")) {
         (Some(module), None) => {
             let slot = body.get("slot").and_then(Value::as_str).unwrap_or_default();
@@ -148,8 +148,8 @@ fn save() {
 
 /// Reads inserts.json into new chains and logs each chain. A bad file gives no inserts.
 /// Why: `state` loads the chains one time.
-fn load() -> Chains {
-    let mut chains = Chains::new(&SLOTS);
+fn load() -> InsertChains {
+    let mut chains = InsertChains::new(&SLOTS);
     let Ok(text) = std::fs::read_to_string(file()) else { return chains };
     match serde_json::from_str::<Value>(&text) {
         Ok(value) => chains.load(&value),
@@ -169,8 +169,8 @@ mod tests {
     /// Checks that the devices are the slots, with their modules.
     #[test]
     fn devices_are_the_slots_with_their_modules() {
-        let mut chains = wbs_insert_dsp::Chains::new(&super::SLOTS);
-        chains.chains.insert("moip".into(), vec![wbs_insert_dsp::Insert::new("M466").unwrap()]);
+        let mut chains = wbs_insert_dsp::InsertChains::new(&super::SLOTS);
+        chains.chains.insert("moip".into(), vec![wbs_insert_dsp::InsertSlot::new("M466").unwrap()]);
         let devices = super::devices_of(&chains);
         assert_eq!(devices.iter().map(|device| device.id.as_str()).collect::<Vec<_>>(), ["network", "moip"]);
         assert!(!devices[0].on);

@@ -11,7 +11,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
-use wbs_insert_dsp::Chains;
+use wbs_insert_dsp::InsertChains;
 use wbs_plugin::params::module_controls::{known, Known};
 use wbs_plugin::params::{declare, Parameter};
 
@@ -25,7 +25,7 @@ fn slug(module: &str, copy: usize) -> String {
 }
 
 /// Gives each insert of a chain with its module and copy number, in chain order.
-fn copies(chains: &Chains, slot: &str) -> Vec<(usize, &'static str, usize)> {
+fn copies(chains: &InsertChains, slot: &str) -> Vec<(usize, &'static str, usize)> {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     chains
         .chains
@@ -44,7 +44,7 @@ fn copies(chains: &Chains, slot: &str) -> Vec<(usize, &'static str, usize)> {
 
 /// Gives the inserts by slot and module: `{slot: {module: {on, settings}}}`. Why: GET /api/inserts carries it, and the
 /// registry reads each value there by a pointer that does not move with the chain.
-pub(crate) fn by_module(chains: &Chains) -> Value {
+pub(crate) fn by_module(chains: &InsertChains) -> Value {
     let slots: Map<String, Value> = chains
         .slots
         .iter()
@@ -63,7 +63,7 @@ pub(crate) fn by_module(chains: &Chains) -> Value {
 }
 
 /// Gives the position in the chain of the copy `copy` of `module`. Why: the POST names an insert by its position.
-pub(crate) fn position(chains: &Chains, slot: &str, module: &str, copy: usize) -> Result<usize, String> {
+pub(crate) fn position(chains: &InsertChains, slot: &str, module: &str, copy: usize) -> Result<usize, String> {
     copies(chains, slot)
         .into_iter()
         .find(|(_, name, number)| name.eq_ignore_ascii_case(module) && *number == copy)
@@ -111,7 +111,7 @@ fn of(slot: &str, module: &str, copy: usize, settings: &Value) -> Vec<Parameter>
 }
 
 /// Gives the parameters of each insert that is in a chain now.
-pub(crate) fn all(chains: &Chains) -> Vec<Parameter> {
+pub(crate) fn all(chains: &InsertChains) -> Vec<Parameter> {
     chains
         .slots
         .iter()
@@ -123,7 +123,7 @@ pub(crate) fn all(chains: &Chains) -> Vec<Parameter> {
 
 /// Declares the parameters of the inserts that are in the chains now (the registry keeps the first declaration of a
 /// path). Why: at plug time and after each POST, so that an insert has its parameters as soon as it is added.
-pub(crate) fn declare_chains(chains: &Chains) {
+pub(crate) fn declare_chains(chains: &InsertChains) {
     declare(all(chains));
 }
 
@@ -133,9 +133,9 @@ mod tests {
     use super::*;
 
     /// Makes the two receiver slots with these modules in the `moip` chain.
-    fn chains(modules: &[&str]) -> Chains {
-        let mut chains = Chains::new(&crate::SLOTS);
-        chains.chains.insert("moip".into(), modules.iter().map(|module| wbs_insert_dsp::Insert::new(module).unwrap()).collect());
+    fn chains(modules: &[&str]) -> InsertChains {
+        let mut chains = InsertChains::new(&crate::SLOTS);
+        chains.chains.insert("moip".into(), modules.iter().map(|module| wbs_insert_dsp::InsertSlot::new(module).unwrap()).collect());
         chains
     }
 
