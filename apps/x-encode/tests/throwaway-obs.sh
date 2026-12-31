@@ -39,33 +39,20 @@ chmod 700 "$folder/runtime"
 printf '[General]\nFirstRun=true\nEnableAutoUpdates=false\n[BasicWindow]\nSysTrayEnabled=false\n' > "$settings/global.ini"
 printf '[General]\nFirstRun=true\nEnableAutoUpdates=false\nConfirmOnExit=false\n[Basic]\nProfile=Throwaway\nProfileDir=Throwaway\nSceneCollection=Throwaway\nSceneCollectionFile=Throwaway\n[BasicWindow]\nSysTrayEnabled=false\nWarnBeforeStoppingRecord=false\n' > "$settings/user.ini"
 # RecQuality is not "Stream" (Same as stream), or OBS cannot pause. MKV can be read while it grows.
-cat > "$settings/basic/profiles/Throwaway/basic.ini" <<PROFILE
-[General]
-Name=Throwaway
-[Output]
-Mode=Simple
-[SimpleOutput]
-FilePath=$folder/recordings
-RecFormat2=mkv
-RecQuality=Small
-RecEncoder=x264
-StreamEncoder=x264
-[Video]
-BaseCX=640
-BaseCY=360
-OutputCX=640
-OutputCY=360
-FPSType=1
-FPSInt=25
-PROFILE
+printf '%s\n' "[General]" "Name=Throwaway" "[Output]" "Mode=Simple" "[SimpleOutput]" "FilePath=$folder/recordings" \
+  "RecFormat2=mkv" "RecQuality=Small" "RecEncoder=x264" "StreamEncoder=x264" \
+  "[Video]" "BaseCX=640" "BaseCY=360" "OutputCX=640" "OutputCY=360" "FPSType=1" "FPSInt=25" > "$settings/basic/profiles/Throwaway/basic.ini"
 printf '{"alerts_enabled": false, "auth_required": true, "first_load": false, "server_enabled": true, "server_password": "%s", "server_port": %s}\n' "$password" "$port" > "$settings/plugin_config/obs-websocket/config.json"
 
 echo "throwaway OBS: ws://127.0.0.1:$port, password $password, recordings in $folder/recordings, log $folder/obs.log"
 cd "$folder"
 # PULSE_SERVER names no server and the run-time folder is private: this OBS opens no sound device of the user.
-exec env -i PATH=/usr/bin:/bin HOME="$folder/home" XDG_CONFIG_HOME="$folder/home/.config" XDG_DATA_HOME="$folder/home/.local/share" \
-  XDG_CACHE_HOME="$folder/home/.cache" XDG_RUNTIME_DIR="$folder/runtime" PULSE_SERVER=unix:/nonexistent/pulse \
-  QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 LANG=C.UTF-8 \
+environment=(
+  "PATH=/usr/bin:/bin" "HOME=$folder/home" "XDG_CONFIG_HOME=$folder/home/.config" "XDG_DATA_HOME=$folder/home/.local/share"
+  "XDG_CACHE_HOME=$folder/home/.cache" "XDG_RUNTIME_DIR=$folder/runtime" "PULSE_SERVER=unix:/nonexistent/pulse"
+  "QT_QPA_PLATFORM=xcb" "LIBGL_ALWAYS_SOFTWARE=1" "LANG=C.UTF-8"
+)
+exec env -i "${environment[@]}" \
   xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
   obs --multi --disable-updater --disable-missing-files-check --profile Throwaway --collection Throwaway \
       --websocket_port "$port" --websocket_password "$password" > "$folder/obs.log" 2>&1

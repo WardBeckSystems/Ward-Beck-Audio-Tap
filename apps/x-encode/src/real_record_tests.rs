@@ -150,7 +150,7 @@ impl Drop for Stopped {
 
 /// The A/V record key against a real OBS (run 2026-12-31 with OBS 32.2.0 on a private display). WBS_REAL_OBS and
 /// WBS_REAL_OBS_PASSWORD as `real_obs`; the OBS must be on this computer (its file is read) and record MKV or another
-/// format that can be read while it grows. It needs `ffprobe`, takes half a minute, and must run alone (it sets the
+/// format that can be read while it grows. It needs `ffprobe` and `ffmpeg`, takes half a minute, and must run alone (it sets the
 /// environment of the process): `cargo test -p wbs-x-encode -- --ignored --exact tests::real_record::the_key_records_sound_and_picture_together --nocapture`.
 /// WBS_REAL_KEEP=1 keeps the Broadcast WAVE and its metadata (the folder is printed).
 #[test]
@@ -198,7 +198,7 @@ fn the_key_records_sound_and_picture_together() {
     let first = route("/api/sprockets", None)["sod"].clone();
     wait_until("the clock of SPROCKETS runs", Duration::from_secs(20), || route("/api/sprockets", None)["sod"] != first);
 
-    // 3. A/V REC
+    // 3. the A/V record key
     route("/api/sprockets", Some(&json!({"av": true})));
     let pressed = SystemTime::now();
     let start = route("/api/sprockets", None)["av"]["start_sample"].as_u64().expect("a take");

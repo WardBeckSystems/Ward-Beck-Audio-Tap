@@ -46,9 +46,21 @@ pub(crate) struct Setting {
 }
 
 /// Gives the output flow of the picture of module `id`. Why: a fixed identifier, so a receiver stays connected.
+///
+/// A module of a console (`M423.2@Pauline`) is its own module, so its picture has its own flow: the console's name is
+/// in the third and fourth groups, which are `4000-8000` for a module of the ordinary racks.
 pub(crate) fn output_flow(id: &str) -> String {
-    let copy_number = id.split_once('.').and_then(|(_, copy_text)| copy_text.parse::<u32>().ok()).unwrap_or(1);
-    format!("57425343-4c44-4000-8000-{copy_number:012}")
+    let (module, console) = id.split_once('@').unwrap_or((id, ""));
+    let copy_number = module.split_once('.').and_then(|(_, copy_text)| copy_text.parse::<u32>().ok()).unwrap_or(1);
+    let console_mark = if console.is_empty() { 0 } else { console_number(console) };
+    format!("57425343-4c44-4{:03x}-8{:03x}-{copy_number:012}", console_mark >> 12, console_mark & 0xfff)
+}
+
+/// Gives a number of 1 … 16 777 215 for a console's name, the same in each run and each version of the Tap (the
+/// FNV-1a (Fowler-Noll-Vo) sum of the name). Why not the hasher of the standard library: its result may change.
+fn console_number(console: &str) -> u32 {
+    let sum = console.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3));
+    (sum % 0x00ff_ffff) as u32 + 1
 }
 
 /// Takes the "video" field of a POST. Errors: why it cannot.
