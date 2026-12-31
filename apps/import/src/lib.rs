@@ -13,6 +13,7 @@
 //! GET  /api/import                 the folders, the stores and the jobs
 //! GET  /api/import?find=<words>    the assets whose names and headers have every word
 //! GET  /api/import?uuid=<uuid>     the record of an asset
+//! GET  /api/import?quarantine=1    the files in the quarantine of every open store, and the stores that are not open
 //! POST /api/import                 {action: "import", store, files: [path] | folder: path} · {action: "stop", job?} ·
 //!                                  {action: "upload", store, name, bytes, sha256?} ·
 //!                                  {action: "override", store, file, by, why}: out of the quarantine

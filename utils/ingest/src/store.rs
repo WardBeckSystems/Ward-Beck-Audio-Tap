@@ -52,6 +52,15 @@ pub enum Outcome {
     },
 }
 
+/// A file in the quarantine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quarantined {
+    pub uuid: Uuid,
+    pub path: PathBuf,
+    /// The name that it had where it came from.
+    pub source_name: String,
+}
+
 /// An open store. While it is open, no other Tap can open it.
 pub struct Store {
     folder: PathBuf,
@@ -103,6 +112,17 @@ impl Store {
     /// Finds the assets whose headers and names have every word of `words`.
     pub fn search(&self, words: &str, most: usize) -> Vec<Found> {
         search(&self.entries(), words, most)
+    }
+
+    /// Gives each file in the quarantine, with the reasons in its record.
+    pub fn quarantined(&self) -> Vec<(Quarantined, Vec<String>)> {
+        let entries: Vec<Entry> = self.entries().iter().filter(|entry| entry.state == State::Quarantined).cloned().collect();
+        let of = |entry: Entry| {
+            let path = self.path_of(&entry);
+            let reasons = read_record(&record_path(&path)).map(|record| record.reasons).unwrap_or_default();
+            (Quarantined { uuid: entry.uuid, path, source_name: entry.source_name }, reasons)
+        };
+        entries.into_iter().map(of).collect()
     }
 
     /// Gives the record of an asset.

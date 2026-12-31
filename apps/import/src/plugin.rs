@@ -48,6 +48,9 @@ impl Plugin for ImportPlugin {
         if let Some(words) = query_value(query, "find") {
             return Some(Ok(json_reply(&desk().find(&words))));
         }
+        if query_value(query, "quarantine").is_some() {
+            return Some(Ok(json_reply(&desk().quarantine())));
+        }
         let Some(identifier) = query_value(query, "uuid") else { return Some(Ok(json_reply(&desk().status()))) };
         let record = Uuid::parse_str(identifier.trim()).ok().and_then(|identifier| desk().record(&identifier));
         Some(Ok(record.map_or_else(|| json_error(404, "no such asset"), |record| Reply::Json(200, serde_json::to_vec(&record).unwrap_or_default()))))

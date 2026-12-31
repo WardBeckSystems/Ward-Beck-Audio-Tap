@@ -15,8 +15,10 @@
 use crate::channel::{Channel, Event, Frame};
 use crate::library::{self, Settings};
 use crate::media::{self, Clip};
-use crate::timeline::{format_named, VideoFormat, FORMATS};
+use crate::timeline::{format_named, FORMATS};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use wbs_asset_address::{rename, Address, Followed, References, Seeker};
 
 /// The most entries of a playlist.
 const LONGEST_PLAYLIST: usize = 500;
@@ -57,6 +59,8 @@ pub struct Player {
     pub items: Vec<Item>,
     next_identifier: u64,
     pub library: Vec<String>,
+    /// The address of each file. A file that is not found is named by its address, not by a path.
+    pub references: References,
     pub channels: [Channel; 2],
     pub slots: [Slot; 2],
     /// Why nothing is written (no libmxl).
@@ -66,7 +70,7 @@ pub struct Player {
 impl Player {
     pub fn new(settings: Settings, library: Vec<String>) -> Player {
         let format = format_named(&settings.format).unwrap_or(FORMATS[0]);
-        let mut player = Player { items: Vec::new(), next_identifier: 1, library, channels: [Channel::new(format), Channel::new(format)], slots: Default::default(), settings, output_fault: String::new() };
+        let mut player = Player { items: Vec::new(), next_identifier: 1, library, references: References::default(), channels: [Channel::new(format), Channel::new(format)], slots: Default::default(), settings, output_fault: String::new() };
         for file in player.settings.playlist.clone() {
             player.push_item(file);
         }
@@ -91,7 +95,35 @@ impl Player {
     /// Writes the settings and the playlist to the disk.
     pub fn save(&mut self) {
         self.settings.playlist = self.items.iter().map(|item| item.file.clone()).collect();
-        library::save(&self.settings);
+        library::save(&self.settings, &self.references);
+    }
+
+    /// Every file that the player names, each entry of the playlist and the one of the loop player.
+    fn files(&self) -> Vec<String> {
+        self.items.iter().map(|item| &item.file).chain([&self.settings.loop_player_file]).filter(|file| !file.is_empty()).cloned().collect()
+    }
+
+    /// Gives the lists the new name of each file in `followed`: it moved, or is not found. What is open plays on.
+    fn rename_files(&mut self, followed: &Followed) {
+        let cued = self.slots.iter_mut().map(|slot| &mut slot.cued_file);
+        self.items.iter_mut().map(|item| &mut item.file).chain([&mut self.settings.loop_player_file]).chain(cued).for_each(|file| rename(followed, file));
+    }
+
+    /// Takes back a copy of the references that looked for the files.
+    fn follow(&mut self, references: References, followed: &Followed) {
+        self.references.absorb(references, followed);
+        self.rename_files(followed);
+        if !followed.is_empty() {
+            self.save();
+        }
+    }
+
+    /// Notes the address of each file that a request picks. The other entries keep the file that they mean.
+    pub fn pick(&mut self, picked: Vec<(String, Option<Address>)>) {
+        for (file, address) in picked {
+            let followed = self.references.pick(&file, address);
+            self.rename_files(&followed);
+        }
     }
 
     /// The place of an entry in the playlist.
@@ -210,10 +242,44 @@ impl Player {
     }
 }
 
+/// Reads the media folder and the saved lists.
+fn load() -> Player {
+    let folder = library::folder();
+    let files = library::scan(&folder);
+    let (settings, references) = library::load(&folder, &files);
+    seek();
+    Player { references, ..Player::new(settings, files) }
+}
+
+/// Reads the media folder again, without the lock: the playout needs it. The entries follow their files.
+pub fn rescan() {
+    let folder = library::folder();
+    let files = library::scan(&folder);
+    let (mut references, tracks) = {
+        let player = player();
+        (player.references.clone(), player.files())
+    };
+    let followed = references.follow(&folder, files.iter().map(String::as_str), tracks.iter().map(String::as_str));
+    let mut player = player();
+    player.library = files;
+    player.follow(references, &followed);
+    seek();
+}
+
+/// Asks the asset catalogue, on a thread of its own, for the files that are not in the media folder any more.
+fn seek() {
+    static SEEKER: Seeker = Seeker::new();
+    let list = || {
+        let player = player();
+        Some((library::folder(), player.references.clone(), player.files()))
+    };
+    SEEKER.seek("player-seek", list, |_, references, followed| player().follow(references, &followed));
+}
+
 /// The player of this process.
 pub fn player() -> MutexGuard<'static, Player> {
     static PLAYER: OnceLock<Mutex<Player>> = OnceLock::new();
-    PLAYER.get_or_init(|| Mutex::new(Player::new(library::load(), library::scan(&library::folder())))).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    PLAYER.get_or_init(|| Mutex::new(load())).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// The bytes that the loop player may take.
@@ -222,11 +288,15 @@ pub fn loop_bytes() -> usize {
 }
 
 /// Opens `file` on a thread of its own and hands the clip to the player.
-fn open_later(channel: usize, generation: u64, file: String, format: VideoFormat) {
+fn open_later(player: &mut Player, channel: usize, generation: u64, file: String) {
+    if let Some(problem) = player.references.problem(&file) {
+        return player.arrived(channel, generation, Err(problem));
+    }
+    let format = player.channels[channel].format;
     let started = std::thread::Builder::new().name("player-cue".into()).spawn(move || {
         let path = library::folder().join(&file);
         let opened = if channel == LOOP { media::open_memory(&path, &file, format, loop_bytes()) } else { media::open_stream(&path, &file, format) };
-        player().arrived(channel, generation, opened);
+        self::player().arrived(channel, generation, opened);
     });
     if let Err(error) = started {
         wbs_log::warn("avplayer", &format!("no thread to open a file: {error}"));
@@ -237,7 +307,7 @@ fn open_later(channel: usize, generation: u64, file: String, format: VideoFormat
 pub fn cue(player: &mut Player, identifier: u64) -> Result<(), String> {
     let file = player.items.iter().find(|item| item.identifier == identifier).map(|item| item.file.clone()).ok_or("no such entry")?;
     let generation = player.mark_cue(DECK, Some(identifier), &file);
-    open_later(DECK, generation, file, player.channels[DECK].format);
+    open_later(player, DECK, generation, file);
     crate::output::start();
     Ok(())
 }
@@ -247,9 +317,23 @@ pub fn load_loop(player: &mut Player, file: &str) -> Result<(), String> {
     if !player.library.iter().any(|known| known == file) {
         return Err(format!("{file} is not in the media folder"));
     }
+    open_loop(player, file)
+}
+
+/// Puts the saved file of the loop player into its memory. It can be outside the media folder, where the catalogue found it.
+pub fn load_stored_loop(player: &mut Player) -> Result<(), String> {
+    let file = player.settings.loop_player_file.clone();
+    if let Some(problem) = player.references.problem(&file) {
+        return Err(problem);
+    }
+    let is_found = Path::new(&file).is_absolute() && player.references.address(&file).is_some();
+    if is_found { open_loop(player, &file) } else { load_loop(player, &file) }
+}
+
+fn open_loop(player: &mut Player, file: &str) -> Result<(), String> {
     let generation = player.mark_cue(LOOP, None, file);
     player.settings.loop_player_file = file.to_string();
-    open_later(LOOP, generation, file.to_string(), player.channels[LOOP].format);
+    open_later(player, LOOP, generation, file.to_string());
     crate::output::start();
     Ok(())
 }

@@ -21,6 +21,8 @@ use uuid::Uuid;
 const LONGEST_METADATA: u64 = 16 << 20;
 /// The most chunks of a file. Why: a file of zeros would give a chunk for every eight of them.
 const MOST_CHUNKS: usize = 1000;
+/// Why the chunks of a file with sizes of 64 bits are not copied.
+const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64)";
 /// The size of one read of audio.
 const READ_SIZE: usize = 1 << 20;
 
@@ -40,7 +42,7 @@ pub(crate) struct WaveFile {
     pub audio_sha256: Option<String>,
     /// The asset that this file was made from.
     pub source: Option<String>,
-    /// What made this file from its source: `export` or `repair`.
+    /// What made this file from its source: `export`, `repair` or `flac`.
     made: Option<String>,
     /// The text of the chunk `axml`.
     axml: Option<String>,
@@ -72,6 +74,21 @@ fn metadata_text(file: &mut impl Read, length: u64) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&metadata_bytes(file, length)?).trim_end_matches(['\0', ' ']).to_string())
 }
 
+/// Gives the UUID (Universally Unique Identifier) in `text`. None: it has another form.
+fn uuid_in(text: String) -> Option<String> {
+    Uuid::parse_str(&text).ok().filter(|uuid| !uuid.is_nil()).map(|uuid| uuid.to_string())
+}
+
+/// Gives the checksum in `text`. None: it has another form.
+fn checksum_in(text: String) -> Option<String> {
+    Some(text.to_ascii_lowercase()).filter(|text| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+/// Gives what a recipe made: `export`, `repair` or `flac`.
+fn made_by(recipe: String) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(&recipe).ok()?["make"].as_str().map(str::to_string)
+}
+
 impl WaveFile {
     /// Reads the headers and the metadata of the file at `path`, not its audio.
     pub fn read(path: &Path) -> Result<WaveFile> {
@@ -80,19 +97,27 @@ impl WaveFile {
         let file_length = file.metadata().map_err(fail)?.len();
         let mut file = BufReader::new(file);
         let mut form = [0u8; 12];
-        if file.read_exact(&mut form).is_err() || &form[..4] != b"RIFF" || &form[8..] != b"WAVE" {
+        let is_read = file.read_exact(&mut form).is_ok();
+        if is_read && &form[..4] == b"fLaC" {
+            return WaveFile::read_flac(path, file_length);
+        }
+        let is_long = [b"RF64", b"BW64"].iter().any(|long| form[..4] == long[..]);
+        if !is_read || !(is_long || &form[..4] == b"RIFF") || &form[8..] != b"WAVE" {
             return refused(format!("{}: not a WAVE file", path.display()));
         }
         let mut wave = WaveFile { length: file_length, ..WaveFile::default() };
+        if is_long {
+            wave.fault = Some(ABOVE_4_GIGABYTES.into());
+        }
         let mut position = 12;
-        let mut ixml = None;
+        let (mut ixml, mut long_size) = (None, None);
         while position < file_length {
             let mut header = [0u8; 8];
             if file.read_exact(&mut header).is_err() {
                 wave.fault = Some("there are loose bytes at its end".into());
                 break;
             }
-            let chunk = Chunk { name: [header[0], header[1], header[2], header[3]], start: position + 8, length: u64::from(u32::from_le_bytes([header[4], header[5], header[6], header[7]])) };
+            let mut chunk = Chunk { name: [header[0], header[1], header[2], header[3]], start: position + 8, length: u64::from(u32::from_le_bytes([header[4], header[5], header[6], header[7]])) };
             if !chunk.name.iter().all(|letter| (b' '..=b'~').contains(letter)) || wave.chunks.len() == MOST_CHUNKS {
                 wave.fault = Some("there is something other than a chunk in it".into());
                 break;
@@ -101,6 +126,12 @@ impl WaveFile {
                 b"iXML" if ixml.is_none() => ixml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
                 b"axml" => wave.axml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
                 b"fmt " => wave.format = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
+                b"ds64" if is_long => long_size = metadata_bytes(&mut file, chunk.length.min(16)).map_err(fail)?.get(8..16).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes),
+                b"data" if is_long && chunk.length == u64::from(u32::MAX) => {
+                    // More than the file has is no size: then the audio is the last thing that is read.
+                    let left = file_length - chunk.start.min(file_length);
+                    chunk.length = long_size.unwrap_or(left).min(left);
+                }
                 b"bext" => wave.broadcast = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
                 _ => {}
             }
@@ -117,17 +148,31 @@ impl WaveFile {
         Ok(wave)
     }
 
+    /// Reads the comments of a FLAC (Free Lossless Audio Codec) copy, which SPROCKETS writes with the names of the iXML elements.
+    /// Nothing is ever written to it, and its technical format is not read here.
+    fn read_flac(path: &Path, length: u64) -> Result<WaveFile> {
+        let comments = wbs_asset_address::flac_comments(path).map_err(Error::Refused)?;
+        let comment = |wanted: &str| comments.iter().find(|(name, _)| name.eq_ignore_ascii_case(wanted)).map(|(_, text)| text.trim().to_string());
+        Ok(WaveFile {
+            uuid: comment("FILE_UID").and_then(uuid_in),
+            source: comment("PARENT_UID").and_then(uuid_in),
+            audio_sha256: comment("AUDIO_SHA256").and_then(checksum_in),
+            made: comment("RECIPE").and_then(made_by),
+            length,
+            fault: Some("it is a FLAC file".into()),
+            ..WaveFile::default()
+        })
+    }
+
     /// Takes the identity from the iXML. What is not there, or not in the right form, is absent.
     fn read_identity(&mut self, ixml: &str) {
         let Ok(document) = parse(ixml) else { return };
         let root = document.root_element();
         let inside = |object: &'static str, name: &'static str| children_named(root, object).flat_map(|object| children_named(object, name)).find_map(text_of);
-        let uuid = |text: String| Uuid::parse_str(&text).ok().filter(|uuid| !uuid.is_nil()).map(|uuid| uuid.to_string());
-        self.uuid = children_named(root, "FILE_UID").find_map(text_of).and_then(uuid);
-        self.source = inside("HISTORY", "PARENT_UID").and_then(uuid);
-        self.audio_sha256 = inside("WARD_BECK", "AUDIO_SHA256").map(|text| text.to_ascii_lowercase()).filter(|text| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        let recipe = inside("WARD_BECK", "RECIPE").and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-        self.made = recipe.and_then(|recipe| recipe["make"].as_str().map(str::to_string));
+        self.uuid = children_named(root, "FILE_UID").find_map(text_of).and_then(uuid_in);
+        self.source = inside("HISTORY", "PARENT_UID").and_then(uuid_in);
+        self.audio_sha256 = inside("WARD_BECK", "AUDIO_SHA256").and_then(checksum_in);
+        self.made = inside("WARD_BECK", "RECIPE").and_then(made_by);
     }
 
     /// Tells whether the file says that it is an export: it names its source, and its recipe is an export. A capture and a

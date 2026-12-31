@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+wbs-asset-address.workspace = true
 wbs-asset-catalogue.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
