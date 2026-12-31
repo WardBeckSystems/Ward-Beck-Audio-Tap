@@ -49,6 +49,7 @@ fn run(worker: &mut Worker, at: &mut Instant, milliseconds: u64, writers: &[&Mxl
         }
         *at += Duration::from_millis(10);
         worker.pass(*at);
+        worker.look(*at); // the opener thread of the test
     }
 }
 

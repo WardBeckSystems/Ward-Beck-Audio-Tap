@@ -8,22 +8,28 @@
 //!
 //! Why a separate file: the audio thread is one job, apart from the API (Application Programming Interface) (lib.rs) and the settings (store.rs).
 //! lib.rs (`post`) and store.rs (`start`) call `set_source`.
+//!
+//! The opener thread of the module (wbs_rackio opener.rs, clerk.rs) opens and closes the source and the KEY, and makes the
+//! output flows. Each buffer stays from pass to pass, so that a pass opens no file and allocates nothing
+//! (WardBeckSystems/WBSps.ca-Site-building-tools#64; allocation_tests.rs is the proof).
 
-use crate::{model_of, out_flow_id, word, Shared};
+use crate::clerk::{close_output, Link, RackClerk, KEY, PLACES, SOURCE};
+use crate::Shared;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
-use wbs_mxl::{engine, MxlFlow};
-use wbs_rackio::block_loop::{self, BlockWorker, Every};
+use wbs_mxl::CommitWatch;
+use wbs_rackio::block_loop::{self, BlockWorker};
+use wbs_rackio::opener::Opener;
 use wbs_rackio::pace::{loud, Pace, REST_WAKE};
-use wbs_rackio::{lock, peaks_at_rate, IdleWait, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
+use wbs_rackio::{lock, peaks_at_rate, Buffers, HeldReader, Reader, MAXIMUM_CHANNELS};
 
 /// How often the watch looks for the missing sources: a module plays within this time after its source appears.
 const LOOK_FOR_SOURCE: Duration = Duration::from_secs(1);
 
 /// Points module `id` at the flow `source` (empty: no flow). The module's thread stops and, with a source, starts again.
 ///
-/// Why: a new SOURCE or a new KEY needs a new thread, because the thread opens both flows when it starts.
+/// Why: a new SOURCE or a new KEY needs a new thread, because the thread wants both flows when it starts.
 /// With no source, the module's output flow goes away.
 pub(crate) fn set_source(id: &str, module: &Shared, source: String) {
     let old = {
@@ -111,68 +117,17 @@ fn take_found(waiting: &mut Vec<Waiting>, mut there: impl FnMut(&str) -> bool) -
     found
 }
 
-/// Removes the module's output flow from the MXL (Media eXchange Layer) pool and clears its channels and peaks.
-///
-/// Why: a module with no source must not leave an old flow that the router or the meters can still patch.
-fn close_output(module: &Shared) {
-    let out = {
-        let mut locked = lock(module);
-        locked.channels = 0;
-        locked.in_peak.clear();
-        locked.out_peak.clear();
-        locked.out.take()
-    };
-    if let Some(flow) = out {
-        wbs_mxl::unregister_flow(&flow.flow_id);
-        flow.close();
-    }
-}
-
-/// Gives the flow id of way `k` (1-based) of split module `id`: wbs-xov-<n>-<k>. Why: the zones and the router find
-/// a crossover's ways by these ids (issue #127: "2…6 output flows named wbs-xov-<n>-<way>").
-pub fn way_flow_id(id: &str, way: usize) -> String {
-    let (module, console) = id.split_once('@').unwrap_or((id, ""));
-    let copy_number = module.split_once('.').and_then(|(_, copy_text)| copy_text.parse::<usize>().ok()).unwrap_or(1);
-    let console = if console.is_empty() { String::new() } else { format!("-at-{}", console.to_ascii_lowercase()) };
-    format!("wbs-xov-{copy_number}-{way}{console}")
-}
-
-/// Fits the ways' flows of split module `id` to `n` ways of the reader's width and rate, labelled
-/// `<source label>.Way<k>`. Why: the ways follow the source (any width, any rate) and the WAYS knob.
-fn fit_ways(id: &str, flows: &mut Vec<Arc<MxlFlow>>, way_count: usize, reader: &Reader) {
-    let (channel_count, rate) = (reader.channels(), reader.rate());
-    let fits = |flow: &Arc<MxlFlow>, index: usize| flow.channel_count == channel_count && flow.sample_rate == rate && flow.flow_id == way_flow_id(id, index + 1);
-    if flows.len() == way_count && flows.iter().enumerate().all(|(index, flow)| fits(flow, index)) {
-        return;
-    }
-    close_ways(flows);
-    let mxl_engine = engine();
-    for way in 1..=way_count {
-        let label = format!("{}.Way{way}", reader.label());
-        let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &way_flow_id(id, way), &label, rate, channel_count, rate as usize * RING_SECONDS, 256, "rack"));
-        wbs_mxl::register_flow(flow.clone());
-        flows.push(flow);
-    }
-    wbs_log::information("racks", &format!("{id}: writing {way_count} ways ({channel_count} ch, {rate} Hz) as {}", way_flow_id(id, 1).trim_end_matches("-1")));
-}
-
-/// Removes the ways' flows from the MXL pool. Why: a stopped crossover leaves no flow to patch.
-fn close_ways(flows: &mut Vec<Arc<MxlFlow>>) {
-    for flow in flows.drain(..) {
-        wbs_mxl::unregister_flow(&flow.flow_id);
-        flow.close();
-    }
-}
-
 /// Runs one module until its stop flag is set, or its source goes away, in the loop that the audio workers share
 /// (wbs_rackio `block_loop`).
 ///
-/// Why: each rack module is an MXL receiver, its DSP and an MXL transmitter. The thread opens the source again when
-/// the writer goes away or when 2 s pass with no frame (the flow can be made again in a different place). A source
-/// that is gone ends the thread: the module goes back on the watch (`wait_for_source`).
+/// Why: each rack module is an MXL (Media eXchange Layer) receiver, its DSP and an MXL transmitter. The opener thread opens
+/// the source again when the writer goes away (the flow can be made again in a different place). A source that is gone ends
+/// the thread: the module goes back on the watch (`wait_for_source`).
 fn worker(entry: Waiting) {
     let done = AtomicBool::new(false);
-    block_loop::run(|| Worker::new(entry, &done), Some(&done));
+    let link = Arc::new(Link::default());
+    let opener = Opener::start("rack-open", PLACES, RackClerk::new(&entry.id, &entry.module, &entry.stop, &link));
+    block_loop::run(|| Worker::new(entry, &done, opener, link, Instant::now), Some(&done));
 }
 
 /// What the thread of one module keeps from one pass to the next.
@@ -180,64 +135,68 @@ fn worker(entry: Waiting) {
 /// Why: `pass` (wbs_rackio `BlockWorker`) does one block and comes back, so a test can drive the module one pass at a
 /// time.
 struct Worker<'done> {
-    id: String,
     module: Shared,
     /// The entry of the watch: its stop flag, and what goes back on the watch when the source is gone.
     entry: Option<Waiting>,
     /// Set when the module's thread must end; the loop looks at it before each pass.
     done: &'done AtomicBool,
-    source: String,
-    key_source: String,
-    reader: Option<Reader>,
+    opener: Opener,
+    link: Arc<Link>,
+    /// The monotonic clock. A test gives its own.
+    now: fn() -> Instant,
+    reader: Option<HeldReader>,
+    /// The thread sleeps until the source writes again (Tap #30), not a 5 milliseconds poll.
+    watch: Option<Arc<CommitWatch>>,
     /// The KEY input. The thread reads it beside the source, as far as the KEY flow has data. Where the KEY flow
     /// has no data, the module keys from itself.
-    key: Option<Reader>,
-    key_cursor: usize,
-    /// Opens the KEY flow that is missing, at most once a second.
-    key_tries: Every,
-    cursor: usize,
-    /// The last frame that came. Why: 2 s with no frame opens the source again.
-    last_frame: Instant,
-    /// The thread sleeps until the source writes again (Tap #30), not a 5 milliseconds poll.
-    idle: IdleWait,
-    /// A split module's ways: their flows.
-    way_flows: Vec<Arc<MxlFlow>>,
-    /// The buffers of the ways (kept, so a block does not allocate them again).
-    way_buffers: Vec<Vec<Vec<f32>>>,
+    key: Option<HeldReader>,
+    buffers: RackBuffers,
     /// The pace of the loop: 2 milliseconds while there is sound, one pass each 80 milliseconds at rest (Tap #31).
     pace: Pace,
     /// Set by `rewire` when this pass has no block to work on: the wait of the pass.
     hold: Option<Duration>,
 }
 
-/// The new frames of one pass.
+/// The blocks that the worker keeps from pass to pass.
+struct RackBuffers {
+    /// The block of the source, on which the DSP works.
+    block: Buffers<f32>,
+    /// The KEY after its level.
+    key: Buffers<f32>,
+    /// The ways of a split module.
+    ways: Vec<Vec<Vec<f32>>>,
+    /// The block in double precision, as the writer takes it.
+    written: Buffers<f64>,
+}
+
+/// The size of the block of one pass.
+#[derive(Clone, Copy)]
 struct Frames {
-    channels: Vec<Vec<f32>>,
+    channel_count: usize,
     frame_count: usize,
     rate: u32,
 }
 
 impl<'done> Worker<'done> {
     /// Makes the worker of the module of `entry`, with no flow open yet.
-    fn new(entry: Waiting, done: &'done AtomicBool) -> Worker<'done> {
-        let (source, key_source) = { let locked = lock(&entry.module); (locked.source.clone(), locked.key.clone()) };
+    fn new(entry: Waiting, done: &'done AtomicBool, mut opener: Opener, link: Arc<Link>, now: fn() -> Instant) -> Worker<'done> {
+        {
+            let locked = lock(&entry.module);
+            opener.want(SOURCE, &locked.source, now());
+            opener.want(KEY, &locked.key, now());
+        }
         Worker {
-            id: entry.id.clone(),
             module: entry.module.clone(),
             entry: Some(entry),
             done,
-            source,
-            key_source,
+            opener,
+            link,
+            now,
             reader: None,
+            watch: None,
             key: None,
-            key_cursor: 0,
-            key_tries: Every::new(Duration::from_secs(1)),
-            cursor: 0,
-            last_frame: Instant::now(),
-            idle: IdleWait::new(Duration::from_millis(5)),
-            way_flows: Vec::new(),
-            way_buffers: Vec::new(),
-            pace: Pace::new(Instant::now(), ACTIVE_WAKE, REST_WAKE),
+            buffers: RackBuffers { block: Buffers::new(MAXIMUM_CHANNELS), key: Buffers::new(MAXIMUM_CHANNELS), ways: Vec::new(), written: Buffers::new(MAXIMUM_CHANNELS) },
+            pace: Pace::new(now(), ACTIVE_WAKE, REST_WAKE),
             hold: None,
         }
     }
@@ -247,196 +206,168 @@ impl<'done> Worker<'done> {
         if !self.entry.as_ref().is_some_and(|entry| entry.stop.load(Ordering::Acquire)) {
             return false;
         }
-        close_ways(&mut self.way_flows);
+        self.link.close_ways();
         self.done.store(true, Ordering::Release);
         true
     }
 
-    /// Opens the source that is not open. Gives the wait of a pass that has no source to read.
-    fn open_source(&mut self) -> Option<Duration> {
-        if self.reader.is_some() {
-            return None;
+    /// Gives back the flows that are gone, and takes those that were opened. Gives the wait of a pass that has no source to
+    /// read.
+    fn meet(&mut self) -> Option<Duration> {
+        if self.link.is_missing.load(Ordering::Acquire) {
+            self.give_back();
+            return Some(Duration::ZERO);
         }
-        match Reader::open(&self.source) {
-            Some(opened) if (1..=MAXIMUM_CHANNELS).contains(&opened.channels()) => {
-                self.follow_source(opened);
-                None
-            }
-            Some(opened) => {
-                lock(&self.module).error = format!("{} has {} channels (1 … {MAXIMUM_CHANNELS})", self.source, opened.channels());
-                Some(Duration::from_secs(2))
-            }
-            None => {
-                self.give_back();
-                Some(Duration::ZERO)
+        let now = (self.now)();
+        for (place, held) in [(SOURCE, &mut self.reader), (KEY, &mut self.key)] {
+            if let Some(gone) = held.take_if(|reader| reader.is_let_go()) {
+                if place == SOURCE {
+                    self.watch = None;
+                }
+                self.opener.again(place, gone, now);
             }
         }
-    }
-
-    /// Takes the source that was just opened, from its head, and fits the output flow to it.
-    fn follow_source(&mut self, opened: Reader) {
-        self.cursor = opened.head().unwrap_or(0);
-        self.idle.follow(&opened);
-        self.last_frame = Instant::now();
-        open_output(&self.id, &self.module, &opened);
-        self.reader = Some(opened);
+        let Worker { opener, link, reader, watch, key, .. } = self;
+        opener.meet(|place, opened| {
+            if place == KEY {
+                return key.replace(opened);
+            }
+            watch.clone_from(&lock(&link.watch));
+            reader.replace(opened)
+        });
+        match &self.reader {
+            Some(_) => None,
+            None if self.opener.is_waiting(SOURCE, now) => Some(POLL),
+            None => Some(REST_WAKE),
+        }
     }
 
     /// Puts the module back on the watch of the missing sources, and ends the thread.
     fn give_back(&mut self) {
-        close_ways(&mut self.way_flows);
+        self.link.close_ways();
         if let Some(entry) = self.entry.take() {
             wait_for_source(entry);
         }
         self.done.store(true, Ordering::Release);
     }
 
-    /// Reads the new frames of the source. With none, it waits for the writer (or opens the source again) and gives
-    /// None.
-    fn read_source(&mut self) -> Option<Frames> {
-        let reader = self.reader.as_ref()?;
+    /// Reads the new frames of the source into `buffers.block`. With none, it waits for the writer and gives the rest of the
+    /// wait.
+    fn read_source(&mut self) -> Result<Frames, Duration> {
+        let Some(reader) = &mut self.reader else { return Err(Duration::ZERO) };
         // The commit count before the head, so that a commit after this look ends the wait at once.
-        let seen = self.idle.seen();
-        let Some(head) = reader.head() else {
-            // The writer went away. Look for the flow again.
-            self.reader = None;
-            return None;
-        };
-        let length = reader.ring_length().max(1);
-        let mut available = (head + length - self.cursor) % length;
-        if available > MAXIMUM_BLOCK {
-            self.cursor = (head + length - MAXIMUM_BLOCK) % length;
-            available = MAXIMUM_BLOCK;
+        let seen = self.watch.as_ref().map_or(0, |watch| watch.seen());
+        let frame_count = reader.available().ok_or(Duration::ZERO)?; // None: the writer went away
+        if frame_count == 0 {
+            return match &self.watch {
+                Some(watch) => {
+                    watch.wait(seen, wbs_mxl::WAKE_TIMEOUT);
+                    Err(Duration::ZERO)
+                }
+                None => Err(POLL),
+            };
         }
-        if available == 0 {
-            self.wait_for_frames(seen);
-            return None;
-        }
-        self.last_frame = Instant::now();
-        let channels = reader.read(self.cursor, available);
-        self.cursor = (self.cursor + available) % length;
-        Some(Frames { channels, frame_count: available, rate: reader.rate() })
+        let channels = reader.read(frame_count, frame_count);
+        let block = self.buffers.block.silent(channels.len(), frame_count);
+        block.iter_mut().zip(channels).for_each(|(copy, channel)| copy.copy_from_slice(channel));
+        Ok(Frames { channel_count: block.len(), frame_count, rate: reader.reader().rate() })
     }
 
-    /// Waits for the writer's next commit. After 2 s with no frame it lets the source go: another writer can have made
-    /// the flow again.
-    fn wait_for_frames(&mut self, seen: u32) {
-        if self.last_frame.elapsed() > Duration::from_secs(2) {
-            self.reader = None;
-            self.idle.clear();
-            self.last_frame = Instant::now();
-            return;
-        }
-        if let Some(reader) = &self.reader {
-            self.idle.wait(seen, reader);
-        }
-    }
-
-    /// Opens the KEY flow that is set and not open, at most once a second.
-    fn open_key(&mut self) {
-        if self.key_source.is_empty() || self.key.is_some() || !self.key_tries.due(Instant::now()) {
-            return;
-        }
-        self.key = Reader::open(&self.key_source).filter(|candidate| (1..=MAXIMUM_CHANNELS).contains(&candidate.channels()));
-        match &self.key {
-            Some(opened) => {
-                self.key_cursor = opened.head().unwrap_or(0);
-                lock(&self.module).key_label = opened.label();
+    /// Reads the KEY flow, at most as many frames as the source gave.
+    fn read_key(&mut self, source_frames: usize) {
+        if let Some(key) = &mut self.key {
+            if let Some(ready) = key.available() {
+                let ready = ready.min(source_frames);
+                key.read(ready, ready);
             }
-            None => lock(&self.module).error = format!("KEY {}: not found (keying from itself)", self.key_source),
         }
-    }
-
-    /// Reads the KEY flow, at most as many frames as the source gave (empty: no KEY flow).
-    fn read_key(&mut self, source_frames: usize) -> Vec<Vec<f32>> {
-        let Some(key_reader) = &self.key else { return Vec::new() };
-        let Some(key_head) = key_reader.head() else {
-            self.key = None;
-            return Vec::new();
-        };
-        let key_length = key_reader.ring_length().max(1);
-        let mut key_available = (key_head + key_length - self.key_cursor) % key_length;
-        if key_available > MAXIMUM_BLOCK {
-            self.key_cursor = (key_head + key_length - MAXIMUM_BLOCK) % key_length;
-            key_available = MAXIMUM_BLOCK;
-        }
-        let key_available = key_available.min(source_frames);
-        let block = key_reader.read(self.key_cursor, key_available);
-        self.key_cursor = (self.key_cursor + key_available) % key_length;
-        block
     }
 
     /// Splits the block into the ways of a crossover and writes each way as its own flow. Gives the wait.
-    fn split_into_ways(&mut self, frames: &Frames, ways: usize) -> Duration {
-        if let Some(reader) = &self.reader {
-            fit_ways(&self.id, &mut self.way_flows, ways, reader);
-        }
+    fn split_into_ways(&mut self, frames: Frames, ways: usize) -> Duration {
         self.run_split(frames, ways);
-        let heard = loud(&frames.channels) || self.way_buffers.iter().any(|way| loud(way));
-        for (flow, way) in self.way_flows.iter().zip(&self.way_buffers) {
-            wbs_mxl::write_planar(flow, &double_precision(way));
+        let RackBuffers { block, ways: way_buffers, written, .. } = &mut self.buffers;
+        let heard = loud(block.first(frames.channel_count)) || way_buffers.iter().any(|way| loud(way));
+        let flows = lock(&self.link.ways);
+        for (flow, way) in flows.iter().zip(way_buffers.iter()).filter(|(flow, way)| flow.channel_count == way.len()) {
+            wbs_mxl::write_planar(flow, double_precision(way, written));
         }
-        self.pace.after(heard, Instant::now())
+        if flows.len() != ways {
+            self.opener.ask(); // the WAYS knob moved
+        }
+        drop(flows);
+        self.pace.after(heard, (self.now)())
     }
 
     /// Fills the buffers of the ways: the DSP's split, or silence while the module is out.
-    fn run_split(&mut self, frames: &Frames, ways: usize) {
+    fn run_split(&mut self, frames: Frames, ways: usize) {
+        let RackBuffers { block, ways: way_buffers, .. } = &mut self.buffers;
+        let channels = block.first(frames.channel_count);
         let mut locked = lock(&self.module);
-        peaks_at_rate(&frames.channels, &mut locked.in_peak, frames.rate);
+        peaks_at_rate(channels, &mut locked.in_peak, frames.rate);
         if locked.insert.on {
-            let inputs: Vec<&[f32]> = frames.channels.iter().map(|channel| channel.as_slice()).collect();
-            locked.insert.dsp.split(frames.rate, &inputs, &mut self.way_buffers);
+            locked.insert.dsp.split(frames.rate, &slices_of(channels)[..channels.len()], way_buffers);
         } else {
-            silent_ways(&mut self.way_buffers, ways, &frames.channels);
+            silent_ways(way_buffers, ways, channels);
         }
         locked.error.clear();
     }
 
     /// Runs the DSP on the block, with its KEY, and writes the module's one output flow. Gives the wait.
-    fn process_and_write(&mut self, mut frames: Frames, keyed: Vec<Vec<f32>>) -> Duration {
-        close_ways(&mut self.way_flows);
+    fn process_and_write(&mut self, frames: Frames) -> Duration {
         // `heard_in`: sound in or in the KEY this pass. Why: the module rests after TAIL with none (Pace).
-        let (out, heard_in) = self.run_insert(&mut frames, keyed);
-        let heard = heard_in || loud(&frames.channels);
-        if let Some(flow) = out {
-            wbs_mxl::write_planar(&flow, &double_precision(&frames.channels));
-        }
-        self.pace.after(heard, Instant::now())
+        let heard_in = self.run_insert(frames);
+        let heard = heard_in || loud(self.buffers.block.first(frames.channel_count));
+        self.pace.after(heard, (self.now)())
     }
 
-    /// Runs the module's DSP on the block in place and holds its peaks. Gives the output flow and whether sound came in.
-    fn run_insert(&self, frames: &mut Frames, keyed: Vec<Vec<f32>>) -> (Option<Arc<MxlFlow>>, bool) {
+    /// Runs the module's DSP on the block in place, holds its peaks and writes the output. Gives whether sound came in.
+    fn run_insert(&mut self, frames: Frames) -> bool {
+        let RackBuffers { block, key: key_buffer, written, .. } = &mut self.buffers;
+        let channels = block.first_mutable(frames.channel_count);
+        let keyed = self.key.as_ref().filter(|key| !key.is_let_go()).map_or(&[][..], |key| key.block());
         let mut locked = lock(&self.module);
-        let keyed = level_key(&locked, keyed, &frames.channels);
-        if self.key.is_some() || self.key_source.is_empty() {
+        let locked = &mut *locked;
+        let keyed = level_key(locked, keyed, channels, key_buffer);
+        if self.key.is_some() || self.opener.source(KEY).is_empty() {
             locked.error.clear();
         }
-        peaks_at_rate(&frames.channels, &mut locked.in_peak, frames.rate);
-        let heard_in = loud(&frames.channels) || loud(&keyed);
+        peaks_at_rate(channels, &mut locked.in_peak, frames.rate);
+        let heard_in = loud(channels) || loud(keyed);
         if !keyed.is_empty() {
-            peaks_at_rate(&keyed, &mut locked.key_peak, frames.rate);
+            peaks_at_rate(keyed, &mut locked.key_peak, frames.rate);
         }
         if locked.insert.on {
-            let mut slices: Vec<&mut [f32]> = frames.channels.iter_mut().map(|channel| channel.as_mut_slice()).collect();
-            let key_slices: Vec<&[f32]> = keyed.iter().map(|channel| channel.as_slice()).collect();
-            locked.insert.dsp.process_keyed(frames.rate, &mut slices, &key_slices);
+            let mut slices: [&mut [f32]; MAXIMUM_CHANNELS] = std::array::from_fn(|_| <&mut [f32]>::default());
+            slices.iter_mut().zip(channels.iter_mut()).for_each(|(slice, channel)| *slice = channel);
+            locked.insert.dsp.process_keyed(frames.rate, &mut slices[..frames.channel_count], &slices_of(keyed)[..keyed.len()]);
         }
-        peaks_at_rate(&frames.channels, &mut locked.out_peak, frames.rate);
-        (locked.out.clone(), heard_in)
+        peaks_at_rate(channels, &mut locked.out_peak, frames.rate);
+        // Under the lock of the module: the clerk takes the flow out under it before it closes it.
+        if let Some(flow) = &locked.out {
+            wbs_mxl::write_planar(flow, double_precision(channels, written));
+        }
+        heard_in
     }
 }
 
 /// The KEY level makes the key louder or softer. When the module keys from itself, the key is a copy of the program.
-fn level_key(module: &crate::Module, mut keyed: Vec<Vec<f32>>, program: &[Vec<f32>]) -> Vec<Vec<f32>> {
+fn level_key<'key>(module: &crate::Module, keyed: &'key [Vec<f32>], program: &[Vec<f32>], buffer: &'key mut Buffers<f32>) -> &'key [Vec<f32>] {
     if module.key_decibels == 0.0 || !module.insert.dsp.keyed() {
         return keyed;
     }
     let gain = 10f32.powf(module.key_decibels / 20.0);
-    if keyed.is_empty() {
-        keyed = program.to_vec();
+    let heard = if keyed.is_empty() { program } else { keyed };
+    let louder = buffer.silent(heard.len(), heard.first().map_or(0, Vec::len));
+    for (louder, channel) in louder.iter_mut().zip(heard) {
+        louder.iter_mut().zip(channel).for_each(|(sample, original)| *sample = original * gain);
     }
-    keyed.iter_mut().for_each(|channel| channel.iter_mut().for_each(|sample| *sample *= gain));
-    keyed
+    louder
+}
+
+/// Gives `channels` as slices on the stack. Why: the DSP takes slices, and a list of them would allocate in each pass.
+fn slices_of(channels: &[Vec<f32>]) -> [&[f32]; MAXIMUM_CHANNELS] {
+    std::array::from_fn(|channel_index| channels.get(channel_index).map_or(&[][..], Vec::as_slice))
 }
 
 /// Makes `ways` silent ways of the shape of `channels`.
@@ -451,15 +382,19 @@ fn silent_ways(way_buffers: &mut Vec<Vec<Vec<f32>>>, ways: usize, channels: &[Ve
     }
 }
 
-/// Gives the block in double precision, as the writer takes it.
-fn double_precision(channels: &[Vec<f32>]) -> Vec<Vec<f64>> {
-    channels.iter().map(|channel| channel.iter().map(|sample| *sample as f64).collect()).collect()
+/// Gives the block in double precision, as the writer takes it, in `buffer`.
+fn double_precision<'buffer>(channels: &[Vec<f32>], buffer: &'buffer mut Buffers<f64>) -> &'buffer [Vec<f64>] {
+    let doubles = buffer.silent(channels.len(), channels.first().map_or(0, Vec::len));
+    for (double, channel) in doubles.iter_mut().zip(channels) {
+        double.iter_mut().zip(channel).for_each(|(double, sample)| *double = f64::from(*sample));
+    }
+    doubles
 }
 
 impl BlockWorker for Worker<'_> {
-    /// Ends the thread when the module was stopped; else opens the source when it is not open.
+    /// Ends the thread when the module was stopped, or when its source is gone; else takes what was opened.
     fn rewire(&mut self) {
-        self.hold = if self.stopped() { Some(Duration::ZERO) } else { self.open_source() };
+        self.hold = if self.stopped() { Some(Duration::ZERO) } else { self.meet() };
     }
 
     /// Works on the new frames of the source: the DSP, then the output. Gives the time to wait before the next pass.
@@ -467,17 +402,19 @@ impl BlockWorker for Worker<'_> {
         if let Some(wait) = self.hold.take() {
             return wait;
         }
-        let Some(frames) = self.read_source() else {
-            return Duration::ZERO; // `read_source` did the waiting
+        let frames = match self.read_source() {
+            Ok(frames) => frames,
+            Err(wait) => return wait,
         };
-        self.open_key();
-        let keyed = self.read_key(frames.frame_count);
+        self.read_key(frames.frame_count);
         let ways = lock(&self.module).insert.dsp.ways();
         if ways > 1 {
-            self.split_into_ways(&frames, ways)
-        } else {
-            self.process_and_write(frames, keyed)
+            return self.split_into_ways(frames, ways);
         }
+        if !lock(&self.link.ways).is_empty() {
+            self.opener.ask(); // the module splits no more
+        }
+        self.process_and_write(frames)
     }
 }
 
@@ -485,38 +422,22 @@ impl BlockWorker for Worker<'_> {
 /// is `REST_WAKE`, one block each 80 milliseconds (wbs-rackio pace.rs, Ward-Beck-Audio-Tap#31).
 const ACTIVE_WAKE: Duration = Duration::from_millis(2);
 
-/// Opens the module's output flow: as many channels as its source, at the source's rate, with the label
-/// "<source label>.<word>". It keeps the flow when nothing changed.
-///
-/// Why: the output follows the source, so that the module works for any width and any rate.
-fn open_output(id: &str, module: &Shared, reader: &Reader) {
-    let (channel_count, rate) = (reader.channels(), reader.rate());
-    // a console's module says so: "<console> <module> <source>.<word>"
-    let label = match id.split_once('@') {
-        Some((module_id, console)) => format!("{console} {module_id} {}.{}", reader.label(), word(model_of(id))),
-        None => format!("{}.{}", reader.label(), word(model_of(id))),
-    };
-    {
-        let mut locked = lock(module);
-        locked.source_label = reader.label();
-        if locked.out.as_ref().is_some_and(|flow| flow.channel_count == channel_count && flow.sample_rate == rate && flow.label == label) {
-            return;
-        }
-    }
-    close_output(module);
-    let mxl_engine = engine();
-    let flow = Arc::new(MxlFlow::new(&mxl_engine.shared_memory_base_folder(), &mxl_engine.domain_id(), &out_flow_id(id), &label, rate, channel_count, rate as usize * RING_SECONDS, 256, "rack"));
-    wbs_mxl::register_flow(flow.clone());
-    wbs_log::information("racks", &format!("{id}: writing {} ({channel_count} ch, {rate} Hz) as '{label}'", flow.flow_id));
-    let mut locked = lock(module);
-    locked.channels = channel_count;
-    locked.rate = rate;
-    locked.out = Some(flow);
-}
+/// The wait for the next frames of a source whose commits cannot be watched, or that is being opened.
+const POLL: Duration = Duration::from_millis(5);
 
 #[cfg(test)]
 #[path = "worker_pass_tests.rs"]
 mod pass_tests;
+
+/// The recorded blocks of a run.
+#[cfg(test)]
+#[path = "recording_tests.rs"]
+mod recording_tests;
+
+/// The proof that a warm pass allocates nothing and opens no file, and what comes later.
+#[cfg(test)]
+#[path = "allocation_tests.rs"]
+mod allocation_tests;
 
 #[cfg(test)]
 mod tests {
