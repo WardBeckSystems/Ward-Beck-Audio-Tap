@@ -76,3 +76,21 @@ A lamp should report at least every 10 seconds, also when nothing changed. After
 battery under 3.4 volts is low. Both limits can be set. Each is an IS-07 tally: `tally/device/<n>/stale`,
 `tally/device/<n>/low_battery`, and `tally/device/<n>/state`. A lamp or gateway without MQTT posts the same report to
 the Tap: `POST /api/tally/lamps {"health": n, "battery_volts": 3.9}`.
+
+## TEST and WALK
+
+One press proves a lamp at the far end (XTM #449).
+
+- **TEST** of one lamp: `POST /api/tally/lamps {"test": 4, "on": true, "holder": "window-7c1f"}`. While it is held
+  the lamp shows `programme` in red, and amber with the state `rehearse` while its show or venue is in REHEARSE. The
+  MQTT state message adds `"test": true`. The page repeats the hold each second. Without a repeat the test ends after
+  3 seconds, so a closed tab or a pulled cable ends it; without a `holder` (LOGIC, a control protocol) it lasts 10
+  seconds. `{"test": 4, "on": false, "holder": "window-7c1f"}` ends it. A test shows for at least half a second.
+- The real state is kept during the test and is back at the release, also when it changed meanwhile.
+  `tally/device/<n>/state` stays the real state. TEST wins over IDENTIFY. A restart of the Tap ends every test.
+- **WALK**: `{"walk": {"on": true, "seconds": 2}}` tests each lamp in number order, one pass, 1 to 30 seconds each.
+  It runs in the Tap: no page has to stay open. `{"walk": {"on": false}}` is STOP. `GET` gives
+  `"walk": {"lamp", "position", "count", "seconds", "running", "not_received": [numbers]}`. A lamp is in
+  `not_received` when it never reported its health or its reports have stopped at the end of its step.
+- `GET` gives `test` for each lamp and `tested`, 32 booleans by lamp number. The parameter of each is
+  `tally/device/<n>/test`.

@@ -23,6 +23,9 @@
 //!                        identify, heard_seconds (-1: never), battery_volts, signal_decibel_milliwatts, firmware, address, stale,
 //!                        low_battery, known}],
 //!                        venues: [{name, state, lamps: [number], unproven: [number]}]}
+//!                       each lamp also has `test`; `tested`: 32 booleans by lamp number; `walk`: {lamp, position,
+//!                       count, seconds, running, not_received: [number]}
+//!                       {test: lamp, on, holder?} (a held TEST, wbs_tally::holds) | {walk: {on, seconds?}} |
 //! POST /api/tally/lamps {sacn: {…}} | {mqtt: {…, password?}} | {fail_safe: "off"|"programme"} |
 //!                       {venue_fail_safe: "off"|"programme"} | {stale_seconds} |
 //!                       {low_volts} | {lamp, name?, follow? ("": removed), brightness?, universe?, record_from?} |
@@ -136,6 +139,12 @@ struct Lamps {
     venue_fail_safe: String,
     /// The venue lamps whose venue state was read at least once since the start.
     venue_known: HashMap<usize, bool>,
+    /// The lamps under a held TEST, by their number as text (wbs_tally::holds, XTM issue 449). Never saved.
+    tests: wbs_tally::holds::Holds,
+    /// The lamps whose show or venue is in REHEARSE now: their TEST is amber, never red.
+    rehearsal: HashMap<usize, bool>,
+    /// WALK: the TEST of each lamp in turn.
+    walk: crate::walk::Walk,
     stale_seconds: u64,
     low_volts: f64,
     devices: BTreeMap<usize, Device>,
@@ -157,6 +166,9 @@ impl Lamps {
             fail_safe: "off".into(),
             venue_fail_safe: "programme".into(),
             venue_known: HashMap::new(),
+            tests: wbs_tally::holds::Holds::default(),
+            rehearsal: HashMap::new(),
+            walk: crate::walk::Walk::default(),
             stale_seconds: 30,
             low_volts: 3.4,
             devices: BTreeMap::new(),
@@ -327,6 +339,16 @@ fn apply(lamps: &mut Lamps, body: &Map<String, Value>, now: Instant) -> Result<(
         lamps.low_volts = volts.as_f64().filter(|volts| (0.0..=60.0).contains(volts)).ok_or("low_volts is 0 … 60")?;
     } else if let Some(number) = body.get("lamp") {
         apply_lamp(lamps, whole(number, "lamp", 1, DEVICES as u64)? as usize, body)?;
+    } else if let Some(number) = body.get("test") {
+        let number = whole(number, "test", 1, DEVICES as u64)? as usize;
+        apply_test(lamps, number, body, now)?;
+    } else if let Some(walk) = body.get("walk").and_then(Value::as_object) {
+        if walk.get("on").and_then(Value::as_bool).ok_or("walk: on is true or false")? {
+            let seconds = walk.get("seconds").map_or(Ok(2), |seconds| whole(seconds, "seconds", crate::walk::SECONDS_MINIMUM, crate::walk::SECONDS_MAXIMUM))?;
+            lamps.walk.start(lamps.devices.keys().copied().collect(), seconds, now);
+        } else {
+            lamps.walk.stop();
+        }
     } else if let Some(number) = body.get("identify") {
         let number = whole(number, "identify", 1, DEVICES as u64)? as usize;
         lamps.identify.insert(number, now + IDENTIFY_TIME);
@@ -334,9 +356,44 @@ fn apply(lamps: &mut Lamps, body: &Map<String, Value>, now: Instant) -> Result<(
         let number = whole(number, "health", 1, DEVICES as u64)? as usize;
         take_health(lamps, number, body, now)?;
     } else {
-        return Err("give sacn, mqtt, fail_safe, venue_fail_safe, stale_seconds, low_volts, lamp, identify or health".into());
+        return Err("give sacn, mqtt, fail_safe, venue_fail_safe, stale_seconds, low_volts, lamp, identify, test, walk or health".into());
     }
     Ok(())
+}
+
+/// Holds or releases the TEST of one lamp device: `{"test": 4, "on": true, "holder": "window-7c1f"}`.
+///
+/// Why: one press proves the lamp at the far end. The page repeats the hold each second; it ends by itself.
+fn apply_test(lamps: &mut Lamps, number: usize, body: &Map<String, Value>, now: Instant) -> Result<(), String> {
+    if !lamps.devices.contains_key(&number) {
+        return Err(format!("no lamp {number}"));
+    }
+    let holder = body.get("holder").map_or(Ok(String::new()), |holder| short_text(holder, "holder"))?;
+    if body.get("on").and_then(Value::as_bool).ok_or("on is true or false")? {
+        lamps.tests.hold(&number.to_string(), &holder, now, wbs_tally::holds::lasts_for(&holder));
+    } else {
+        lamps.tests.release(&number.to_string(), &holder, now);
+    }
+    Ok(())
+}
+
+/// Tells if a TEST lies over lamp `number`: a held TEST, or the step of the WALK.
+fn tested(lamps: &Lamps, number: usize) -> bool {
+    lamps.tests.active(&number.to_string()) || lamps.walk.lamp() == Some(number)
+}
+
+/// Gives what lamp `number` shows: its real light, or under TEST `programme` in red (amber while its show or venue is
+/// in REHEARSE, so that nothing red goes out in rehearsal).
+///
+/// Why: sACN, MQTT and GET send this. `lights` and the tally `tally/device/<n>/state` keep the real state, so the
+/// real state is back at once when the test ends, also when it changed meanwhile.
+fn shown_light(lamps: &Lamps, number: usize) -> Light {
+    let light = lamps.lights.get(&number).copied().unwrap_or_default();
+    if !tested(lamps, number) {
+        return light;
+    }
+    let (state, colour) = if lamps.rehearsal.get(&number).copied().unwrap_or(false) { (State::Rehearse, Colour::Amber) } else { (State::Programme, Colour::Red) };
+    Light { state, left: red_green_blue(colour), right: red_green_blue(colour) }
 }
 
 /// Takes a health report of a configured lamp.
@@ -406,8 +463,13 @@ fn fail_state<'lamps>(lamps: &'lamps Lamps, device: &Device, light: Light) -> &'
 /// The retained MQTT state of a lamp.
 fn state_message(lamps: &Lamps, number: usize, now: Instant) -> Option<String> {
     let device = lamps.devices.get(&number)?;
-    let light = lamps.lights.get(&number).copied().unwrap_or_default();
-    Some(json!({"state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "brightness": device.brightness, "identify": lamps.identifying(number, now), "fail_safe": fail_state(lamps, device, light)}).to_string())
+    // the fail state is that of the real light: a test never changes what the lamp does when the Tap is lost
+    let (real, light) = (lamps.lights.get(&number).copied().unwrap_or_default(), shown_light(lamps, number));
+    let mut message = json!({"state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "brightness": device.brightness, "identify": lamps.identifying(number, now), "fail_safe": fail_state(lamps, device, real)});
+    if tested(lamps, number) {
+        message["test"] = json!(true);
+    }
+    Some(message.to_string())
 }
 
 /// True when nothing proves that lamp `number` is there: it never reported, or its reports stopped.
@@ -448,10 +510,10 @@ pub fn status() -> Value {
 
 fn reply(lamps: &Lamps, now: Instant) -> Value {
     let list: Vec<Value> = lamps.devices.iter().map(|(number, device)| {
-        let light = lamps.lights.get(number).copied().unwrap_or_default();
+        let light = shown_light(lamps, *number);
         let health = lamps.health.get(number).cloned().unwrap_or_default();
         json!({"number": number, "name": device.name, "follow": device.follow, "brightness": device.brightness, "universe": device.universe, "record_from": device.record_from,
-            "state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "identify": lamps.identifying(*number, now),
+            "state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "identify": lamps.identifying(*number, now), "test": tested(lamps, *number),
             "heard_seconds": health.heard.map_or(-1, |heard| now.saturating_duration_since(heard).as_secs() as i64), "battery_volts": health.battery_volts, "signal_decibel_milliwatts": health.signal_decibel_milliwatts,
             "firmware": health.firmware, "address": health.address, "stale": lamps.stale(*number, now), "low_battery": lamps.low_battery(*number),
             "known": venue_of(&device.follow).is_none() || lamps.venue_known.get(number).copied().unwrap_or(false)})
@@ -462,6 +524,7 @@ fn reply(lamps: &Lamps, now: Instant) -> Value {
         "mqtt": {"on": broker.on, "host": broker.host, "port": broker.port, "username": broker.username, "password_set": !broker.password.is_empty(), "prefix": broker.prefix, "connected": lamps.connected, "error": lamps.mqtt_error},
         "fail_safe": lamps.fail_safe, "venue_fail_safe": lamps.venue_fail_safe, "stale_seconds": lamps.stale_seconds, "low_volts": lamps.low_volts, "lamps": list,
         "venues": venues_of(lamps, now),
+        "tested": (1..=DEVICES).map(|number| tested(lamps, number)).collect::<Vec<bool>>(), "walk": lamps.walk.json(),
     })
 }
 
@@ -481,7 +544,7 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
 
 /// Tells if a POST stays out of the log: it holds the password, or it is a lamp's health report.
 pub fn quiet(body: &str) -> bool {
-    body.contains("password") || body.contains("\"health\"")
+    body.contains("password") || body.contains("\"health\"") || body.contains("\"holder\"")
 }
 
 /// What one round keeps between rounds.
@@ -516,9 +579,19 @@ pub fn tick(output: &mut Output) {
         let record = !device.record_from.is_empty() && wbs_tally::value(&device.record_from) == Some(Value::Bool(true));
         (*number, Some(light_of(left, right, record)))
     }).collect();
+    let rehearsal: HashMap<usize, bool> = follows.iter().map(|(number, device)| {
+        let rehearses = match (venue_of(&device.follow), device.follow.strip_prefix("lamp ").and_then(|lamp| lamp.parse::<usize>().ok())) {
+            (Some(name), _) => venues.get(&format!("venue/{name}/state")).and_then(Value::as_str) == Some("rehearse"),
+            (None, Some(lamp)) => crate::rehearses(lamp),
+            _ => false,
+        };
+        (*number, rehearses)
+    }).collect();
     let mut tallies = Vec::new();
     {
         let mut lamps = lock();
+        lamps.rehearsal = rehearsal;
+        settle_tests(&mut lamps, now);
         for (number, light) in lights {
             let Some(device) = lamps.devices.get(&number) else { continue };
             let venue = venue_of(&device.follow).is_some();
@@ -549,6 +622,14 @@ pub fn tick(output: &mut Output) {
     for (tally, label, value) in tallies {
         wbs_tally::set(&tally, &label, "TALLY", value, "tap");
     }
+}
+
+/// Ends the tests whose holds have passed, and moves the WALK on. A lamp counts as received when it reported and its
+/// reports have not stopped.
+fn settle_tests(lamps: &mut Lamps, now: Instant) {
+    lamps.tests.settle(now);
+    let not_proven: Vec<usize> = lamps.devices.keys().copied().filter(|number| unproven(lamps, *number, now)).collect();
+    lamps.walk.advance(now, &|number| !not_proven.contains(&number));
 }
 
 /// Offers the universes of the lamps to the sACN sender; it ends the streams when sACN is off.
@@ -585,8 +666,9 @@ fn send_sacn(lamps: &mut Lamps, output: &mut Output, now: Instant) {
         // a lamp with its own universe is at channels 1 … 8 of it
         let (universe, start) = if device.universe > 0 { (device.universe, 0) } else { (wanted.universe, (number - 1) * CHANNELS) };
         let slots = universes.entry(universe).or_insert_with(|| vec![0; wbs_sacn::SLOTS]);
-        let light = lamps.lights.get(number).copied().unwrap_or_default();
-        slots[start..start + CHANNELS].copy_from_slice(&channels(light, device.brightness, lamps.identifying(*number, now).then_some(blink)));
+        // TEST wins over IDENTIFY: the blink would hide the state that the test proves
+        let identify_lit = (lamps.identifying(*number, now) && !tested(lamps, *number)).then_some(blink);
+        slots[start..start + CHANNELS].copy_from_slice(&channels(shown_light(lamps, *number), device.brightness, identify_lit));
     }
     let (sender, _) = output.sender.as_mut().expect("opened above");
     lamps.sacn_error.clear();
@@ -840,6 +922,61 @@ mod tests {
         post(json!({"mqtt": {"on": false}}).as_object().unwrap()).unwrap();
         client.join().unwrap().unwrap();
         post(json!({"lamp": 1, "follow": ""}).as_object().unwrap()).unwrap();
+    }
+
+    /// TEST of a lamp device: red while held, the real state kept and back at release, also when it changed meanwhile;
+    /// amber in rehearsal; above IDENTIFY; MQTT says `test`. Then WALK lights each lamp in turn (XTM issue 449).
+    #[test]
+    fn a_test_lies_over_the_real_state_and_ends_by_itself() {
+        let (mut lamps, start) = (Lamps::new(), Instant::now());
+        let at = |milliseconds: u64| start + Duration::from_millis(milliseconds);
+        set(&mut lamps, json!({"lamp": 2, "follow": "lamp 3"}));
+        set(&mut lamps, json!({"lamp": 5, "follow": "venue arena"}));
+        assert!(apply(&mut lamps, json!({"test": 9, "on": true}).as_object().unwrap(), start).is_err(), "no such lamp");
+        // dark, then TEST
+        apply(&mut lamps, json!({"test": 2, "on": true, "holder": "window-1"}).as_object().unwrap(), at(0)).unwrap();
+        assert_eq!(shown_light(&lamps, 2), Light { state: State::Programme, left: [255, 0, 0], right: [255, 0, 0] });
+        let message: Value = serde_json::from_str(&state_message(&lamps, 2, at(0)).unwrap()).unwrap();
+        assert_eq!((message["state"].as_str(), message["test"].as_bool(), message["fail_safe"].as_str()), (Some("programme"), Some(true), Some("off")));
+        // the real state changes to preview meanwhile: kept, not shown
+        lamps.lights.insert(2, light_of(Colour::Green, Colour::Green, false));
+        assert_eq!(shown_light(&lamps, 2).state, State::Programme);
+        let shown = reply(&lamps, at(0));
+        assert_eq!((shown["lamps"][0]["state"].as_str(), shown["lamps"][0]["test"].as_bool(), shown["tested"][1].as_bool(), shown["tested"][4].as_bool()), (Some("programme"), Some(true), Some(true), Some(false)));
+        // TEST wins over IDENTIFY
+        set(&mut lamps, json!({"identify": 2}));
+        assert!(lamps.identifying(2, at(100)) && tested(&lamps, 2));
+        // release: green at once (it had shown for more than half a second)
+        apply(&mut lamps, json!({"test": 2, "on": false, "holder": "window-1"}).as_object().unwrap(), at(900)).unwrap();
+        settle_tests(&mut lamps, at(900));
+        assert_eq!(shown_light(&lamps, 2), light_of(Colour::Green, Colour::Green, false));
+        assert!(!state_message(&lamps, 2, at(900)).unwrap().contains("test"));
+        // the page goes away while holding: the test ends after 3 seconds
+        apply(&mut lamps, json!({"test": 2, "on": true, "holder": "window-1"}).as_object().unwrap(), at(1_000)).unwrap();
+        settle_tests(&mut lamps, at(3_900));
+        assert!(tested(&lamps, 2));
+        settle_tests(&mut lamps, at(4_000));
+        assert!(!tested(&lamps, 2));
+        // a venue in REHEARSE: the test is amber and says rehearse, never red or programme
+        lamps.rehearsal.insert(5, true);
+        apply(&mut lamps, json!({"test": 5, "on": true}).as_object().unwrap(), at(5_000)).unwrap();
+        assert_eq!(shown_light(&lamps, 5), Light { state: State::Rehearse, left: [255, 160, 0], right: [255, 160, 0] });
+        settle_tests(&mut lamps, at(15_000));
+        assert!(!tested(&lamps, 5), "without a holder it lasts 10 seconds");
+        // WALK: lamp 2, then lamp 5, each 1 second; lamp 5 reports, lamp 2 never did
+        lamps.rehearsal.clear();
+        apply(&mut lamps, json!({"walk": {"on": true, "seconds": 1}}).as_object().unwrap(), at(20_000)).unwrap();
+        take_health(&mut lamps, 5, &Map::new(), at(20_000)).unwrap();
+        assert!(tested(&lamps, 2) && !tested(&lamps, 5));
+        settle_tests(&mut lamps, at(21_000));
+        assert!(!tested(&lamps, 2) && tested(&lamps, 5));
+        assert_eq!(reply(&lamps, at(21_000))["walk"], json!({"lamp": 5, "position": 2, "count": 2, "seconds": 1, "running": true, "not_received": [2]}));
+        settle_tests(&mut lamps, at(22_000));
+        assert_eq!(reply(&lamps, at(22_000))["walk"], json!({"lamp": 0, "position": 0, "count": 2, "seconds": 1, "running": false, "not_received": [2]}));
+        apply(&mut lamps, json!({"walk": {"on": true}}).as_object().unwrap(), at(23_000)).unwrap();
+        apply(&mut lamps, json!({"walk": {"on": false}}).as_object().unwrap(), at(23_100)).unwrap();
+        assert!(!tested(&lamps, 2), "STOP gives the real state back");
+        assert_eq!(saved(&lamps).to_string().contains("test"), false, "a restart ends every test: nothing of it is saved");
     }
 
     const MINIMUM: Duration = Duration::from_millis(30);

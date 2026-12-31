@@ -888,6 +888,18 @@ back; neither changes a show that is ON AIR. While no show is declared, `mode` w
 `/api/tally/lamps`: a lamp device can follow a venue, `{"lamp": 4, "follow": "venue arena"}`, as its ON AIR light
 (XTM #450, [TALLY-LAMPS.md](TALLY-LAMPS.md)).
 
+**A held TEST (XTM #449).** Each body has `on` and an optional `holder`, the name of the window that holds the key.
+The page repeats the hold each second; without a repeat it ends after 3 seconds, and with no `holder` after 10
+seconds. The real state is kept and is back at the release. Nothing of a test is saved.
+
+| Route | Body | During the test |
+|---|---|---|
+| `/api/tally` | `{"test_lamp": 3, "on": true}` | The lamp is red, amber in rehearsal; all that it feeds follows. `lamps[n].test` |
+| `/api/tally/lamps` | `{"test": 4, "on": true}`, `{"walk": {"on": true, "seconds": 2}}` | [TALLY-LAMPS.md](TALLY-LAMPS.md) |
+| `/api/tally/tsl` | `{"test": "0.5", "on": true}`; without `on`: 3 seconds | Three red lamps and TEST, above a value set by hand, which returns. `displays[key].test` |
+| `/api/ndi` | `{"test": {"rx": 1, "on": true}}` | The receiver sends PROGRAM to its source. `rx[n].test` |
+| `/api/is07` | `{"test": {"path": "telephone/1/on_air", "on": true}}` | `true` by WebSocket, MQTT and the Events API; `GET`, LOGIC and SNMP read the real value. `tests` |
+
 ### Camera follow `/api/camera-follow`
 
 `GET` gives AUTO, the shot, the eight microphones and the settings. `GET /api/camera-follow/log` gives the last 500 shots
