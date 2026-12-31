@@ -340,9 +340,9 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             if path == "/api/modules" {
                 return send(connection, &request, crate::modules_api::get());
             }
-            // The commands of the take that SPROCKETS records, or of the last one (crate::journal).
-            if path == "/api/journal" && !rack {
-                return send(connection, &request, crate::journal::get(&query));
+            // The commands of the take (crate::journal) and the console as serial ADM (crate::serial_adm).
+            if let Some(reply) = crate::serial_adm::or_journal(&path, &query, rack) {
+                return send(connection, &request, reply);
             }
             if crate::racks::is_supervisor() {
                 // The meters come from the rack of the patchbay; the page's audio sockets from the rack that owns them.

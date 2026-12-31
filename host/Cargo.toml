@@ -167,6 +167,8 @@ signal-hook = { workspace = true, features = ["extended-siginfo"] }
 # the stand-in IS-05 (NMOS (Networked Media Open Specifications) connection management) node of tests/changeover_follow.rs
 [dev-dependencies]
 tiny_http.workspace = true
+# the unit tests of src/serial_adm.rs read the XML (Extensible Markup Language) that it writes
+roxmltree = "0.20"
 
 [features]
 # Vendor names for PTP clocks (see apps/aoip).

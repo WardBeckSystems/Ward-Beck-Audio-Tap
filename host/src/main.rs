@@ -45,6 +45,7 @@ mod modules_api;
 mod pages;
 mod ports_api;
 mod racks;
+mod serial_adm;
 mod panels;
 mod server;
 mod site;

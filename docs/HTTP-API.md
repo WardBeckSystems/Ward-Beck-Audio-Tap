@@ -48,6 +48,14 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Serial ADM `/api/adm/serial`
+
+GET only. The console now as one S-ADM (serial Audio Definition Model, ITU-R BS.2125) full frame in XML: every strip
+and sub-group input with a flow is an audioObject, with the gain and position that reach MASTER. The frame number and
+start change when what it says changes (between two reads). It is a snapshot, not a metadata flow. Not described:
+inserts, auxiliaries, language, dialogue, performer, loudness, and the takes of AUTOMATION (they are in the browser).
+404 when no FADERS rack answers.
+
 ### Command journal `/api/journal`
 
 While SPROCKETS records, the Tap writes the accepted `POST` commands of the console, the router, the intercom and the
