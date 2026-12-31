@@ -211,6 +211,14 @@ fn stop_and_exit() -> ! {
     http::quit(0)
 }
 
+/// Writes to the log which network adapters the Tap keeps off, such as Wi-Fi. Why not in a rack: one line for the Tap, and
+/// not one for each of its processes.
+fn log_adapter_warnings(mode: &racks::Mode) {
+    if !matches!(mode, racks::Mode::Rack(_)) {
+        wbs_net::log_warnings();
+    }
+}
+
 /// Reads the options, plugs in the plugins, binds the port and serves HTTP until the Tap stops.
 ///
 /// Why: this is the binary's entry point.
@@ -245,6 +253,7 @@ fn main() {
     }
     // The install profile is first, because the plugins read its gates when they start.
     util::profile::init(&arguments);
+    log_adapter_warnings(&mode);
     // The site (an XTM dist/) that the port serves, if there is one.
     util::site::init(&arguments);
     // Which page /tap serves, for /api/status and /api/diagnostics.

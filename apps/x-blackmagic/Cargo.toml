@@ -16,6 +16,7 @@ serde_json.workspace = true
 mdns-sd.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
+wbs-net = { workspace = true, features = ["mdns"] }
 wbs-plugin.workspace = true
 wbs-tally.workspace = true
 

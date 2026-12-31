@@ -30,7 +30,12 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
      "active": true, "sockets": [{"protocol": "tcp", "address": "127.0.0.1", "port": 8467, "process": "supervisor"}]}
   ],
   "other": [{"protocol": "udp", "address": "0.0.0.0", "port": 40000, "process": "engine"}],
-  "unanswered": []
+  "unanswered": [],
+  "adapters": [
+    {"name": "wlp2s0", "index": 3, "addresses": ["192.0.2.7"], "medium": "wireless", "medium_from": "system",
+     "policy": "local_only", "policy_from": "default"}
+  ],
+  "adapter_warnings": ["Network adapter wlp2s0 is wireless: the Tap sends no AES67, …"]
 }
 ```
 
@@ -41,6 +46,8 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
 | `sockets` | The open sockets of the row. `process` is the process of the Tap that holds it (`host/racks.toml`). |
 | `other` | Open sockets of the Tap whose number is in no row: a port that the user chose, a port that the system chose, a socket that only sends, or a port that a `WBS_*_PORT` variable moved (the row of that service then says `false`). |
 | `unanswered` | Processes that run, or start, and did not give their list. Their sockets are missing from the answer. |
+| `adapters` | Each network adapter of this computer, on every system ([DEPLOYMENT.md](DEPLOYMENT.md#network-adapters-and-wi-fi)). `medium`: `loopback`, `wired`, `wireless`, `virtual` or `unknown` (the system does not tell; never a guess). `policy`: `local_only` or `full`. `medium_from`, `policy_from`: `tap.json` when a person chose it. |
+| `adapter_warnings` | What a person must know: an adapter in use that is local only, with the line of `tap.json` that opens it, and a wireless adapter that `tap.json` opens in a profile that sends. Empty in Local only. |
 
 A socket belongs to the narrowest row that holds its number. An `rtp` row takes only a socket that is bound to a
 multicast group.

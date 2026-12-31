@@ -16,6 +16,7 @@ serde_json.workspace = true
 wbs-tsl = { path = "../../utils/tsl" }
 wbs-sacn = { path = "../../utils/sacn" }
 wbs-log.workspace = true
+wbs-net.workspace = true
 wbs-plugin.workspace = true
 wbs-tally.workspace = true
 

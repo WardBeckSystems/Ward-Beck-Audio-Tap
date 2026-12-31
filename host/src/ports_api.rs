@@ -6,6 +6,9 @@
 //! of one of its processes from another (wbs_common::tap_process). The supervisor asks each running process for its
 //! list (GET /__rack/sockets) and joins the lists. TCP (Transmission Control Protocol) sockets that listen and UDP
 //! (User Datagram Protocol) sockets with no peer are read from /proc/self: Linux only.
+//!
+//! The answer also has the network adapters: what carries each one, and which are local only (wbs-net,
+//! Ward-Beck-Audio-Tap#183).
 
 use crate::racks::table::Rack;
 use serde_json::{json, Value};
@@ -228,6 +231,7 @@ pub fn get() -> Value {
     sockets.dedup();
     let mut reply = answer(profile::port_rows(), &sockets, container_sockets().as_deref(), cfg!(target_os = "linux"));
     reply["unanswered"] = json!(unanswered);
+    (reply["adapters"], reply["adapter_warnings"]) = wbs_net::json();
     reply
 }
 
@@ -295,6 +299,28 @@ mod tests {
         let containers = [socket("tcp", "0.0.0.0", 3000)];
         assert_eq!(active(&answer(profile::port_rows(), &[], Some(&containers), true)), ["nmos-controller tcp 3000"]);
         assert!(active(&answer(profile::port_rows(), &containers, None, true)).is_empty());
+    }
+
+    /// The adapters of the answer, with the warning of a laptop on Wi-Fi.
+    #[test]
+    fn the_answer_has_the_adapters_and_the_warning() {
+        use wbs_net::{set_adapters_for_test, NetworkAdapter};
+        let _serial = profile::serial();
+        let before = profile::current();
+        profile::set_unsaved(profile::Profile::Full);
+        let adapter = |medium| Some(vec![NetworkAdapter::new(7, "wlp2s0", medium, &["192.0.2.7".parse().unwrap()])]);
+        set_adapters_for_test(adapter(wbs_net::Medium::Wireless));
+        let wireless = get();
+        set_adapters_for_test(adapter(wbs_net::Medium::Unknown));
+        let unknown = get();
+        set_adapters_for_test(None);
+        profile::set_unsaved(before);
+        assert_eq!(wireless["adapters"][0], json!({
+            "name": "wlp2s0", "index": 7, "addresses": ["192.0.2.7"], "medium": "wireless", "medium_from": "system", "policy": "local_only", "policy_from": "default",
+        }));
+        assert_eq!(wireless["adapter_warnings"].as_array().unwrap().len(), 1);
+        assert_eq!((&unknown["adapters"][0]["medium"], &unknown["adapters"][0]["policy"]), (&json!("unknown"), &json!("full")));
+        assert_eq!(unknown["adapter_warnings"], json!([]));
     }
 
     #[cfg(target_os = "linux")]

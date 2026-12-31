@@ -225,6 +225,9 @@ pub fn send(address: &str, commands: &[Vec<u8>]) -> Result<(), String> {
     let target = if address.contains(':') { address.to_string() } else { format!("{address}:{VISCA_IP_PORT}") };
     let failed = |error: &dyn std::fmt::Display| format!("VISCA {target}: {error}");
     let destination = target.to_socket_addrs().map_err(|error| failed(&error))?.next().ok_or(failed(&"no address"))?;
+    if let Some(refusal) = wbs_net::refuse_send(destination.ip()) {
+        return Err(failed(&refusal));
+    }
     let socket = UdpSocket::bind(if destination.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }).map_err(|error| failed(&error))?;
     socket.connect(destination).map_err(|error| failed(&error))?;
     let framed = destination.port() == VISCA_IP_PORT;

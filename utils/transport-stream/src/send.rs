@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
 use socket2::{Domain, Protocol, Socket, Type};
+use wbs_net::GatedSocket;
 
 use crate::{Multiplexer, Protector, PACKET_SIZE};
 
@@ -50,7 +51,7 @@ impl Destination {
 
 /// Sends the stream of one multiplexer.
 pub struct Sender {
-    socket: std::net::UdpSocket,
+    socket: GatedSocket,
     destination: Destination,
     /// The real time of the stream clock 0. `None` before the first datagram.
     start: Option<Instant>,
@@ -61,20 +62,20 @@ pub struct Sender {
 
 impl Sender {
     pub fn new(destination: Destination) -> std::io::Result<Self> {
-        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        let mut socket = GatedSocket::new(Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?);
         if destination.address.ip().is_multicast() {
-            socket.set_multicast_ttl_v4(destination.time_to_live.into())?;
+            socket.socket().set_multicast_ttl_v4(destination.time_to_live.into())?;
             if let Some(interface) = destination.interface {
-                socket.set_multicast_if_v4(&interface)?;
+                socket.set_interface(Some(interface))?;
             }
         } else {
-            socket.set_ttl(destination.time_to_live.into())?;
+            socket.socket().set_ttl(destination.time_to_live.into())?;
         }
-        socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)).into())?;
+        socket.socket().bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)).into())?;
         // A value that differs from one start to the next, so that a receiver tells the two apart.
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         Ok(Self {
-            socket: socket.into(),
+            socket,
             destination,
             start: None,
             sequence_number: 0,

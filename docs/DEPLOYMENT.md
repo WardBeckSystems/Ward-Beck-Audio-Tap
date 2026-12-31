@@ -100,13 +100,41 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
 | Windows | `%APPDATA%\Ward-Beck Audio Tap\tap.json` |
 
 ```json
-{ "profile": "full", "test_mode": false, "site": null, "snmp": false, "overrides": { "announce": null, "transmit": null } }
+{ "profile": "full", "test_mode": false, "site": null, "snmp": false, "overrides": { "announce": null, "transmit": null }, "adapters": {} }
 ```
 
 The site self-update (Tap #16) keeps the user's choice in `"site_update": {"never": false, "later_until": 0, "channel": "latest"}`
 (`channel`: `latest` or `nightly`).
 
 `WBS_CONFIG` names another file. The uninstallers keep it unless `--purge` / `-Purge`.
+
+### Network adapters and Wi-Fi
+
+A **wireless adapter is local only** (Ward-Beck-Audio-Tap#183): the Tap joins no multicast group and sends no AES67,
+SAP (Session Announcement Protocol), Bonjour, ancillary data, transport stream, sACN, Art-Net, tally or camera control on
+it, in every profile. Multicast on Wi-Fi goes out at a low rate with no repeat, so one stereo stream can fill the air of a
+room. The Tap page, the XTM, the sound cards, the router and MXL work on this computer as before. A wired adapter, a
+virtual one (a bridge, a tunnel, a container) and one that the system does not tell (`unknown`) are used as before.
+
+The log has a warning at the start, `GET /api/ports` lists the adapters ([PORT-DISCOVERY.md](PORT-DISCOVERY.md)), and each
+sender that is held gives the reason as its error. A person changes it in `tap.json`, by the name of the adapter:
+
+```json
+{ "adapters": { "wlp2s0": { "policy": "full" }, "enp3s0": { "medium": "wireless" } } }
+```
+
+| Key | Values | Use |
+|---|---|---|
+| `policy` | `full`, `local_only` | Decides for this adapter, whatever it is. `full` on Wi-Fi: as the Tap was before. |
+| `medium` | `wired`, `wireless`, `virtual`, `unknown` | Corrects the system: a Wi-Fi bridge, a travel router or a telephone on USB looks wired. |
+
+- The adapter only narrows the profile: `full` opens nothing that the profile closes.
+- The senders follow a change of the file within a few seconds (ancillary data: at the next start). The listeners (AoIP,
+  SAP, PTP, receivers) join at their start: restart the Tap.
+- When the Tap's own address is on the Wi-Fi adapter and the audio network is on another one, set `WBS_MXL_IP` to the
+  address of the audio network.
+- **Not held:** the ports that a profile opens (they answer on every adapter, Wi-Fi too), NDI, WebRTC, telephone lines,
+  Codec Link to one address, OSC, SNMP, ATEM switchers and web requests.
 
 ### Order of precedence
 
@@ -115,6 +143,7 @@ The site self-update (Tap #16) keeps the user's choice in `"site_update": {"neve
 | Profile | `--profile` > `WBS_PROFILE` > `profile` in `tap.json` > `listen` |
 | TEST MODE | `WBS_TEST_MODE` > `test_mode` in `tap.json` > off |
 | Site | `--site <dir>` (`--site off`: none) > `WBS_SITE` > `WBS_XTM_DIR` > `site` in `tap.json` > `site/` or `xtm/` beside the binary > `site/` in the data folder |
+| A network adapter | `adapters.<name>` in `tap.json` > `local_only` when it is wireless, else `full` |
 | SNMP | `WBS_SNMP` > `snmp` in `tap.json` > not installed |
 | Spectrolith | `WBS_SPECTROLITH` > `spectrolith` in `tap.json` > not installed |
 

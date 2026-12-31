@@ -48,15 +48,8 @@ fn sdp_file(key: &str, name_sdp: Option<(&str, &str)>) {
 /// Makes the socket for SAP announcements: TTL (Time To Live) from WBS_AES67_TTL (default 16), loopback on, the host's interface.
 ///
 /// Why: the announcements must leave by the interface of the host address, and this Tap must hear its own (UPSTREAM).
-fn sap_socket_out() -> std::io::Result<Socket> {
-    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-    socket.set_multicast_ttl_v4(std::env::var("WBS_AES67_TTL").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(16))?;
-    socket.set_multicast_loop_v4(true)?;
-    let host = wbs_net::host_ip_version_4();
-    if !host.is_loopback() {
-        let _ = socket.set_multicast_if_v4(&host);
-    }
-    Ok(socket)
+fn sap_socket_out() -> std::io::Result<wbs_net::GatedSocket> {
+    wbs_net::GatedSocket::multicast(std::env::var("WBS_AES67_TTL").ok().and_then(|value| value.trim().parse().ok()).unwrap_or(16))
 }
 
 /// Sends one SAP announcement (or deletion) of a wrapped stream. While quiet, it sends nothing, except the deletions
@@ -70,8 +63,13 @@ pub(crate) fn send_sap(wrapped: &Wrapped, delete: bool) {
     match sap_socket_out() {
         Ok(socket) => {
             let packet = sdp::sap_packet(wrapped.hash(), wbs_net::host_ip_version_4(), &wrapped.sdp, delete);
-            if let Err(error) = socket.send_to(&packet, &SockAddr::from(SocketAddrV4::new(SAP_GROUP, SAP_PORT))) {
-                wbs_log::warn("Discovery", &format!("SAP {}: {error}", wrapped.name));
+            if let Err(error) = socket.send_to(&packet, SocketAddrV4::new(SAP_GROUP, SAP_PORT)) {
+                if error.kind() == std::io::ErrorKind::Unsupported {
+                    // a local only adapter refuses each announcement: one line for all of them
+                    wbs_log::log_limited(wbs_log::Level::Warn, "Discovery", "sap-refused", Duration::from_secs(300), &format!("SAP: {error}"));
+                } else {
+                    wbs_log::warn("Discovery", &format!("SAP {}: {error}", wrapped.name));
+                }
             }
         }
         Err(error) => wbs_log::warn("Discovery", &format!("SAP socket: {error}")),

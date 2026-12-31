@@ -330,6 +330,9 @@ pub fn scan(subnet_text: &str, port: u16, wait: Duration) -> Result<Vec<String>,
     if octets.len() < 3 || subnet_text.split('/').nth(1).is_some_and(|message| message != "24") {
         return Err(format!("scan takes a /24 such as 192.168.1.0/24, not {subnet_text}"));
     }
+    if let Some(refusal) = wbs_net::refuse_send(std::net::Ipv4Addr::new(octets[0], octets[1], octets[2], 1).into()) {
+        return Err(refusal);
+    }
     let socket = UdpSocket::bind("0.0.0.0:0").map_err(|error| error.to_string())?;
     let message = visca::wrap(visca::PAYLOAD_INQUIRY, 0x5CA4, &visca::INQUIRY_VERSION);
     for host in 1..=254u8 {
