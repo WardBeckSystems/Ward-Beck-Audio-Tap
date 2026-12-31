@@ -346,6 +346,10 @@ wbs-fault-detectors = { path = "modules/SUB MODULE - Signal-Presence.WBSps.ca/ru
 [patch."https://github.com/WardBeckSystems/M419B-B-Chain-EQ.WBSps.ca"]
 wbs-bchain = { path = "modules/SUB MODULE - B-Chain-EQ.WBSps.ca/rust" }
 
+# Plugin-Core takes this one by git address: the folder of this checkout has the correction for low sample rates
+[patch."https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca"]
+wbs-flanger = { path = "modules/SUB MODULE - Flanger.WBSps.ca/rust" }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

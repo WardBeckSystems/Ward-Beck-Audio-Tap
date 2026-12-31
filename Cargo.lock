@@ -5428,7 +5428,6 @@ dependencies = [
 [[package]]
 name = "wbs-flanger"
 version = "26.12.13"
-source = "git+https://github.com/WardBeckSystems/M427-Flanger.WBSps.ca#382f8bc6071c77c3237ab29e9c9d4d44379d31fa"
 dependencies = [
  "serde_json",
 ]
