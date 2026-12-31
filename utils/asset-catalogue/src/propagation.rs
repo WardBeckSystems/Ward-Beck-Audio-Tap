@@ -5,6 +5,7 @@
 //! only when it is the one that the person saw. So all of it is done or nothing, and nothing that was not shown.
 //!
 //! - The walk goes over the relations of the family `Family::Lineage`, to each asset once: a loop ends.
+//! - A version stack is no source and no copy: nothing goes from it to its members, and nothing into it.
 //! - It goes on behind an asset that has a value of its own: that asset keeps it, and what was made from it is asked too.
 //! - Only fields that are inherited or empty change (inheritance.rs). A field that comes from an asset nearer in the lineage, or
 //!   from another source, stays.
@@ -18,6 +19,7 @@ use crate::fields::{changed_tiers, Passing};
 use crate::history::{self, Change};
 use crate::inheritance::{kind_of, marks, set_mark, set_origin, without, Mark};
 use crate::lineage::{edges, reach, Edge};
+use crate::stacks::{is_stack, stacks_of};
 use crate::store::{changed, check_edit, check_hold, check_tiers, data_type_of, save, uuid_of, values, Edit, Source, Store};
 use crate::types::relations::{Family, Side};
 use rusqlite::{Connection, OptionalExtension, Transaction};
@@ -121,9 +123,10 @@ fn is_delivered(connection: &Connection, uuid: &str) -> Result<bool> {
     Ok(connection.prepare("SELECT EXISTS (SELECT 1 FROM entry WHERE asset_uuid = ?1 AND data_type = 'publication_history')")?.query_row([uuid], |row| row.get(0))?)
 }
 
-/// Tells whether the edge goes to something that was made from this asset.
-fn goes_down(edge: &Edge) -> bool {
-    edge.meaning.family == Some(Family::Lineage) && edge.side() == Side::Below
+/// Tells whether the edge goes to something that was made from this asset. A version stack (#158) is a record of its own, whatever
+/// was declared of it.
+fn goes_down(connection: &Connection, edge: &Edge) -> Result<bool> {
+    Ok(edge.meaning.family == Some(Family::Lineage) && edge.side() == Side::Below && !is_stack(connection, &edge.other)?)
 }
 
 /// Gives what each kind has to be in the descendants, in the order of the data type. `not_passed_on` gets what the origin has and does not pass on, with why.
@@ -301,7 +304,9 @@ fn shown(connection: &Connection, asset: &Reached, fields: &[FieldPlan]) -> Resu
         }
     }
     let is_source = |edge: &Edge| edge.meaning.family == Some(Family::Lineage) && edge.side() == Side::Above;
-    let sources: Vec<String> = edges(connection, &asset.uuid)?.into_iter().filter(is_source).map(|edge| edge.other).collect();
+    let mut sources: Vec<String> = edges(connection, &asset.uuid)?.into_iter().filter(is_source).map(|edge| edge.other).collect();
+    let stacks = stacks_of(connection, &asset.uuid)?;
+    sources.retain(|source| !stacks.contains(source));
     let fields: Vec<Value> = fields.iter().map(|field| json!({"kind": field.kind, "from": field.from, "changes": field.steps.iter().map(Step::to_json).collect::<Vec<_>>()})).collect();
     Ok(json!({"uuid": asset.uuid, "steps": asset.steps, "role": role, "revision": revision, "fields": fields, "files": files, "made_from": sources}))
 }
@@ -319,10 +324,14 @@ fn plan(connection: &Connection, correction: Correction, most: usize) -> Result<
     }
     let revision: Option<i64> = connection.query_row("SELECT revision FROM asset WHERE uuid = ?1", [&origin], |row| row.get(0)).optional()?;
     let revision = revision.ok_or_else(|| Error::NotFound(format!("{origin}: no such asset in the catalogue")))?;
+    // Its members are not made from it, and its title is that of the work.
+    if is_stack(connection, &origin)? {
+        return refused("it is a version stack: its values are its own, and no member gets them");
+    }
     let mut not_passed_on = Vec::new();
     let wanted = wanted(connection, &origin, data_type, &mut not_passed_on)?;
     let ancestors = reach(connection, &origin, Family::Lineage, Side::Above, most)?.into_iter().map(|step| step.uuid).collect();
-    let (reached, complete) = walk(connection, vec![origin.clone()], most, goes_down)?;
+    let (reached, complete) = walk(connection, vec![origin.clone()], most, |edge| goes_down(connection, edge))?;
     let mut plan = Plan { data_type, origin: origin.clone(), wanted: Vec::new(), not_passed_on, assets: Vec::new(), unchanged: Vec::new(), complete, files: 0, checksum: String::new() };
     let one = Walk { data_type, origin: &origin, ancestors, wanted: &wanted, with_delivered: correction.with_delivered };
     for place in 1..reached.len() {

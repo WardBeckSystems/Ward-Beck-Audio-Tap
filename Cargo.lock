@@ -4541,6 +4541,7 @@ dependencies = [
  "wbs-as-run",
  "wbs-as-run-app",
  "wbs-as-run-log",
+ "wbs-audio-profile",
  "wbs-bcp008",
  "wbs-bluetooth",
  "wbs-bpm",
@@ -5087,6 +5088,7 @@ dependencies = [
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-storage-tiers",
+ "wbs-virtual-clips",
 ]
 
 [[package]]

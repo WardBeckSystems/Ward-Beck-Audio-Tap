@@ -24,7 +24,7 @@
 //! GET  /api/catalogue?sidecars=1         {folders, sidecars}: where sidecars are written, and the state of each (sidecars.rs)
 //! GET  /api/catalogue?sidecar=<path>     {sidecar_sha256, differences, not_read, …}: the sidecar beside this recording, compared with
 //!                                        the catalogue
-//! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}]}: the tier of every field
+//! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}], stacks: [{field, tier}]}: the tier of every field
 //! GET  /api/catalogue?roles=1            {roles, callers, from, has_token, error}: who may do a privileged action
 //! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
 //!                                        authority, caller, role, client, declared_name, source_kind, reason}]}, the newest first: every
@@ -68,6 +68,8 @@
 //!                     {"action": "look_at_held"}                        looks now whether the held files are there
 //! ```
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
+//! The version stacks and the comparison of two recordings are `/api/catalogue/stacks`: stacks.rs.
+//!
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
@@ -80,6 +82,7 @@ mod plugin;
 mod queue;
 mod roles;
 mod sidecars;
+mod stacks;
 mod takes;
 mod tiers;
 mod unregistered;
@@ -183,7 +186,8 @@ fn fields() -> Value {
         let fields: Vec<Value> = data_type.every_field().into_iter().map(|(field, tier)| json!({"field": field, "tier": tier})).collect();
         json!({"name": data_type.name, "tier": data_type.tier, "fields": fields})
     };
-    json!({"data_types": DATA_TYPES.iter().map(of_type).collect::<Vec<_>>()})
+    let stacks: Vec<Value> = wbs_asset_catalogue::fields_of_a_stack().into_iter().map(|(field, tier)| json!({"field": field, "tier": tier})).collect();
+    json!({"data_types": DATA_TYPES.iter().map(of_type).collect::<Vec<_>>(), "stacks": stacks})
 }
 
 /// Answers the questions about the states and the holds. None: the query is another question.

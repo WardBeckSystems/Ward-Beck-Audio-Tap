@@ -23,6 +23,8 @@ wbs-log.workspace = true
 wbs-music-analysis.workspace = true
 wbs-plugin.workspace = true
 wbs-storage-tiers.workspace = true
+# the record in which a comparison gives its two recordings to the players
+wbs-virtual-clips.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

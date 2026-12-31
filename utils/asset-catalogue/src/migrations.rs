@@ -36,12 +36,12 @@ fn check_application(connection: &Connection) -> Result<()> {
 }
 
 /// Gives the files that the database does not have yet: (name, number, text), the shared tables first. `exchange`, `history`,
-/// `inheritance`, `storage_tiers` and `sidecars` have names of their own for the same reason as the data types.
+/// `inheritance`, `storage_tiers`, `sidecars` and `stacks` have names of their own for the same reason as the data types.
 fn missing<'types>(connection: &Connection, data_types: &'types [DataType]) -> Result<Vec<(&'types str, i64, &'types str)>> {
     let has_list: bool = connection.query_row("SELECT count(*) FROM sqlite_schema WHERE name = 'migration'", [], |row| row.get(0))?;
     let own = [
         ("core", CORE), ("exchange", crate::exchange::MIGRATIONS), ("history", crate::history::MIGRATIONS), ("inheritance", crate::inheritance::MIGRATIONS),
-        ("storage_tiers", crate::storage_tiers::MIGRATIONS), ("sidecars", crate::sidecar::MIGRATIONS),
+        ("storage_tiers", crate::storage_tiers::MIGRATIONS), ("sidecars", crate::sidecar::MIGRATIONS), ("stacks", crate::stacks::MIGRATIONS),
     ];
     let parts = own.into_iter().chain(data_types.iter().map(|data_type| (data_type.name, data_type.migrations)));
     let known: Vec<_> = parts.flat_map(|(part, files)| (1i64..).zip(files).map(move |(number, text)| (part, number, *text))).collect();

@@ -149,6 +149,21 @@ lineage graph (`src/lineage.rs`):
   placed in the moment between the answer and the deletion comes too late.
 - **Virtual clips are not followed**: the catalogue does not have them. Place the hold on the recordings that they point into.
 
+## Version stacks
+
+A stack (`src/stacks.rs`, #158) puts the takes, mixes, stems and masters of one work under one record. It is no second list: the
+stack is an asset with no file, and each member is one of its relations `hasVersion`, with the role as the type, the running
+order number and a note. The label of a version (`Mix 3`) stays with the member (`versions`, #186). Only the current one and
+the places of a person are in tables of their own.
+
+- **It changes no file and no member**: the stack declares the relations. So the document of a mix has its label, and the
+  document of the stack has what it is a version of.
+- A recording is in one stack at most. A bad take does not affect the others of its stack (`src/affected.rs`).
+- **Proposals** (`src/stack_proposals.rs`) come from a relation of the lineage, from one source UUID, or from one timecode with one
+  length. Each has its reason, never a title, and nothing is made until a person saves the stack with the roles.
+- **The comparison** (`src/stack_compare.rs`) aligns two members by an offset that is asked for, else by the places that a person
+  set, else by the timecode. With only one place set it refuses. `apps/catalogue` gives the result to the players.
+
 ## Positions and people
 
 - **A position** (`src/timeline.rs`) is a number of samples from the start of the asset, with its sample rate, and, when it
@@ -221,12 +236,13 @@ catalogue is filled from the sidecars.
 | `src/storage_tiers.rs` | The storage tiers, the rule for each state, and how far each move is ([utils/storage-tiers](../storage-tiers/README.md)) |
 | `src/held_files.rs` | Are the files of the held assets still there |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
+| `src/stacks.rs`, `stack_proposals.rs`, `stack_compare.rs` | The version stacks, what could be one, and how two members lie beside each other |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
 | `src/sidecar.rs`, `sidecar_import.rs` | The sidecars of archived recordings, and the way back from them |
-| `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `storage_tiers/`, `sidecars/` | The shared tables, the provider, the history, what is inherited, the storage tiers, and the sidecars |
+| `migrations/core/`, `exchange/`, `history/`, `inheritance/`, `storage_tiers/`, `sidecars/`, `stacks/` | The shared tables, the provider, the history, what is inherited, the storage tiers, the sidecars, and the version stacks |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type

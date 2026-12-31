@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json.workspace = true
 # as in SPROCKETS, which writes the identifiers and checksums that are read here
 sha2 = "0.10"
+# version 7: the identifier of a new version stack
 uuid = { version = "1", features = ["v7"] }
 # reads the comments of a FLAC copy
 wbs-asset-address.workspace = true

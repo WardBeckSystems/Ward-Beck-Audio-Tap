@@ -394,3 +394,46 @@ fn a_large_graph_is_corrected_in_one_step_and_a_cut_one_is_not() {
     assert!(matches!(store.propagate_within(question, cut["plan"].as_str().unwrap(), &operator(), 100), Err(Error::Refused(reason)) if reason.contains("only some")));
     assert_eq!(count("Winter"), 1);
 }
+
+/// A version stack (#158) is no source and no copy, although its members are its versions.
+#[test]
+fn a_correction_goes_past_a_version_stack() {
+    let (_folder, store) = chain("propagation-stack");
+    let stack = serde_json::from_value(json!({"title": {"language": "en", "text": "The work"}, "members": [{"uuid": TAKE, "role": "take"}, {"uuid": MIX, "role": "mix"}], "current": MIX, "note": "of the evening"})).unwrap();
+    let stack = store.save_stack(&stack, &operator()).unwrap();
+    let uuid = stack["uuid"].as_str().unwrap();
+    // Somebody also says that the work was made from another take, and the edit says itself whose version it is.
+    store.register_asset(OTHER_TAKE).unwrap();
+    store.add(uuid, "relations", &json!({"relation": "isDerivedFrom", "target": {"asset": OTHER_TAKE}}), &operator()).unwrap();
+    store.add(EDIT, "relations", &json!({"relation": "isVersionOf", "target": {"asset": uuid}}), &operator()).unwrap();
+    let before = store.stack(uuid).unwrap();
+    store.add(TAKE, "titles", &main_title("en", "Winter"), &operator()).unwrap();
+    let seen = propagate(&store, TAKE, "titles");
+    assert_eq!((changing(&seen), unchanged(&seen)), (vec![EDIT, MIX, SMALL_COPY], vec![]));
+    assert_eq!((&seen["changes"][0]["made_from"], &seen["changes"][1]["made_from"]), (&json!([TAKE]), &json!([EDIT])), "not from the stack");
+    store.add(OTHER_TAKE, "titles", &main_title("en", "The other"), &operator()).unwrap();
+    assert_eq!(propagate(&store, OTHER_TAKE, "titles")["count"], 0);
+    let after = store.stack(uuid).unwrap();
+    assert_eq!((titles(&store, uuid), &after["revision"], &after["note"], &after["current"]), (vec!["The work".to_string()], &before["revision"], &before["note"], &before["current"]));
+    assert!(matches!(store.preview(correction(uuid, "titles"), 0, 10), Err(Error::Refused(reason)) if reason.contains("version stack")));
+}
+
+/// A hold on one member closes the stack that it is in, so that nobody takes the member out.
+#[test]
+fn a_hold_on_a_member_closes_its_stack_and_not_the_other_members() {
+    let (_folder, store) = chain("hold-stack");
+    store.register_asset(OTHER_TAKE).unwrap();
+    let make = |members: Value| serde_json::from_value::<crate::Stack>(members).unwrap();
+    let stack = store.save_stack(&make(json!({"members": [{"uuid": TAKE, "role": "take"}, {"uuid": OTHER_TAKE, "role": "take"}]})), &operator()).unwrap();
+    let uuid = stack["uuid"].as_str().unwrap();
+    let hold = store.place_hold(TAKE, &declared("a claim")).unwrap();
+    let results = [
+        store.save_stack(&make(json!({"uuid": uuid, "members": [{"uuid": OTHER_TAKE, "role": "take"}]})), &operator()).map(|_| ()),
+        store.place_in_stack(uuid, TAKE, Some(5), &operator()).map(|_| ()),
+        store.end_stack(uuid, &operator()),
+    ];
+    assert!(results.iter().all(|result| matches!(result, Err(Error::Refused(reason)) if reason.contains(&hold))), "{results:?}");
+    assert!(!store.covering(OTHER_TAKE).unwrap().is_held());
+    store.lift_hold(&hold, &declared("settled"), |_| Ok(())).unwrap();
+    store.end_stack(uuid, &operator()).unwrap();
+}

@@ -198,6 +198,20 @@ fn every_field_of_every_data_type_has_a_tier() {
     }
 }
 
+/// A stack is no data type, and a person makes and changes one (#158): each of its fields has the descriptive tier.
+#[test]
+fn every_field_of_a_stack_has_a_tier() {
+    let found = Rc::new(RefCell::new(BTreeSet::new()));
+    for round in 0..ROUNDS {
+        serde::Deserialize::deserialize(Tracer { path: String::new(), round, found: found.clone() }).map(|_: crate::Stack| ()).unwrap();
+    }
+    let listed = crate::fields_of_a_stack();
+    // The place of a member has its own action, and is in the answers.
+    let named: BTreeSet<String> = listed.iter().map(|(path, _)| path.clone()).filter(|path| path != "members.place").collect();
+    assert_eq!((found.take(), listed.len()), (named, 11));
+    assert!(listed.iter().all(|(_, tier)| *tier == crate::Tier::Descriptive));
+}
+
 /// What the issue names: timecode and rights are not for everybody.
 #[test]
 fn every_timecode_is_technical_and_everything_about_rights_has_its_tier() {
