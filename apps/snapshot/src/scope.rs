@@ -20,8 +20,9 @@ pub const PARTS: [&str; 6] = ["faders", "mutes", "routes", "eq", "buses", "monit
 /// The modules whose settings are in a snapshot.
 pub const MODULES: [&str; 10] = ["faders", "a566", "premix", "pods", "matrix", "racks", "stage", "cinema", "headphones", "dist"];
 
-/// The last path words that are never in a snapshot.
-const NEVER: [&str; 14] = ["solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
+/// The last path words that are never in a snapshot. `replay` and `replay_set`: a recall must never put strips on the
+/// playback of the recorder, bring them back to their microphones, or change the set (XTM #430).
+const NEVER: [&str; 16] = ["replay", "replay_set", "solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
@@ -142,6 +143,9 @@ mod tests {
         assert_eq!((part("faders", "faders/1/pfl", true), part("faders", "faders/1/afl", true)), (None, None));
         // The mode of SOLO and the place of PFL are the room's: a recall must not turn solo in place on.
         assert_eq!((part("faders", "faders/solo_in_place", true), part("faders", "faders/pfl_point", false)), (None, None));
+        // REPLAY: the switch, the set and the read-only playback of a strip are in no snapshot (XTM #430).
+        assert_eq!((part("faders", "faders/replay", true), part("faders", "faders/5/replay_set", true)), (None, None));
+        assert_eq!(part_of(&Parameter::boolean("faders", "faders/5/replay", "ON PLAYBACK").read("/api/faders", "/channels/4/replay")), None);
         // A parameter marked `without_undo` is of the moment, whatever its name.
         assert_eq!(part_of(&parameter("faders", "faders/1/on", true).without_undo()), None);
         assert_eq!(part("racks", "racks/m1/all_mute", true), None);

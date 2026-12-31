@@ -657,6 +657,20 @@ moved (WBSps.ca-Site-building-tools #139). The rows of `files` in `GET /api/spro
 | `/api/sprockets/asset?uuid=<uuid>` | GET | `{uuid, files: [{path, audio_sha256, read_only, derived_from}], searched}`: each file with this UUID in the folders of the BIN; copies are all given |
 | `/api/sprockets/asset?uuid=<uuid>&check=1` | GET | Also reads the audio (seconds for a long file): `check: {state, audio_sha256}`, `state` being `unchanged`, `changed`, `not sealed` or `unreadable` |
 
+### Record the strips, and list the recordings of a day: `/api/sprockets`, `/api/sprockets/replay`
+
+For REPLAY (XTM #430): a recording that can be played back onto the strips that it came from.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/sprockets` | POST | `{"record_strips": true}`: each FADERS strip with a source takes its own armed tracks (one for mono, two for stereo, GAIN 0, the trims out). `GET` then has `strip` and `side` on each track, and `strips_left_out` for the strips past 64 tracks. Refused while a take rolls |
+| `/api/sprockets/replay?day=2026-12-30` | GET | `{day, recordings: [{uuid, date, start, seconds, tracks, files, strips, sidecar}], refused: [reason]}`: each capture of that day as one recording (its 10-minute files joined), and the files that cannot be played, each with its reason |
+| `/api/faders` | POST | `{"ch": 5, "replay_set": true}`: the strip is in the set that REPLAY flips (kept over a restart). `{"replay": false}`: every strip goes back to its inputs, always. `{"replay": true}` is refused with its reason: this Tap cannot put strips on playback yet |
+| `/api/faders` | GET | `replay: {on, strips, live: [{strip, cause}]}`, and on each channel `replay_set`, `replay` and `replay_flow` |
+
+The parameters `faders/replay`, `faders/<n>/replay_set` and `faders/<n>/replay` (read only) are in no snapshot. The
+player of the recordings and its flows `wbs-sprockets-strip-<n>` are not built yet.
+
 ### Command journal `/api/journal`
 
 While SPROCKETS records, the Tap writes the accepted commands of the console, the router, the intercom and the recorder
