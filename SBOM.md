@@ -2,7 +2,7 @@
 
 - **Version:** `26.12.30`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T13:32:32Z`
+- **Generated (UTC):** `2026-12-31T13:38:56Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
 - **Total Components:** `770`
 
@@ -268,7 +268,7 @@
 | `SUB MODULE - Codec-Link.WBSps.ca` | `6216ce08d032` | `UNSPECIFIED` |
 | `SUB MODULE - Computer.WBSps.ca` | `9f0516ec0751` | `UNSPECIFIED` |
 | `SUB MODULE - COMS.WBSps.ca` | `3f5610d0e1dc` | `UNSPECIFIED` |
-| `SUB MODULE - core` | `448e7e2e3537` | `UNSPECIFIED` |
+| `SUB MODULE - core` | `23e1bcf0d4fd` | `UNSPECIFIED` |
 | `SUB MODULE - Crossover.WBSps.ca` | `689d89cd2e19` | `UNSPECIFIED` |
 | `SUB MODULE - Distribution.WBSps.ca` | `00e0b584fba0` | `UNSPECIFIED` |
 | `SUB MODULE - Ember-Plus.WBSps.ca` | `1a7ba08edfd0` | `UNSPECIFIED` |

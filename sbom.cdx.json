@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:78e2eadc-d47a-5d14-9fe2-474fcb1db99b",
+  "serialNumber": "urn:uuid:3506a113-aeb6-5616-863f-c4ad50f59022",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-31T13:32:32Z",
+    "timestamp": "2026-12-31T13:38:56Z",
     "tools": [
       {
         "vendor": "Ward-Beck Systems",
@@ -32,11 +32,11 @@
           "url": "https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@e02de5753e8dbd75f07175f921ba7d9131771e87",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Audio-Tap@39798707621ae12daf5611fe68b569b8551aa350",
       "properties": [
         {
           "name": "git:commit",
-          "value": "e02de5753e8dbd75f07175f921ba7d9131771e87"
+          "value": "39798707621ae12daf5611fe68b569b8551aa350"
         }
       ]
     }
@@ -22674,10 +22674,10 @@
       ]
     },
     {
-      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@448e7e2e353795208479adc3d97bcc07ee54fdb3",
+      "bom-ref": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@23e1bcf0d4fd424c5a6c787eb4615d4fef5949de",
       "type": "library",
       "name": "SUB MODULE - core",
-      "version": "448e7e2e3537",
+      "version": "23e1bcf0d4fd",
       "scope": "required",
       "properties": [
         {
@@ -22690,10 +22690,10 @@
         },
         {
           "name": "git:commit",
-          "value": "448e7e2e353795208479adc3d97bcc07ee54fdb3"
+          "value": "23e1bcf0d4fd424c5a6c787eb4615d4fef5949de"
         }
       ],
-      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@448e7e2e353795208479adc3d97bcc07ee54fdb3",
+      "purl": "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@23e1bcf0d4fd424c5a6c787eb4615d4fef5949de",
       "externalReferences": [
         {
           "type": "vcs",
@@ -31087,7 +31087,7 @@
         "pkg:github/WardBeckSystems/P160-AutoFader.WBSps.ca@0565b7cf00142e532133f666490e11c2137c1b00",
         "pkg:github/WardBeckSystems/PL800-Loop-Player.WBSps.ca@8c2a458466b001fa69af05e95dabcbe699c61846",
         "pkg:github/WardBeckSystems/PLACE.STAGE.WBSps.ca@d39e55b281af7c1fe40dc31cdf608d0175f2e340",
-        "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@448e7e2e353795208479adc3d97bcc07ee54fdb3",
+        "pkg:github/WardBeckSystems/Ward-Beck-Module-Core@23e1bcf0d4fd424c5a6c787eb4615d4fef5949de",
         "pkg:github/WardBeckSystems/Ward-Beck-OBS-Plugin@4f520f7973f978159f8704a9a5ad310194777f3c",
         "pkg:github/WardBeckSystems/Ward-Beck-Watermark@ab9287390b6037a1122f63571b2cc0648390a321",
         "pkg:github/WardBeckSystems/X700-MXL-Explorer.WBSps.ca@bb17ff666db977f3cc302609df5b2fa96cc3ec63",
