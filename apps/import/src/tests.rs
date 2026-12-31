@@ -1,0 +1,143 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The queue, as the routes use it. The tests call the worker themselves, so nothing waits.
+
+use crate::desk::Desk;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use uuid::Uuid;
+use wbs_ingest::{Allowed, Hooks};
+
+/// A folder with a card, a store and a desk. It goes away with this value.
+struct Place {
+    folder: PathBuf,
+    desk: Desk,
+}
+
+impl Place {
+    fn new() -> Place {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("wbs-import-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+        for part in ["card", "store"] {
+            std::fs::create_dir_all(folder.join(part)).unwrap();
+        }
+        let allowed = Allowed::new(vec![folder.join("card")], vec![folder.join("store")]);
+        Place { desk: Desk::new(allowed, Hooks::default(), 0), folder }
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.folder.join(name).to_string_lossy().into_owned()
+    }
+
+    fn post(&self, body: Value) -> Result<Value, String> {
+        self.desk.post(body.as_object().unwrap())
+    }
+
+    fn put(&self, name: &str, seed: u8) {
+        std::fs::write(self.folder.join("card").join(name), wave(seed)).unwrap();
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// A mono file of 16-bit audio with a title.
+fn wave(seed: u8) -> Vec<u8> {
+    let format = [&b"fmt \x10\0\0\0\x01\0\x01\0"[..], &48_000u32.to_le_bytes(), &96_000u32.to_le_bytes(), b"\x02\0\x10\0"].concat();
+    let content = [b"WAVE".to_vec(), format, b"LIST\x12\0\0\0INFOINAM\x06\0\0\0Night\0".to_vec(), b"data\x04\0\0\0".to_vec(), vec![seed, 1, 2, 3]].concat();
+    [&b"RIFF"[..], &(content.len() as u32).to_le_bytes(), &content].concat()
+}
+
+#[test]
+fn a_folder_is_imported_and_the_job_tells_what_became_of_each_file() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    place.put("b.wav", 2);
+    place.put("same as a.wav", 1);
+    std::fs::write(place.folder.join("card/bad.wav"), "bad").unwrap();
+    let answer = place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert_eq!(place.desk.status()["jobs"][0]["state"], json!("waiting"));
+    assert!(place.desk.run_next() && !place.desk.run_next());
+    let status = place.desk.status();
+    let job = &status["jobs"][0];
+    assert_eq!((&job["job"], &job["state"], &job["files"]), (&answer["job"], &json!("done"), &json!(4)));
+    assert_eq!(job["counts"], json!({"imported": 2, "quarantined": 1, "already_there": 1, "failed": 0}));
+    assert_eq!(status["stores"][0]["assets"], json!(2));
+    let found = place.desk.find("night a.wav");
+    assert_eq!(found["found"].as_array().unwrap().len(), 1, "{found}");
+    let identifier = Uuid::parse_str(found["found"][0]["uuid"].as_str().unwrap()).unwrap();
+    assert_eq!(place.desk.record(&identifier).unwrap().file, "a.wav");
+}
+
+#[test]
+fn a_request_outside_the_named_folders_is_refused_at_once() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    for body in [
+        json!({"action": "import", "store": place.path("card"), "folder": place.path("card")}),
+        json!({"action": "import", "store": place.path("store"), "files": ["/etc/passwd"]}),
+        json!({"action": "import", "store": place.path("store"), "files": []}),
+        json!({"action": "import", "store": place.path("store")}),
+        json!({"action": "upload", "store": "/tmp", "name": "a.wav", "bytes": 5}),
+        json!({"action": "stop", "job": "one"}),
+        json!({"action": "dance"}),
+        json!({}),
+    ] {
+        assert!(place.post(body.clone()).is_err(), "{body}");
+    }
+    assert_eq!(place.desk.status()["jobs"], json!([]));
+    let nothing_set = Desk::new(Ok(Allowed::default()), Hooks::default(), 0);
+    assert!(nothing_set.status()["error"].as_str().unwrap().contains("WBS_IMPORT_STORES"));
+    assert!(nothing_set.post(json!({"action": "import", "store": "/", "folder": "/"}).as_object().unwrap()).is_err());
+}
+
+#[test]
+fn a_waiting_job_and_the_uploads_can_be_stopped() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    let import = json!({"action": "import", "store": place.path("store"), "files": [place.path("card/a.wav")]});
+    let first = place.post(import.clone()).unwrap()["job"].clone();
+    place.post(import).unwrap();
+    assert_eq!(place.post(json!({"action": "stop", "job": first})).unwrap(), json!({"stopped": [first]}));
+    let upload = place.post(json!({"action": "upload", "store": place.path("store"), "name": "up.wav", "bytes": 50})).unwrap();
+    let identifier = Uuid::parse_str(upload["upload"].as_str().unwrap()).unwrap();
+    place.post(json!({"action": "stop"})).unwrap();
+    assert!(!place.desk.run_next());
+    assert!(place.desk.add_part(&identifier, 0, b"x").is_err());
+    let left: Vec<_> = std::fs::read_dir(place.folder.join("store/.wbs-import")).unwrap().flatten().map(|entry| entry.file_name()).collect();
+    assert_eq!(left, ["lock"]);
+}
+
+#[test]
+fn an_upload_in_parts_becomes_a_job() {
+    let place = Place::new();
+    let bytes = wave(5);
+    let upload = place.post(json!({"action": "upload", "store": place.path("store"), "name": "up.wav", "bytes": bytes.len()})).unwrap();
+    let identifier = Uuid::parse_str(upload["upload"].as_str().unwrap()).unwrap();
+    assert_eq!(place.desk.add_part(&identifier, 0, &bytes[..20]).unwrap(), json!({"received": 20}));
+    assert!(place.desk.add_part(&identifier, 0, &bytes[..20]).unwrap_err().contains("byte 20"));
+    assert!(place.desk.add_part(&identifier, 20, &bytes[20..]).unwrap()["job"].is_u64());
+    assert!(place.desk.run_next());
+    assert_eq!(std::fs::read(place.folder.join("store/up.wav")).unwrap(), bytes);
+}
+
+/// Each kind of work ends in a job that is done, also when the store is held by another Tap.
+#[test]
+fn a_store_that_another_tap_holds_is_told_in_the_job() {
+    let place = Place::new();
+    place.put("a.wav", 1);
+    let allowed = Allowed::new(vec![], vec![place.folder.join("store")]).unwrap();
+    let other = wbs_ingest::Store::open(&allowed, &place.folder.join("store"), 0).unwrap();
+    let import = json!({"action": "import", "store": place.path("store"), "folder": place.path("card")});
+    place.post(import.clone()).unwrap();
+    place.desk.run_next();
+    let job = place.desk.status()["jobs"][0].clone();
+    assert!(job["results"][0]["error"].as_str().unwrap().contains("another Audio Tap"), "{job}");
+    drop(other);
+    place.post(import).unwrap();
+    place.desk.run_next();
+    assert_eq!(place.desk.status()["jobs"][0]["counts"]["imported"], json!(1));
+}
