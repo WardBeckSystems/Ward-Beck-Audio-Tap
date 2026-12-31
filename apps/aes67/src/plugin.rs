@@ -5,6 +5,7 @@
 //! start, the plugin starts the transmitters that WBS_AES67 asks for.
 
 use serde_json::Value;
+use wbs_plugin::params::{self, Parameter};
 use wbs_plugin::reply::{json_error, loads_object, refused};
 use wbs_plugin::{json_reply, services, Plugin, RouteResult};
 
@@ -99,6 +100,13 @@ impl services::Aes67 for Aes67 {
 pub fn plug() {
     wbs_plugin::register(&Aes67);
     services::provide_aes67(Box::new(Aes67));
+    params::declare(parameters());
+}
+
+/// Gives the parameters of the plugin: the switch of the Bit Spitter batch, its generators and transmitters together.
+/// Why: a control protocol or LOGIC runs the test rig with no page. A transmitter has none: its flow id is no path.
+fn parameters() -> Vec<Parameter> {
+    vec![Parameter::boolean("aes67", "aes67/batch/active", "BIT SPITTER BATCH · ON").read("/api/batch", "/active").write("/api/batch", r#"{"active": $v}"#).on_air()]
 }
 
 #[cfg(test)]
@@ -130,6 +138,23 @@ mod tests {
         assert_eq!((first_receiver_fold.kind.as_str(), first_receiver_fold.reads[0].as_str()), ("transmitter", "wbs-rx1-ams81"));
         assert!(first_receiver_fold.extra["group_port"].as_str().unwrap().contains(':'));
         assert_eq!(first_receiver_fold.extra["enabled"], first_receiver_fold.on);
+    }
+
+    /// Checks that the parameter of the batch reads its state and is refused as the route is. Nothing is sent.
+    #[test]
+    fn the_batch_is_a_parameter() {
+        let _serial_guard = profile::serial();
+        profile::set_unsaved(Profile::Full);
+        profile::set_test_mode_unsaved(false);
+        super::plug();
+        params::refresh(None);
+        let path = "aes67/batch/active";
+        let entry = params::find(path).expect("declared");
+        assert!(entry.param.on_air && entry.value == false, "{entry:?}");
+        let refused = params::set(path, &serde_json::json!(true)).unwrap_err();
+        assert!(refused.contains("409"), "TEST MODE off refuses it: {refused}");
+        params::set(path, &serde_json::json!(false)).unwrap();
+        assert!(!crate::any_running(), "nothing sent");
     }
 
     #[test]
