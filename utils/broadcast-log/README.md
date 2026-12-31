@@ -3,7 +3,7 @@
 The log of a service for one broadcast day: what is planned, in order, and room for what was aired
 ([WBSps.ca-Site-building-tools#166](https://github.com/WardBeckSystems/WBSps.ca-Site-building-tools/issues/166)).
 
-This crate has the record and its checks. It opens no file, finds no recording, plays nothing and makes no plan. Nothing
+This crate has the record, its checks, and a reader of text logs with fixed columns. It opens no file, finds no recording, plays nothing and makes no plan. Nothing
 in the running Tap uses it yet.
 
 ## The record
@@ -66,6 +66,43 @@ A broadcast day can end after midnight. Two ways to write that are read, and bot
 `BroadcastLog::local_start` gives the date and the time. Without `day_start`, `00:05:00` after `23:50:00` is not guessed to be
 the next date: `starts_that_go_back` gives the position of that line, for a person to look at. No time is converted: on the
 two days when the clocks change, an hour is missing or comes twice, and the order of the lines still holds.
+
+## Reading a text log with fixed columns
+
+```rust
+let layout = Layout::read(RIVENDELL_STANDARD)?;
+let header = BroadcastLog { day_start, ..BroadcastLog::new("Example Radio", "2026-12-31") };
+let log = layout.read_log(&bytes, Encoding::Latin1, header, new_identifier)?;
+```
+
+What stands in which column is data, in [`layouts/`](layouts). A program can read a layout of its own.
+
+| Layout | Used by, according to its documentation |
+|---|---|
+| [`rivendell-standard`](layouts/rivendell-standard.json) | PowerGold, RadioTraffic.com, Music 1 |
+| [`rivendell-counterpoint`](layouts/rivendell-counterpoint.json) | CounterPoint, WideOrbit Traffic |
+
+Both are written from Rivendell's own table of formats
+([scheduler_formats.ods](https://github.com/ElvishArtisan/rivendell/blob/master/docs/misc/scheduler_formats.ods)). Rivendell
+is under the GPL (GNU General Public License): only its documentation was used, and no code was copied. No real export file
+was seen; the test logs are made up.
+
+**Each line of the text is one line of the log.** One that does not fit the layout is `unknown`, with its number, its text and
+the reason:
+
+- a time that is not `HH:MM:SS`, or a blank start or length;
+- a house number that is blank, or that is not one to six digits;
+- text in a column that the layout does not have, or a control character: a sign of another layout, or of columns that moved;
+- bytes that are not in the encoding. The importer says which encoding it is: UTF-8, or ISO 8859-1 (one byte for each letter).
+
+`BREAK` as the number gives a `traffic_break`; `VOICETRACK` as the title gives a `voice_track_place`. The whole text is refused
+only when it is empty or over a limit (4 MiB (mebibytes), 20 000 lines).
+
+**What cannot be seen**: a last line that is cut inside its identifier looks complete. The documentation says that each line ends with
+carriage return and line feed; a line feed alone, and a last line without either, are read too.
+
+A layout is `schema` (`wbs-fixed-column-layout/1`), `name`, `columns` (`field`, `first_column` from 1, `width`, `needed`), `words`
+(`field`, `word`, `kind`) and `most_house_number_digits`. A column counts characters.
 
 ## Where it will be used
 

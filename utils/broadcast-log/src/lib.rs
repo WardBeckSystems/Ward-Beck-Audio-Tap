@@ -6,14 +6,18 @@
 //! A line that could not be read is kept and shown, with its reason. A value that nobody gave is absent. The order of
 //! the lines rules, not their times.
 //!
+//! [`Layout::read_log`] reads a text log with fixed columns, as schedulers write it.
+//!
 //! This crate opens no file, finds no recording and plays nothing. Lines and recordings are named by a UUID
 //! (Universally Unique Identifier).
 
 mod clock_time;
+mod fixed_columns;
 mod record;
 mod written;
 
 pub use clock_time::ClockTime;
+pub use fixed_columns::{Column, Encoding, Field, Layout, Word, MOST_COLUMNS, MOST_SOURCE, RIVENDELL_COUNTERPOINT, RIVENDELL_STANDARD};
 pub use record::{AiredStatus, AsRun, BroadcastLog, Line, LineKind, LocalStart, MarkerOverrides, Origin, Resolution, StartRule, Transition};
 pub use written::Refusal;
 
