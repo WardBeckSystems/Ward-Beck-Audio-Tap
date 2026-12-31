@@ -11,6 +11,7 @@ Run these commands in this repository:
 cargo test -p ward-beck-audio-tap
 cargo test -p wbs-plugin -p wbs-common -p wbs-values -p wbs-log -p wbs-sys -p wbs-net -p wbs-plugin-build
 cargo test -p wbs-transport-stream -- --include-ignored   # --include-ignored needs ffmpeg
+cargo test -p wbs-mxl-sdk -p wbs-mxl-app -- --include-ignored   # needs libmxl: linux/build-mxl-sdk.sh
 cargo test --manifest-path utils/telephone/Cargo.toml      # a workspace of its own
 bash utils/telephone/test-exchange/run.sh                  # the same against Asterisk; needs docker
 target/release/ward-beck-audio-tap --check
