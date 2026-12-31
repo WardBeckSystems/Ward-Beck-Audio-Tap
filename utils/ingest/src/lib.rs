@@ -42,8 +42,8 @@ mod wave;
 #[cfg(test)]
 mod tests;
 
-pub use bext::Bext;
-pub use copy::{Control, Failure};
+pub use bext::{Bext, DeclaredLoudness};
+pub use copy::{free_bytes, rename_new, settle_folder, Control, Failure};
 pub use folders::Allowed;
 pub use headers::{Audio, ChunkPlace, Container, Finding, FindingKind, Format, Headers, NamedText};
 pub use hooks::{Follower, Gate, Hooks};
@@ -55,6 +55,6 @@ pub use priority::lower_this_thread;
 pub use record::{Asset, IdentifierFrom, Origin, Override, Record, State, Way, SCHEMA};
 pub use release::Permission;
 pub use source::{waves_in, Source};
-pub use store::{Outcome, Store, QUARANTINE_FOLDER};
+pub use store::{Outcome, Quarantined, Store, QUARANTINE_FOLDER};
 pub use upload::Upload;
 pub use wave::read_headers;

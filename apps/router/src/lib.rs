@@ -72,6 +72,8 @@ mod discovery;
 mod store;
 mod worker;
 #[cfg(test)]
+mod discovery_tests;
+#[cfg(test)]
 mod stall_tests;
 #[cfg(test)]
 mod loop_tests;

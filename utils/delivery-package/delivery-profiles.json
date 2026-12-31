@@ -1,0 +1,44 @@
+{
+  "profiles": [
+    {
+      "name": "EBU R 128 exchange",
+      "confirmed_by_owner": false,
+      "container": { "value": "broadcast_wave", "document": "EBU R 85-2004: members exchange audio files, without prior agreement, in the Broadcast Wave Format of EBU Tech 3285" },
+      "sample_rate": { "value": 48000, "document": "EBU R 85-2004, audio signal formats: sampling frequency 48 kHz" },
+      "bit_depth": { "value": 24, "document": "EBU R 85-2004, audio signal formats: at least 16 bits, linear PCM. 24 is the choice of this program, the depth of the recordings" },
+      "layouts": { "value": ["mono", "stereo", "5.0", "5.1"], "document": "EBU R 85-2004: mono, two-channel stereo, multichannel. EBU R 91-2004: 3/2 (5.0) or 3/2+1 (5.1), in the order L, R, C, LFE, LS, RS" },
+      "loudness": { "value": "EBU R 128", "document": "EBU R 128-2023, items h, i and m: -23.0 LUFS, 0.2 LU for measurement errors, 1.0 LU where the target is not achievable practically; true peak at most -1 dBTP, measurement tolerance 0.3 dB" },
+      "loudness_in_header": { "value": true, "document": "EBU Tech 3285 version 2 (2011), sections 2.3 and 2.4: the loudness fields of the bext chunk" },
+      "audio_model": { "value": "when_declared", "document": "Choice of this program: none of these documents asks for an Audio Definition Model or forbids it" },
+      "file_name": { "value": "{title} {role} {layout}", "document": "Choice of this program: none of these documents names files" },
+      "metadata": { "value": ["titles", "identifiers", "languages", "types"], "document": "EBU R 85-2004 recommends core metadata of EBU Tech 3293 between archives. The choice of the data types is that of this program" },
+      "not_in_the_documents": ["file names", "silence at the start and the end", "which stems belong to a delivery"]
+    },
+    {
+      "name": "EBU R 128 s1 short-form exchange",
+      "confirmed_by_owner": false,
+      "container": { "value": "broadcast_wave", "document": "EBU R 85-2004: members exchange audio files, without prior agreement, in the Broadcast Wave Format of EBU Tech 3285" },
+      "sample_rate": { "value": 48000, "document": "EBU R 85-2004, audio signal formats: sampling frequency 48 kHz" },
+      "bit_depth": { "value": 24, "document": "EBU R 85-2004, audio signal formats: at least 16 bits, linear PCM. 24 is the choice of this program, the depth of the recordings" },
+      "layouts": { "value": ["mono", "stereo", "5.0", "5.1"], "document": "EBU R 85-2004: mono, two-channel stereo, multichannel. EBU R 91-2004: 3/2 (5.0) or 3/2+1 (5.1), in the order L, R, C, LFE, LS, RS" },
+      "loudness": { "value": "EBU R 128 s1", "document": "EBU R 128 s1-2020, items b, d and g: -23.0 LUFS, 0.2 LU for measurement errors; short-term loudness at most -18.0 LUFS, tolerance 0.2 LU; true peak at most -1 dBTP, measurement tolerance 0.3 dB" },
+      "loudness_in_header": { "value": true, "document": "EBU Tech 3285 version 2 (2011), sections 2.3 and 2.4: the loudness fields of the bext chunk" },
+      "audio_model": { "value": "when_declared", "document": "Choice of this program: none of these documents asks for an Audio Definition Model or forbids it" },
+      "file_name": { "value": "{title} {role} {layout}", "document": "Choice of this program: none of these documents names files" },
+      "metadata": { "value": ["titles", "identifiers", "languages", "types"], "document": "EBU R 85-2004 recommends core metadata of EBU Tech 3293 between archives. The choice of the data types is that of this program" },
+      "not_in_the_documents": ["file names", "the longest duration of short-form content", "which stems belong to a delivery"]
+    },
+    {
+      "name": "ATSC A/85 short-form",
+      "confirmed_by_owner": false,
+      "container": { "value": "broadcast_wave", "document": "Choice of this program: ATSC A/85:2013 names no file format" },
+      "bit_depth": { "value": 24, "document": "Choice of this program, the depth of the recordings: ATSC A/85:2013 names none" },
+      "loudness": { "value": "ATSC A/85 short-form", "document": "ATSC A/85:2013, section 6: without metadata and prior arrangement -24 LKFS, about 2 dB either way for measurement uncertainty, true peak below -2 dB TP. Section 5.2.4: short-form content by its full mix. The edition A/85:2026-07 was not read" },
+      "loudness_in_header": { "value": true, "document": "EBU Tech 3285 version 2 (2011), sections 2.3 and 2.4: the loudness fields of the bext chunk" },
+      "audio_model": { "value": "when_declared", "document": "Choice of this program: ATSC A/85:2013 does not name an Audio Definition Model" },
+      "file_name": { "value": "{title} {role} {layout}", "document": "Choice of this program: ATSC A/85:2013 names no files" },
+      "metadata": { "value": ["titles", "identifiers", "languages", "types"], "document": "Choice of this program" },
+      "not_in_the_documents": ["sample rate", "bit depth", "channel layouts", "file format", "file names"]
+    }
+  ]
+}

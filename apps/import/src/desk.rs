@@ -268,6 +268,18 @@ impl Desk {
         json!({"found": found})
     }
 
+    /// Gives every file in the quarantine, and the stores that are not open, whose quarantine is not known.
+    pub fn quarantine(&self) -> Value {
+        let open = lock(&self.stores).clone();
+        let files = open.values().flat_map(|store| store.quarantined()).map(|(file, reasons)| json!({"uuid": file.uuid, "path": path_text(&file.path), "source_name": file.source_name, "reasons": reasons}));
+        let closed = self.allowed.iter().flat_map(Allowed::stores).filter(|folder| !open.contains_key(*folder)).map(|folder| path_text(folder));
+        let mut answer = json!({"quarantine": files.collect::<Vec<_>>(), "closed": closed.collect::<Vec<_>>()});
+        if let Err(reason) = &self.allowed {
+            answer["closed"] = json!([reason]);
+        }
+        answer
+    }
+
     pub fn record(&self, identifier: &Uuid) -> Option<Record> {
         let open = lock(&self.stores).clone();
         open.values().find_map(|store| store.record(identifier))

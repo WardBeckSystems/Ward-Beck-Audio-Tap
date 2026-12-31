@@ -9,6 +9,12 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
+//! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from}], reason, absent, not_asked}: which file
+//!                                        has the address now, wherever it was moved to
+//! GET  /api/catalogue?affected=1         {sources: [{uuid, faults}], affected, count, complete, without_identity, not_known}:
+//!                                        everything that a quarantined or damaged recording affects; &limit= &offset=
+//! GET  /api/catalogue?affected=<uuid>    {count, complete, affected: [{uuid, steps, source, through, in_catalogue, files}]}:
+//!                                        the same for one asset, whatever its state
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
 //! GET  /api/catalogue?reconcile=<uuid>   {planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}:
 //!                                        the plan of the asset beside what was published; &tolerance=<seconds>
@@ -16,7 +22,8 @@
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
-//!                                        RDF (Resource Description Framework)
+//!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
+//!                                        data types only, never rights
 //! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?}
@@ -33,6 +40,8 @@
 //!
 //! Every call runs on a thread of the HTTP (HyperText Transfer Protocol) pool, and the queue on its own. None is near the audio.
 
+mod address;
+mod affected;
 mod listener;
 mod plugin;
 mod queue;
@@ -101,12 +110,24 @@ fn number(query: &str, key: &str, otherwise: u32) -> Result<u32> {
     query_value(query, key).map_or(Ok(otherwise), |text| text.trim().parse().map_err(|_| Error::Refused(format!("{key} is a whole number"))))
 }
 
+/// Gives what every bad recording affects (`1`), or what the asset `which` does.
+fn affected(which: &str, query: &str) -> Result<Value> {
+    let (offset, limit) = (number(query, "offset", 0)? as usize, number(query, "limit", 1000)? as usize);
+    let store = store()?;
+    if which == "1" { affected::of_every_fault(&store, offset, limit) } else { store.affected(&[which.to_string()], offset, limit) }
+}
+
 /// Answers GET /api/catalogue.
 fn read(query: &str) -> Result<Value> {
     if let Some(uuid) = query_value(query, "uuid") {
         store()?.asset(&uuid)
     } else if let Some(uuid) = query_value(query, "lineage") {
         store()?.lineage(&uuid)
+    } else if let Some(text) = query_value(query, "address") {
+        // A question where a file is does not make a database.
+        address::resolve(text.trim(), if file().exists() { store().map(Some) } else { Ok(None) })
+    } else if let Some(which) = query_value(query, "affected") {
+        affected(which.trim(), query)
     } else if let Some(words) = query_value(query, "search") {
         let search = Search { words, language: query_value(query, "language"), data_type: query_value(query, "data_type"), limit: number(query, "limit", 0)? };
         Ok(json!({"found": store()?.search(&search)?}))
@@ -128,6 +149,12 @@ fn read(query: &str) -> Result<Value> {
 /// Gives the EBUCore document of the asset in the query, as `form` says.
 fn ebucore(query: &str) -> Result<String> {
     let uuid = query_value(query, "uuid").ok_or_else(|| Error::Refused("uuid is the UUID of an asset".into()))?;
+    // query_value takes an empty value for an absent one. Here that would give the whole document, with the rights.
+    if query.split('&').any(|part| part == "data_types" || part.starts_with("data_types=")) {
+        let names = query_value(query, "data_types").unwrap_or_default();
+        let names: Vec<String> = names.split(',').map(|name| name.trim().to_string()).collect();
+        return store()?.ebucore_of(&uuid, &names);
+    }
     match query_value(query, "form").as_deref() {
         None | Some("xml") => store()?.ebucore(&uuid),
         Some("rdf") => store()?.ebucore_linked_data(&uuid),

@@ -23,13 +23,20 @@ A relation (`src/types/relations.rs`) has the name of its EBUCore element: `isDe
 target is an asset by its UUID, or another identifier, a link or a text. Those between two assets are the edges of the
 lineage graph (`src/lineage.rs`):
 
+- **A node is an asset with a UUID**: a recording or a file. A live mix has no node until it is recorded. **An edge** is a
+  relation; `isDerivedFrom` is what the Tap writes itself.
 - **An edge is kept once**, with the asset that declares it, and is in the document of that asset only. Both ends read it.
   The same edge from the other end (`hasVersion` for an `isVersionOf`) is refused, with the asset that has it.
 - **No loops** inside one family: what an asset was made from (derivation, version, master, parent), the whole and its
   parts, what replaces what, and a sequence. `isRelatedTo`, `references`, `requires`, `sameAs` and the formats can loop.
-- **An export or a repaired copy** gets `isDerivedFrom` with the source that its file names, when it is registered. When
+- **An export, a repaired copy or a FLAC copy** gets `isDerivedFrom` with the source that its file names, when it is
+  registered. SPROCKETS registers each one as soon as it is made. A file above 4 gigabytes (RF64, BW64) and a FLAC copy are
+  registered too, and nothing is ever written into them. When
   the relation is impossible, the asset is registered without it and the answer says why, in `not_kept`.
 - The target does not have to be in the catalogue. What was made from a lost take can still be found.
+- **What a bad source affects** (`src/affected.rs`): everything that has its audio in it, over every step: what was made from
+  it, copies in other formats, and the whole that it is a part of. A walk goes to each asset once, so it ends in a loop
+  too, and to 200000 assets at most. `apps/catalogue` joins it with the quarantine of IMPORT and the last check of the ledger.
 
 ## Positions and people
 
@@ -83,6 +90,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/take_search.rs`, `sound_categories.rs` | The search for takes, and the picker of sound categories |
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
+| `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
 | `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |

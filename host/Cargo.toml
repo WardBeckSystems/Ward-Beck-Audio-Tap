@@ -163,6 +163,14 @@ wbs-x-player = { workspace = true, optional = true }
 wbs-catalogue = { workspace = true, optional = true }
 # ASSET LEDGER: what happened to each recording, and the scrubber of their audio (WBSps.ca-Site-building-tools#154)
 wbs-ledger = { workspace = true, optional = true }
+# AS-RUN LOG: what the players really played (WBSps.ca-Site-building-tools#169); the writer runs beside each player
+wbs-as-run-app = { workspace = true, optional = true }
+wbs-as-run.workspace = true
+wbs-as-run-log.workspace = true
+wbs-delivery = { workspace = true, optional = true }
+# PLAYERS OF FINISHED RECORDINGS: a recording by its identifier, or a virtual clip, to a flow of its own
+# (WBSps.ca-Site-building-tools#155, #158, #160)
+wbs-recording-player-app = { workspace = true, optional = true }
 wbs-x-companions = { workspace = true, optional = true }
 # by path, not from the workspace table: the root Cargo.toml is under an open pull request (build.rs reads either)
 wbs-x-blackmagic = { path = "../apps/x-blackmagic", optional = true }
@@ -179,6 +187,11 @@ signal-hook = { workspace = true, features = ["extended-siginfo"] }
 
 # the stand-in IS-05 (NMOS (Networked Media Open Specifications) connection management) node of tests/changeover_follow.rs
 [dev-dependencies]
+# recording_player.rs: the files of SPROCKETS through the players, and a pass of the audio thread that allocates nothing
+wbs-recording-player.workspace = true
+uuid = "1"
+wbs-pass-proof = { path = "../SUB MODULE - core/utils/pass-proof" }
+sha2 = "0.10"
 tiny_http.workspace = true
 
 [features]
@@ -203,7 +216,8 @@ plugins = [
     "wbs-x-replay", "wbs-x-gateways", "wbs-x-conditioning", "wbs-x-tsig", "wbs-x-gfx", "wbs-x-tally", "wbs-x-encode",
     "wbs-x-vmeasure", "wbs-streamdeck", "wbs-daw", "wbs-snapshot", "wbs-console1", "wbs-x-vlc",
     "wbs-x-companions", "wbs-x-blackmagic", "wbs-transport-stream-receiver", "wbs-transport-stream-sender",
-    "wbs-x-player", "wbs-x-camera-follow", "wbs-proxies", "wbs-catalogue", "wbs-import", "wbs-ledger",
+    "wbs-x-player", "wbs-x-camera-follow", "wbs-proxies", "wbs-catalogue", "wbs-import", "wbs-ledger", "wbs-as-run-app", "wbs-delivery",
+    "wbs-recording-player-app",
 ]
 # the base every member build has: the engine process (racks.toml `engine`), the patchbay, the router and the hardware,
 # the monitor out, AoIP and its clock, the computer's meters, the parameter registry (STATEBASE, racks.toml `master`),

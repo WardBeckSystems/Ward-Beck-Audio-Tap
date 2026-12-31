@@ -10,11 +10,17 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+wbs-asset-address.workspace = true
 wbs-asset-catalogue.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-music-analysis.workspace = true
 wbs-plugin.workspace = true
+
+[dev-dependencies]
+# tests/newsroom.rs: a recording of the catalogue in a rundown (WBSps.ca-Site-building-tools#167)
+wbs-mos.workspace = true
+wbs-virtual-clips.workspace = true
 
 [build-dependencies]
 wbs-plugin-build.workspace = true

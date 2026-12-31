@@ -11,6 +11,10 @@ its face is the XTM's `MXL-Video/AV-PLAYER/` (X793 … X796).
 - The Tap itself reads the sound of a WAVE file above 4 GB (RF64 or BW64, 48 kHz): tracks 1 and 2 as left and right.
 - `libmxl` for the picture and sound flows (Linux).
 - The media folder: `~/Videos/Playout`, or `WBS_AVPLAYER_DIR`. Two folder levels are listed.
+- The playlist is saved in `avplayer.json` beside the Tap log, with the path of each file and, in `assets`, its address
+  (`urn:uuid:…`). A WAVE or FLAC file with a UUID (Universally Unique Identifier), or one that IMPORT brought in, is found again after a
+  move, also outside the media folder, when the asset catalogue knows it. A film without a UUID keeps only its path. An
+  entry whose file is not found says why in `error`, and nothing else is played in its place.
 
 ## What it does
 

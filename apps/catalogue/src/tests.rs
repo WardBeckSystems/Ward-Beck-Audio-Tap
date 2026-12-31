@@ -83,6 +83,102 @@ fn check_people() {
     assert!(!send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}")).1.contains("Testa"));
 }
 
+/// The quarantine and the last check, as their own routes give them.
+struct Reporters;
+static REPORTS: std::sync::Mutex<[Option<Value>; 3]> = std::sync::Mutex::new([None, None, None]);
+
+impl wbs_plugin::Plugin for Reporters {
+    fn name(&self) -> &'static str {
+        "reporters"
+    }
+
+    fn get(&self, path: &str, query: &str) -> Option<wbs_plugin::RouteResult> {
+        let place = ["/api/import", "/api/ledger/scrub", "/api/sprockets/asset"].iter().position(|own| *own == path)?;
+        assert!(["quarantine=1", "", &format!("uuid={MOVED}")].contains(&query), "{query}");
+        REPORTS.lock().unwrap()[place].as_ref().map(|report| Ok(wbs_plugin::json_reply(report)))
+    }
+}
+
+/// Checks the list for one asset, and for everything that is quarantined or damaged now. `ASSET` is derived from `source`.
+fn what_a_bad_recording_affects(source: &str) {
+    let expected = json!({"uuid": ASSET, "steps": 1, "source": source, "through": {"asset": source, "relation": "isDerivedFrom"}, "in_catalogue": true, "files": []});
+    assert_eq!(get(&format!("affected={source}")), (200, json!({"count": 1, "complete": true, "affected": [expected]})));
+    assert_eq!((get("affected=take").0, get(&format!("affected={source}&limit=0")).0), (400, 400));
+    // Nobody can be asked: that is told, and is not the same as nothing bad.
+    wbs_plugin::register(&Reporters);
+    let (_, answer) = get("affected=1");
+    assert_eq!((&answer["count"], &answer["sources"], answer["not_known"].as_array().unwrap().len()), (&json!(0), &json!([]), 2), "{answer}");
+    let other = "019b7212-0000-7000-8000-00000000000e";
+    *REPORTS.lock().unwrap() = [
+        Some(json!({"quarantine": [{"uuid": source, "path": "/store/Quarantine/take.wav", "reasons": ["cut short"]}], "closed": ["/other"]})),
+        Some(json!({"run": {"finished": "2026-12-31T00:00:00Z", "unread": []}, "error": null, "problems": [
+            {"path": "/bin/take.wav", "asset": source, "outcome": "changed", "good_copies": ["/copy/take.wav"]},
+            {"path": "/bin/lost.wav", "asset": other, "outcome": "missing", "good_copies": []},
+            {"path": "/bin/old.wav", "asset": null, "outcome": "unreadable", "message": "input/output error", "good_copies": []}]})),
+        None,
+    ];
+    let (_, answer) = get("affected=1");
+    assert_eq!((&answer["count"], &answer["affected"][0]["uuid"], &answer["not_known"]), (&json!(1), &json!(ASSET), &json!(["/api/import: the store /other is not open"])));
+    let faults = json!([
+        {"fault": "quarantined", "path": "/store/Quarantine/take.wav", "reasons": ["cut short"], "good_copies": []},
+        {"fault": "changed", "path": "/bin/take.wav", "reasons": [], "good_copies": ["/copy/take.wav"]}]);
+    assert_eq!((&answer["sources"][0], &answer["sources"][1]["uuid"]), (&json!({"uuid": source, "faults": faults}), &json!(other)));
+    assert_eq!(answer["without_identity"], json!([{"fault": "unreadable", "path": "/bin/old.wav", "reasons": ["input/output error"], "good_copies": []}]));
+    // A check that never ran, or did not finish, says nothing about the recordings.
+    REPORTS.lock().unwrap()[1] = Some(json!({"run": null, "problems": [], "error": "the disk is full"}));
+    assert_eq!(get("affected=1").1["not_known"].as_array().unwrap().len(), 3);
+    *REPORTS.lock().unwrap() = [None, None, None];
+}
+
+const MOVED: &str = "019b7212-0000-7000-8000-00000000000f";
+
+/// Writes a WAVE file of no audio with this UUID (Universally Unique Identifier).
+fn write_wave(path: &Path, uuid: &str) {
+    let ixml = format!("<BWFXML><FILE_UID>{uuid}</FILE_UID></BWFXML>  ");
+    let ixml = &ixml[..ixml.len() / 2 * 2];
+    std::fs::write(path, [&b"RIFF"[..], &(ixml.len() as u32 + 20).to_le_bytes(), b"WAVEiXML", &(ixml.len() as u32).to_le_bytes(), ixml.as_bytes(), b"data\0\0\0\0"].concat()).unwrap();
+}
+
+/// Checks the resolver: a file at its known place, a moved one, another one at the old place, and places that nobody can look at.
+fn an_address_gives_the_file_where_it_is_now() {
+    let folder = wbs_log::test_folder().unwrap().join("addresses");
+    std::fs::create_dir_all(folder.join("store")).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let (first, moved) = (folder.join("take.wav"), folder.join("store/night.wav"));
+    write_wave(&first, MOVED);
+    assert_eq!(act(json!({"action": "register", "path": first})).0, 200);
+    let address = format!("urn:uuid:{MOVED}");
+    let resolve = || get(&format!("address={address}")).1;
+    let expected = json!({"address": address, "uuid": MOVED, "state": "found", "files": [{"path": first, "from": "catalogue"}], "reason": null, "absent": [], "not_asked": []});
+    assert_eq!((resolve(), get(&format!("address={MOVED}")).1), (expected.clone(), expected));
+    assert_eq!(get("address=take.wav").0, 400);
+    // It moved, and another file has its place. Without the other programs nobody knows whether it is gone.
+    std::fs::rename(&first, &moved).unwrap();
+    write_wave(&first, ASSET);
+    let answer = resolve();
+    assert_eq!((&answer["state"], &answer["files"], answer["not_asked"].as_array().unwrap().len()), (&json!("unknown"), &json!([]), 2), "{answer}");
+    let path = Path::new("/no drive");
+    *REPORTS.lock().unwrap() = [Some(json!({"stores": [{"store": folder.join("store"), "open": true}, {"store": path, "open": false}]})), None, Some(json!({"files": [{"path": first}], "searched": []}))];
+    let ask = || wbs_asset_address::ask(&wbs_asset_address::Address::of_uuid(MOVED).unwrap());
+    assert_eq!(resolve()["files"], json!([{"path": moved, "from": "imports"}]), "the file at the old place is another one");
+    assert_eq!(ask(), wbs_asset_address::Answer::Found(moved.clone()), "as the carts and the players ask it");
+    std::fs::remove_file(&moved).unwrap();
+    let answer = resolve();
+    assert_eq!((&answer["state"], &answer["absent"]), (&json!("not found"), &json!([path])));
+    assert_eq!(ask(), wbs_asset_address::Answer::NotFound("not there now: /no drive".into()));
+    *REPORTS.lock().unwrap() = [None, None, None];
+}
+
+/// Checks the document with named data types only, as a package that leaves asks for it: it never has the rights.
+fn check_the_named_data_types() {
+    let only = |data_types: &str| send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}&data_types={data_types}"));
+    assert!(only("titles,languages").1.contains("Nuit d’été") && !only("languages").1.contains("Nuit d’été"));
+    for (data_types, reason) in [("titles,rights", "stay in the catalogue"), ("tittles", "no data type"), ("", "no data type")] {
+        let (status, answer) = only(data_types);
+        assert!(status == 400 && answer.contains(reason), "{answer}");
+    }
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -101,6 +197,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(status, 409);
     let (status, document) = send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}"));
     assert!(status == 200 && document.contains("Nuit d’été") && !document.contains("A. Person"), "{document}");
+    check_the_named_data_types();
     let (status, answer) = act(json!({"action": "import", "uuid": ASSET, "xml": document}));
     assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
     assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
@@ -111,12 +208,14 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get(&format!("lineage={source}")).1["descendants"], json!([{"uuid": ASSET, "steps": 1, "in_catalogue": true}]));
     assert_eq!(get("lineage=019b7212-0000-7000-8000-00000000000d").0, 404);
     assert_eq!(get("search=nuit").1, json!({"found": []}));
+    what_a_bad_recording_affects(source);
+    an_address_gives_the_file_where_it_is_now();
     the_plan_is_beside_the_history();
     the_provider_is_in_the_documents();
     the_other_tiers_are_not_edited_here();
     // What everybody can read of the state has no metadata in it.
-    assert_eq!(get("").1["assets"], 1);
-    assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);
+    assert_eq!(get("").1["assets"], 2);
+    assert_eq!(get("assets=0").1["assets"].as_array().unwrap().len(), 2);
     assert_eq!(get("queue=1").1, json!({"queue": []}));
     check_broadcast_day();
     check_people();
