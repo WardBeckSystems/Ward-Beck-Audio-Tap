@@ -130,13 +130,15 @@ metadata into export files that have an export profile, and never into an archiv
 | GET | Gives |
 |---|---|
 | `/api/catalogue` | `{state, assets, write_back, data_types, profiles}`. `state` is `ready`, or `unavailable` with the `error` |
-| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not |
+| `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}`. `may_leave` false: the value goes into no document. A person beside a value (`attributor`, `agent`) without `agreed` is left out of the documents, and the value is not; a rating by such a person (`provider`) stays out as a whole |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
 | `/api/catalogue?lineage=<uuid>` | The relations of an asset from both ends, `relations: [{entry_id, relation, asset, target, side}]`, and over every step its `ancestors` and `descendants`, `[{uuid, steps, in_catalogue}]`. `complete` is false when there are more than 10000 of either |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
+| `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
-| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language) |
+| `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
 
 | POST body | Does |
 |---|---|
@@ -149,6 +151,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
+| `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
 
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
 answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the

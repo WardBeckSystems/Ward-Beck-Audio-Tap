@@ -103,7 +103,7 @@ fn the_names_of_the_data_types_are_their_own() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), DATA_TYPES.len());
-    assert!(!names.contains(&"core"), "core is the name of the shared migrations");
+    assert!(!names.contains(&"core") && !names.contains(&"exchange"), "these are the names of other migrations");
     assert!(DATA_TYPES.iter().all(|data_type| !data_type.migrations.is_empty() && !data_type.elements.is_empty()));
 }
 
@@ -134,7 +134,7 @@ fn an_empty_database_gets_every_table_and_opens_again_without_a_write() {
     let store = folder.store();
     assert_eq!(changes(&store), before);
     let ran: i64 = store.connection().query_row("SELECT count(*) FROM migration", [], |row| row.get(0)).unwrap();
-    assert_eq!(ran as usize, 1 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
+    assert_eq!(ran as usize, 2 + DATA_TYPES.iter().map(|data_type| data_type.migrations.len()).sum::<usize>());
 }
 
 #[test]

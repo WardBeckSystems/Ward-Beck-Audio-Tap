@@ -21,10 +21,14 @@ fn take_and_export(folder: &Folder) -> (Store, PathBuf, PathBuf) {
     let store = folder.store();
     store.register_file(&take).unwrap();
     store.register_file(&export).unwrap();
-    let every_type: Vec<String> = crate::types::DATA_TYPES.iter().map(|data_type| data_type.name.into()).collect();
-    store.set_profile("interchange", &every_type).unwrap();
+    store.set_profile("interchange", &every_type_for_a_file()).unwrap();
     store.set_file_profile(export.to_str().unwrap(), Some("interchange")).unwrap();
     (store, take, export)
+}
+
+/// Gives every data type that a profile takes. The tier Rights goes into no file.
+fn every_type_for_a_file() -> Vec<String> {
+    crate::types::DATA_TYPES.iter().filter(|data_type| data_type.tier != crate::Tier::Rights).map(|data_type| data_type.name.into()).collect()
 }
 
 /// Runs the queue until nothing is due.
@@ -211,7 +215,7 @@ fn many_edits_give_one_write_and_the_same_metadata_gives_none() {
     assert_eq!(run_queue(&store).len(), 1);
     let document = document_in(&export).unwrap();
     assert!((0..5).all(|number| document.contains(&format!("Title {number}<"))));
-    assert_eq!(document, store.ebucore(EXPORT).unwrap());
+    assert_eq!(document, store.read(|transaction| crate::ebucore::document(transaction, EXPORT, Some(&every_type_for_a_file()))).unwrap());
     let before = state(&export);
     store.retry_write_back(export.to_str().unwrap()).unwrap();
     assert_eq!(run_queue(&store)[0].state, "done");

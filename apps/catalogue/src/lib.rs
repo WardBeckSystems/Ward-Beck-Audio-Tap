@@ -10,9 +10,13 @@
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
+//! GET  /api/catalogue?reconcile=<uuid>   {planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}:
+//!                                        the plan of the asset beside what was published; &tolerance=<seconds>
+//! GET  /api/catalogue?provider=1         {provider}: who provides the EBUCore documents, or null
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
-//! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document
+//! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
+//!                                        RDF (Resource Description Framework)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?}
 //!                     {"action": "change",   uuid, entry_id, value, source?, revision?}
@@ -22,6 +26,7 @@
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
+//!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //! ```
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
@@ -37,9 +42,13 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
 use wbs_asset_catalogue::{Authority, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
+
+/// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
+const RECONCILE_TOLERANCE: u32 = 1800;
 
 /// Gives the path of the database, beside the log.
 fn file() -> PathBuf {
@@ -100,6 +109,10 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"found": store()?.search(&search)?}))
     } else if query_value(query, "assets").is_some() {
         Ok(json!({"assets": store()?.assets(number(query, "assets", 0)?, number(query, "limit", 50)?)?}))
+    } else if let Some(uuid) = query_value(query, "reconcile") {
+        store()?.reconcile(&uuid, f64::from(number(query, "tolerance", RECONCILE_TOLERANCE)?))
+    } else if query_value(query, "provider").is_some() {
+        Ok(json!({"provider": store()?.provider()?}))
     } else if let Some(day) = query_value(query, "broadcast_day") {
         Ok(json!({"dates": store()?.broadcast_day(&day)?}))
     } else if query_value(query, "queue").is_some() {
@@ -109,10 +122,14 @@ fn read(query: &str) -> Result<Value> {
     }
 }
 
-/// Gives the EBUCore document of the asset in the query.
+/// Gives the EBUCore document of the asset in the query, as `form` says.
 fn ebucore(query: &str) -> Result<String> {
     let uuid = query_value(query, "uuid").ok_or_else(|| Error::Refused("uuid is the UUID of an asset".into()))?;
-    store()?.ebucore(&uuid)
+    match query_value(query, "form").as_deref() {
+        None | Some("xml") => store()?.ebucore(&uuid),
+        Some("rdf") => store()?.ebucore_linked_data(&uuid),
+        Some(_) => Err(Error::Refused("form is xml or rdf".into())),
+    }
 }
 
 /// The body of a POST. A wrong name or a missing value is refused with its name.
@@ -128,6 +145,8 @@ enum Request {
     Profile { name: String, data_types: Option<Vec<String>> },
     FileProfile { path: String, profile: Option<String> },
     Retry { path: String },
+    /// A `Value`, so that a request that forgot the provider does not remove it.
+    Provider { provider: Value },
 }
 
 /// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
@@ -142,6 +161,12 @@ fn register(store: &Store, path: Option<&Path>, uuid: Option<&str>) -> Result<Va
         (None, Some(uuid)) => store.register_asset(uuid),
         _ => Err(Error::Refused("register has a path or a uuid".into())),
     }
+}
+
+/// Declares who provides the documents. Null: nobody.
+fn set_provider(store: &Store, provider: Value) -> Result<()> {
+    let provider: Option<Party> = serde_json::from_value(provider).map_err(|error| Error::Refused(error.to_string()))?;
+    store.set_provider(provider.as_ref())
 }
 
 /// Does POST /api/catalogue.
@@ -161,6 +186,7 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         Request::Profile { name, data_types: None } => store.remove_profile(&name).map(nothing),
         Request::FileProfile { path, profile } => store.set_file_profile(&path, profile.as_deref()).map(nothing),
         Request::Retry { path } => store.retry_write_back(&path).map(nothing),
+        Request::Provider { provider } => set_provider(&store, provider).map(nothing),
     }?;
     // The UUID and not the values: names and rights do not belong in the log.
     wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));

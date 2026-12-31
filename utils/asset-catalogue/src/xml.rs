@@ -87,6 +87,11 @@ pub fn children_named<'node, 'input: 'node>(node: Node<'node, 'input>, name: &'s
     node.children().filter(move |child| child.is_element() && child.tag_name().name() == name)
 }
 
+/// Gives the elements at the end of this path of names under `node`, through every element on the way.
+pub fn elements_at<'node, 'input: 'node>(node: Node<'node, 'input>, path: &[&'static str]) -> Vec<Node<'node, 'input>> {
+    path.iter().fold(vec![node], |around, name| around.into_iter().flat_map(|node| children_named(node, name)).collect())
+}
+
 /// Gives all the text in `node`, without the spaces around it. None: there is none.
 pub fn text_of(node: Node) -> Option<String> {
     let text: String = node.descendants().filter(Node::is_text).filter_map(|part| part.text()).collect();

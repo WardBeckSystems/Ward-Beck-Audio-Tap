@@ -40,9 +40,11 @@ lineage graph (`src/lineage.rs`):
   `part` with no name and no type, around one element, with the start (and the duration). The import takes it off again.
 - **A person or an organisation beside a value** is always the `Party` of `src/types/people.rs`: the author of a tag, a
   description or a note, who did an action, who used a microphone. The name and the link of a person are personal data. A
-  person without `agreed: true` is left out of every document and file, and the value leaves without that person. Only a
-  value of the people themselves (#173) stays as a whole. A document does not say who agreed, so a person from an import
-  is private.
+  person without `agreed: true` is left out of every document and file, and the value leaves without that person. A
+  document does not say who agreed, so a person from an import is private.
+- **Three values stay in the catalogue as a whole** when their person did not agree: one of the people themselves (#173);
+  a rating (#189), because a score without who gave it would mislead; and a set of rights (#185), which would say something
+  else without its holder.
 
 ## Decision: artefacts (#193), for the owner to confirm
 
@@ -71,8 +73,10 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
+| `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |
+| `src/linked_data.rs` | The document as linked data, RDF (Resource Description Framework) |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
-| `migrations/core/` | The shared tables |
+| `migrations/core/`, `migrations/exchange/` | The shared tables, and the provider |
 | `migrations/<name>/` | The tables of one data type |
 
 ## CONTRIBUTING: add a data type
@@ -108,8 +112,14 @@ Special cases:
 
 - **Inside a shared parent element** (#178, #179 and #180 are all in `format`): write `place` with
   `core.child_named("ebucore:format").push(element)`, and `find` to look there. Name `format` in `ELEMENTS` of each.
+- **Read from the file** (#178): write `from_file`. Its value is kept when the file is registered, with the source `file`, in
+  the place of what the file said before. A header that does not say something leaves it absent.
+- **The revision when a file is registered**: a new asset is at revision 0 with all that its file gives (`from_file` and
+  `from_source`). An asset that was there goes up by one when the file gives something new.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
+- **The tier `Rights`** (#185): no export profile takes it, so it goes into no file, and a value with the source `file` is
+  refused. In a document it goes only when `may_leave` says so.
 - **A person or an organisation inside a value** (who wrote a tag): use `Party` of `src/types/people.rs`, with `Party::save`,
   `load`, `read_beside`, and `add_attributor` or `related_agent`. It leaves out a person who did not agree to be named, and the value itself still leaves.
 - **What an import cannot keep**: `xml::tell_others` tells the names of the lost parts, and never their values.
@@ -127,6 +137,10 @@ Special cases:
 The schema is not in this repository: its licence is Creative Commons BY-NC-SA. Get
 `https://www.ebu.ch/metadata/schemas/EBUCore/ebucore.xsd` and the two schemas that it imports, and point its two
 `schemaLocation` at the local copies. The check needs `python3` with `lxml`.
+
+The EBUCore ontology is not here either (Creative Commons BY-SA). Get
+`http://www.ebu.ch/metadata/ontologies/ebucore/ebucore.rdf`, and name the file in `EBUCORE_ONTOLOGY`: the tests of the linked
+data then check that it has each class and property that `src/linked_data.rs` writes.
 
 ## The database
 

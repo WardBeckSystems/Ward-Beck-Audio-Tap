@@ -29,8 +29,10 @@ data_types! {
     // #177 type
     content_types::ContentType,
     // #178 format: files and audio
+    formats::TechnicalFormat,
     // #179 format: audioFormatExtended (inside the parent element of #178)
     // #180 format: loudness (inside the parent element of #178)
+    loudness::Loudness,
     // #181 dc:source
     sources::SourceStatement,
     // #182 language
@@ -40,11 +42,15 @@ data_types! {
     // #184 coverage
     coverage::Coverage,
     // #185 rights
+    rights::Rights,
     // #186 version
     versions::Version,
     // #187 publicationHistory
+    publication_history::Publication,
     // #188 planning
+    planning::PlannedEvent,
     // #189 rating, audienceRating
+    ratings::Rating,
     // #190 event, action
     events::Event,
     // #191 part

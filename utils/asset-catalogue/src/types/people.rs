@@ -15,8 +15,9 @@
 //!
 //! `Party` is also who stands beside a value of another type: who wrote a tag (subjects.rs) or a description
 //! (descriptions.rs), who did an action (events.rs), who wrote or spoke a line (text_lines.rs), who used a microphone
-//! (equipment.rs). **There a person who did not agree is left out, and the value leaves without that person.** Only a
-//! value of this file, which is nothing but the person, stays as a whole.
+//! (equipment.rs). **There a person who did not agree is left out, and the value leaves without that person.** Three
+//! values stay as a whole: one of this file, which is nothing but the person; a rating (ratings.rs), which would mislead
+//! without who gave it; and rights (rights.rs), which would without their holder.
 
 use crate::entry::{Entry, EntryRow, Tier};
 use crate::shared::{check_language, check_link, check_text, read_link, LanguageText, Term};
@@ -151,7 +152,7 @@ impl Party {
     }
 
     /// Gives the element `name` with this party. The caller asks `may_leave` first.
-    fn to_xml(&self, name: &str) -> Element {
+    pub(crate) fn to_xml(&self, name: &str) -> Element {
         let (details, name_element) = if self.who == Who::Person { ("ebucore:contactDetails", "ebucore:name") } else { ("ebucore:organisationDetails", "ebucore:organisationName") };
         let details = self.names.iter().fold(Term::to_xml(&self.party_type, "type", Element::new(details)), |details, name| details.child(name.to_xml(name_element)));
         let element = Element::new(name).attribute("entityId", self.link.as_ref()).child(details);
@@ -175,7 +176,7 @@ impl Party {
         }
     }
 
-    /// Reads the party beside a value, in the child `attributor` or `relatedAgent` of `node`. One that cannot be kept is
+    /// Reads the party beside a value, in the child `attributor`, `relatedAgent` or `ratingProvider` of `node`. One that cannot be kept is
     /// told, and so is a second one; the value stays.
     pub fn read_beside(node: Node, name: &'static str, not_read: &mut Vec<String>) -> Option<Party> {
         // An empty `relatedAgent` only says that there is nobody to name.
@@ -188,8 +189,14 @@ impl Party {
         party.map_err(|reason| not_read.push(reason)).ok()
     }
 
+    /// Reads each party in the children `name` of `node`. One that cannot be kept is told.
+    pub(crate) fn read_each(node: Node, name: &'static str, not_read: &mut Vec<String>) -> Vec<Party> {
+        let read = |party| Party::from_xml(party, not_read).and_then(|party| party.check(name).map(|()| party)).map_err(|reason| not_read.push(reason)).ok();
+        children_named(node, name).filter_map(read).collect()
+    }
+
     /// Reads a party. Nobody has agreed yet: a document does not say it. A lost part is told without its value.
-    fn from_xml(node: Node, not_read: &mut Vec<String>) -> Result<Party, String> {
+    pub(crate) fn from_xml(node: Node, not_read: &mut Vec<String>) -> Result<Party, String> {
         let what = node.tag_name().name();
         let mut all = children_named(node, "contactDetails").chain(children_named(node, "organisationDetails"));
         let Some(details) = all.next() else { return Party::from_link(node, not_read) };

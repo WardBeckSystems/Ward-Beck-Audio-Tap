@@ -208,7 +208,7 @@ impl Store {
         self.write(|transaction| {
             let known_source: Option<String> = transaction.query_row("SELECT source_uuid FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0)).optional()?.flatten();
             let sql = format!("INSERT INTO asset (uuid, role, audio_sha256, source_uuid, registered_at, changed_at) VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW}) ON CONFLICT DO NOTHING");
-            transaction.execute(&sql, (uuid, role, &file.audio_sha256, &file.source))?;
+            let is_new = transaction.execute(&sql, (uuid, role, &file.audio_sha256, &file.source))? == 1;
             let known: Option<String> = transaction.query_row("SELECT audio_sha256 FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
             if known.is_some() && file.audio_sha256.is_some() && known != file.audio_sha256 {
                 return Err(Error::Conflict(format!("{place}: another file with this UUID has other audio")));
@@ -220,11 +220,17 @@ impl Store {
             // Another asset at the same place: its file is gone from there, and so are its profile and its queue.
             transaction.execute("DELETE FROM asset_file WHERE path = ?1 AND asset_uuid <> ?2", (place, uuid))?;
             transaction.execute(&format!("INSERT INTO asset_file (path, asset_uuid, seen_at) VALUES (?1, ?2, {NOW}) ON CONFLICT (path) DO UPDATE SET seen_at = excluded.seen_at"), (place, uuid))?;
+            let mut is_changed = keep_facts(transaction, uuid, &file)?;
             // Only the first time that the source is known: what a person removed afterwards does not come back.
-            let not_kept = match &file.source {
-                Some(source) if known_source.is_none() => add_from_source(transaction, uuid, source)?,
-                _ => Vec::new(),
-            };
+            let mut not_kept = Vec::new();
+            if let (Some(source), None) = (&file.source, &known_source) {
+                is_changed |= add_from_source(transaction, uuid, source, &mut not_kept)?;
+            }
+            // One rule for all that a file gives: a new asset starts at revision 0 with it, as nobody has seen the asset
+            // without it. An asset that was there goes up by one, however many values are new.
+            if is_changed && !is_new {
+                changed(transaction, uuid)?;
+            }
             let mut asset = asset(transaction, uuid)?;
             if !not_kept.is_empty() {
                 asset["not_kept"] = json!(not_kept);
@@ -336,6 +342,10 @@ pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &Data
     if !edit.authority.may_edit(data_type.tier) {
         return refused(format!("{}: the {} tier cannot be edited here", data_type.name, data_type.tier.name()));
     }
+    // Anybody can write a tag into a file: it proves no right.
+    if data_type.tier == Tier::Rights && edit.source.kind == "file" {
+        return refused(format!("{}: never taken from a file", data_type.name));
+    }
     if data_type.by_person_only && !edit.is_by_person() {
         return refused(format!("{}: only a person sets this value", data_type.name));
     }
@@ -357,10 +367,35 @@ pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, v
     Ok(true)
 }
 
-/// Keeps what the file of the asset says of its source. Gives why a value was not kept.
-fn add_from_source(transaction: &Transaction, uuid: &str, source: &str) -> Result<Vec<String>> {
+/// Puts `value` in the place of every value of this type that the same kind of source gave before. False: the asset has it
+/// already, and nothing is written.
+pub(crate) fn replace(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit) -> Result<bool> {
+    let value = (data_type.check)(value)?;
+    let before: Vec<Kept> = values(transaction, uuid, data_type)?.into_iter().filter(|kept| kept.source.kind == edit.source.kind).collect();
+    if matches!(&before[..], [kept] if kept.value == value) {
+        return Ok(false);
+    }
+    for kept in &before {
+        transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [kept.entry])?;
+    }
+    Ok(add(transaction, uuid, data_type, &value, edit)? || !before.is_empty())
+}
+
+/// Keeps what the file says of each data type. False: all of it is known.
+fn keep_facts(transaction: &Transaction, uuid: &str, file: &WaveFile) -> Result<bool> {
+    let (facts, edit, mut is_changed) = (file.facts(uuid), Edit::by_system(Source::of("file")), false);
+    for data_type in DATA_TYPES {
+        if let Some(value) = (data_type.from_file)(&facts) {
+            is_changed |= replace(transaction, uuid, data_type, &value, &edit)?;
+        }
+    }
+    Ok(is_changed)
+}
+
+/// Keeps what the file of the asset says of its source. `not_kept` gets why a value was not kept. False: nothing is new.
+fn add_from_source(transaction: &Transaction, uuid: &str, source: &str, not_kept: &mut Vec<String>) -> Result<bool> {
     let edit = Edit::by_system(Source::of("file"));
-    let (mut added, mut not_kept) = (false, Vec::new());
+    let mut added = false;
     for data_type in DATA_TYPES {
         for value in (data_type.from_source)(source) {
             match check_edit(transaction, uuid, data_type, &edit).and_then(|()| add(transaction, uuid, data_type, &value, &edit)) {
@@ -370,10 +405,7 @@ fn add_from_source(transaction: &Transaction, uuid: &str, source: &str) -> Resul
             }
         }
     }
-    if added {
-        changed(transaction, uuid)?;
-    }
-    Ok(not_kept)
+    Ok(added)
 }
 
 /// Tells whether the asset has this value.

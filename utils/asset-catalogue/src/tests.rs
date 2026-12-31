@@ -4,6 +4,7 @@
 
 mod database;
 mod every_type;
+pub(crate) mod exchange;
 mod files;
 
 use crate::{Edit, Search, Store};

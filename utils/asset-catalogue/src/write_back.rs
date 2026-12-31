@@ -12,6 +12,7 @@
 //! - A failure of the disk is tried again, later each time. A refusal is not.
 
 use crate::ebucore::document;
+use crate::entry::Tier;
 use crate::error::{refused, Error, Result};
 use crate::store::{data_type_of, role_of, Store, NOW};
 use crate::wave::{disk_error, WaveFile};
@@ -64,6 +65,11 @@ fn queue(transaction: &Transaction, condition: &str, value: &str) -> Result<()> 
     Ok(())
 }
 
+/// Puts every file that has a profile into the queue. Why: something of every document changed.
+pub(crate) fn queue_all(transaction: &Transaction) -> Result<()> {
+    queue(transaction, "profile <> ?1", "")
+}
+
 /// Checks that this worker still has the job, and that the asset may still be written.
 fn check_claim(transaction: &Transaction, job: &Job) -> Result<()> {
     let sql = "SELECT role FROM write_back JOIN asset_file USING (path) JOIN asset ON uuid = asset_uuid WHERE path = ?1 AND state = 'running' AND claim = ?2";
@@ -109,10 +115,13 @@ fn state_of(path: &Path) -> Result<(u64, std::time::SystemTime)> {
 
 impl Store {
     /// Makes or changes an export profile: the data types that may go into a file. The files that have it are written again.
+    /// Rights are refused: they stay in the catalogue.
     pub fn set_profile(&self, name: &str, data_types: &[String]) -> Result<()> {
         crate::shared::check_text("the name of the profile", name).map_err(Error::Refused)?;
         for data_type in data_types {
-            data_type_of(data_type)?;
+            if data_type_of(data_type)?.tier == Tier::Rights {
+                return refused(format!("{data_type}: it stays in the catalogue and goes into no file"));
+            }
         }
         self.write(|transaction| {
             transaction.execute("INSERT INTO export_profile VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET data_types = excluded.data_types", (name, json!(data_types).to_string()))?;

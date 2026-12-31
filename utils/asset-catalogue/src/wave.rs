@@ -8,6 +8,7 @@
 //! export.
 
 use crate::ebucore::{parse, WRITER};
+use crate::entry::FileFacts;
 use crate::error::{refused, Error, Result};
 use crate::xml::{children_named, is_ebucore, text_of};
 use sha2::{Digest, Sha256};
@@ -43,6 +44,11 @@ pub(crate) struct WaveFile {
     made: Option<String>,
     /// The text of the chunk `axml`.
     axml: Option<String>,
+    /// The content of the chunks `fmt ` and `bext`.
+    format: Vec<u8>,
+    broadcast: Vec<u8>,
+    /// The bytes of the whole file.
+    length: u64,
     chunks: Vec<Chunk>,
     /// Why the chunks cannot be copied one by one: a size is wrong. None: they can.
     fault: Option<String>,
@@ -53,12 +59,17 @@ pub(crate) fn disk_error(path: &Path, error: &std::io::Error) -> Error {
     Error::Storage(format!("{}: {error}", path.display()))
 }
 
-/// Reads a chunk of metadata as text.
-fn metadata_text(file: &mut impl Read, length: u64) -> std::io::Result<String> {
+/// Reads a chunk of metadata.
+fn metadata_bytes(file: &mut impl Read, length: u64) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(length.min(LONGEST_METADATA)).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Reads a chunk of metadata as text.
+fn metadata_text(file: &mut impl Read, length: u64) -> std::io::Result<String> {
     // Some programs fill the chunk with zeros.
-    Ok(String::from_utf8_lossy(&bytes).trim_end_matches(['\0', ' ']).to_string())
+    Ok(String::from_utf8_lossy(&metadata_bytes(file, length)?).trim_end_matches(['\0', ' ']).to_string())
 }
 
 impl WaveFile {
@@ -72,7 +83,7 @@ impl WaveFile {
         if file.read_exact(&mut form).is_err() || &form[..4] != b"RIFF" || &form[8..] != b"WAVE" {
             return refused(format!("{}: not a WAVE file", path.display()));
         }
-        let mut wave = WaveFile::default();
+        let mut wave = WaveFile { length: file_length, ..WaveFile::default() };
         let mut position = 12;
         let mut ixml = None;
         while position < file_length {
@@ -89,6 +100,8 @@ impl WaveFile {
             match &chunk.name {
                 b"iXML" if ixml.is_none() => ixml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
                 b"axml" => wave.axml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
+                b"fmt " => wave.format = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
+                b"bext" => wave.broadcast = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
                 _ => {}
             }
             position = chunk.start + chunk.length + chunk.length % 2;
@@ -121,6 +134,13 @@ impl WaveFile {
     /// repaired copy are not.
     pub fn is_export(&self) -> bool {
         self.source.is_some() && self.made.as_deref() == Some("export")
+    }
+
+    /// Gives what the headers say, for the data types.
+    pub fn facts<'file>(&'file self, asset: &'file str) -> FileFacts<'file> {
+        let audio = self.chunks.iter().find(|chunk| &chunk.name == b"data").filter(|_| self.fault.is_none());
+        let file_length = (!self.is_export()).then_some(self.length);
+        FileFacts { asset, format: &self.format, broadcast: &self.broadcast, audio_length: audio.map(|chunk| chunk.length), file_length }
     }
 
     /// Tells whether the file has exactly this document.
