@@ -31,6 +31,7 @@ data_types! {
     // #178 format: files and audio
     formats::TechnicalFormat,
     // #179 format: audioFormatExtended (inside the parent element of #178)
+    audio_definition_model::AudioDeclaration,
     // #180 format: loudness (inside the parent element of #178)
     loudness::Loudness,
     // #181 dc:source

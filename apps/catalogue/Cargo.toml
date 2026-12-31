@@ -15,6 +15,8 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v7"] }
 wbs-asset-address.workspace = true
 wbs-asset-catalogue.workspace = true
+# the Audio Definition Model of a recording, and the new file that gets it
+wbs-audio-definition-model.workspace = true
 wbs-asset-ledger.workspace = true
 wbs-common.workspace = true
 wbs-hold-gate.workspace = true

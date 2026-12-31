@@ -252,6 +252,13 @@ impl Store {
         })
     }
 
+    /// Gives the UUID (Universally Unique Identifier) of the asset whose file was registered at `path`. None: no file of
+    /// that place is known. It writes nothing.
+    pub fn asset_at(&self, path: &Path) -> Result<Option<String>> {
+        let Some(place) = path.to_str() else { return Ok(None) };
+        self.read(|transaction| Ok(transaction.query_row("SELECT asset_uuid FROM asset_file WHERE path = ?1", [place], |row| row.get(0)).optional()?))
+    }
+
     /// Makes an export an archived asset. From then on nothing writes to its files. There is no way back.
     pub fn archive(&self, uuid: &str) -> Result<Value> {
         let uuid = uuid_of(uuid)?;

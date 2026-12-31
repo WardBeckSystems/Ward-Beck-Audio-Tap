@@ -471,6 +471,22 @@ curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play"
 curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "choose", "player": 2}'
 ```
 
+### Audio Definition Model `/api/catalogue/adm`
+
+What a recording says of its beds and objects (ADM, ITU-R BS.2076), what an operator declares of it, and the new ADM file.
+The recording is only read. The XTM shows it in SPROCKETS: ADM, under the files.
+
+| Request | What it does |
+|---|---|
+| `GET /api/catalogue/adm?path=<file>` | `{path, uuid, revision, audio: {channel_count, sample_rate, bit_depth}, model, model_error, declaration, undeclared_tracks, layouts: [{pack, name, channels}]}`. `model` is what the file has, of any maker: `{programmes, sources: [{name, tracks, pack, layout, language, dialogue, tags}], findings}`, else `null`. `declaration` is what the catalogue keeps (data type `audio_definition_model`), else `null`. It writes nothing |
+| `POST /api/catalogue/adm {"action": "declare", "path", "declaration", "revision"?}` | Registers the file and keeps the declaration, in the place of the one before. Refused when a track is not in the file. 409 when `revision` is old. The answer is that of the GET |
+| `POST /api/catalogue/adm {"action": "make", "path"}` | Makes `<name> adm.wav` beside the recording from the declaration, and registers it: `{made: {path, uuid, source_uuid, audio_sha256, recipe, not_read_only, undeclared_tracks}, in_catalogue, not_in_catalogue}`. A file that has a model already, or is not finished, is refused |
+
+A declaration: `{"programme": {"name", "language"?}?, "sources": [{"name", "audio": {"bed": {"pack", "tracks": [1, 2]}} |
+{"object": {"track": 3, "position": {"azimuth", "elevation", "distance"?}}}, "performer": {"name", "identifier"?,
+"agreed"?}?, "role"?, "language"?, "dialogue"?}], "track_formats"?}`. A performer is in the new file only with
+`"agreed": true`. A file without a UUID (Universally Unique Identifier) of its own cannot be declared.
+
 ### Review notes `/api/catalogue/notes`
 
 Notes at a sample of a recording, with answers (WBSps.ca-Site-building-tools #157). A note follows the lineage: it shows at the

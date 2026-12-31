@@ -109,7 +109,8 @@ impl AudioFormatExtended {
         AudioFormatExtended { members: members.collect(), shell: element }
     }
 
-    fn to_element(&self) -> Element {
+    /// Gives the whole model as one element `audioFormatExtended`, for a program that writes it into a document of its own.
+    pub fn to_element(&self) -> Element {
         let mut element = self.shell.clone();
         element.children = self.members.iter().map(AudioFormatExtended::node).collect();
         element

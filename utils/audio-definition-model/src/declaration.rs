@@ -36,6 +36,9 @@ pub struct Person {
     /// An identifier of the person in another list, such as an ISNI (International Standard Name Identifier).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identifier: Option<String>,
+    /// The person agreed to be named in files. False: nobody declared that (see `without_names_not_agreed`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agreed: bool,
 }
 
 /// The programme that all the sources are part of.
@@ -177,7 +180,9 @@ impl Builder {
 
     /// Adds the track of the file to the object and to the `chna` (channel allocation) chunk.
     fn add_track(&mut self, object: &mut Object, track: u16, channel: Identifier, pack: &Identifier) {
-        let identifier = Identifier::track_unique(self.allocation.entries.len() as u32 + 1);
+        // The number of a track of the file is the number of its identifier, so that a document without the `chna` chunk
+        // still says which track is which (the asset catalogue reads its own documents back by it).
+        let identifier = Identifier::track_unique(u32::from(track));
         let mut unique = TrackUnique::new(&identifier, self.facts.sample_rate, self.facts.bit_depth);
         let format = if self.track_formats { Identifier::linear(IdentifierKind::TrackFormat, &channel) } else { channel };
         if self.track_formats {
@@ -296,6 +301,16 @@ impl Declaration {
             builder.model.add_other(builder.tag_list);
         }
         Ok((builder.model, builder.allocation))
+    }
+
+    /// Gives the declaration without the performers who did not agree to be named. Why: a name is personal data, and a
+    /// program that keeps it gives only this to a new file (WardBeckSystems/WBSps.ca-Site-building-tools#173).
+    pub fn without_names_not_agreed(&self) -> Declaration {
+        let mut declaration = self.clone();
+        for source in &mut declaration.sources {
+            source.performer = source.performer.take().filter(|person| person.agreed);
+        }
+        declaration
     }
 
     /// Gives the tracks of the file that no source uses. They get no entry in the model: nobody said what they are.

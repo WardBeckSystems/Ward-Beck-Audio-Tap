@@ -49,6 +49,11 @@ fn values() -> Vec<(&'static str, Value)> {
         ("text_lines", json!({"text": "too loud", "language": "en", "position": timecode, "agent": person("Hidden", false)})),
         ("equipment", json!({"kind": "microphone", "model": "R 1", "position": range, "agent": person("Hidden", false)})),
         ("equipment", json!({"kind": "equipment", "model": "M460"})),
+        ("audio_definition_model", json!({"programme": {"name": "News", "language": "en"}, "sources": [
+            {"name": "Stage", "audio": {"bed": {"pack": "AP_00010002", "tracks": [2, 1]}}, "dialogue": "music"},
+            {"name": "Guest", "audio": {"object": {"track": 5, "position": {"azimuth": -30.0, "elevation": 0.0}}}, "performer": {"name": "Hidden"}, "role": "host", "language": "fr", "dialogue": "commentary"},
+            {"name": "Effects", "audio": {"object": {"track": 7, "position": {"right": 0.5, "front": 1.0}}}},
+        ]})),
         ("formats", json!({"format_id": "urn:example:format:1", "container": {"name": "WAVE"}, "audio": {"name": "PCM", "sampling_rate": 48_000, "channels": 2}, "duration": {"units": 96_480, "rate": 48_000}})),
         ("loudness", json!({"integrated_loudness": reading(-23.0, "LUFS"), "loudness_range": reading(4.5, "LU"), "true_peak": {"state": "minus_infinity", "unit": "dBTP"}, "maximum_momentary": reading(-20.5, "LUFS"), "maximum_short_term": reading(-21.0, "LUFS"), "standards": ["ITU-R BS.1770-4"]})),
         ("rights", json!({"rights_id": "urn:example:rights:1", "holders": [{"who": "organisation", "names": [{"text": "Concerts"}]}, person("Named", true)], "territories": [{"label": "Canada"}], "may_leave": true})),
@@ -83,6 +88,13 @@ fn as_it_comes_back(data_type: &str, mut value: Value) -> Option<Value> {
     }
     if data_type == "rights" {
         return rights_as_they_come_back(value);
+    }
+    if data_type == "audio_definition_model" {
+        // A document has no performer and no role: their tags are not in its schema.
+        for source in value["sources"].as_array_mut().unwrap() {
+            source.as_object_mut().unwrap().remove("performer");
+            source.as_object_mut().unwrap().remove("role");
+        }
     }
     let field = ["party", "attributor", "agent", "provider"].into_iter().find(|field| value.get(field).is_some());
     let Some(field) = field else { return Some(value) };
