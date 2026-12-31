@@ -12,14 +12,17 @@ use crate::clerk::{output, ChangeoverClerk};
 use crate::engine::{Gains, Monitor, ReturnMode, Rules, Side, Transition, CONDITIONS, CUT_SECONDS, NO_SOURCE};
 use crate::{lock, AutomaticTake, Configuration, State};
 use std::time::{Duration, Instant};
+use wbs_rackio::block_loop::{self, BlockWorker};
 use wbs_rackio::lead::Lead;
 use wbs_rackio::opener::Opener;
-use wbs_rackio::{peaks, real_time, Buffers, HeldReader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
+use wbs_rackio::{peaks, Buffers, HeldReader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS};
 
 /// The sample rate of the changeover.
 pub(crate) const RATE: u32 = 48_000;
 /// The pass of the loop while there is a source.
 const TICK: Duration = Duration::from_millis(5);
+/// The pass of the loop while no source is picked.
+const IDLE: Duration = Duration::from_millis(100);
 /// A writer whose head stands still this long is lost (longer than the 40 millisecond chunks of a browser).
 const STALL: Duration = Duration::from_millis(250);
 /// The audio a source is read behind its head when it opens: the cushion of the source that is not the clock.
@@ -227,7 +230,7 @@ impl Worker {
     }
 
     /// One pass at `now`: probe, decide, mix, write. Gives false when no source is picked (nothing to do).
-    pub fn pass(&mut self, now: Instant) -> bool {
+    pub fn pass_at(&mut self, now: Instant) -> bool {
         let seconds = now.duration_since(self.last).as_secs_f64();
         self.last = now;
         let settings = self.take_settings(now);
@@ -362,15 +365,21 @@ fn judge(input: &Input, place: usize, state: &mut State, rules: &Rules) -> u8 {
     seen.severity
 }
 
-/// Runs the changeover for ever. Why: an automatic changeover runs whether or not somebody looks. It asks no real-time
-/// priority, but it is an audio thread: wbs_mxl leaves its file work to another thread.
-fn run() {
-    let mut worker = Worker::with(Opener::start("changeover-open", 2, ChangeoverClerk), Instant::now());
-    real_time::declare_audio_thread();
-    while !wbs_common::is_shutting_down() {
-        let busy = worker.pass(Instant::now());
-        std::thread::sleep(if busy { TICK } else { Duration::from_millis(100) });
+impl BlockWorker for Worker {
+    /// Nothing: `pass_at` follows the settings itself. Why: the whole pass has one time.
+    fn rewire(&mut self) {}
+
+    /// Does the pass of now. Gives the time to wait before the next one: longer while no source is picked.
+    fn mix_block(&mut self) -> Duration {
+        if self.pass_at(Instant::now()) { TICK } else { IDLE }
     }
+}
+
+/// Runs the changeover until the Tap stops. Why: an automatic changeover runs whether or not somebody looks. The loop is
+/// the shared one of wbs_rackio, at ordinary priority as always.
+fn run() {
+    let make = || Worker::with(Opener::start("changeover-open", 2, ChangeoverClerk), Instant::now());
+    block_loop::run_at_ordinary_priority(make, Some(&wbs_common::shutdown_flag()));
 }
 
 /// Starts the worker thread. Why: the plugin's start calls it once.
