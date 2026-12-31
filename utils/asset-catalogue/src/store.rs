@@ -199,7 +199,7 @@ impl Store {
         let role = if file.is_export() { "export" } else { "archived" };
         self.write(|transaction| {
             let sql = format!("INSERT INTO asset (uuid, role, audio_sha256, source_uuid, registered_at, changed_at) VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW}) ON CONFLICT DO NOTHING");
-            transaction.execute(&sql, (uuid, role, &file.audio_sha256, &file.source))?;
+            let is_new = transaction.execute(&sql, (uuid, role, &file.audio_sha256, &file.source))? == 1;
             let known: Option<String> = transaction.query_row("SELECT audio_sha256 FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
             if known.is_some() && file.audio_sha256.is_some() && known != file.audio_sha256 {
                 return Err(Error::Conflict(format!("{place}: another file with this UUID has other audio")));
@@ -211,6 +211,10 @@ impl Store {
             // Another asset at the same place: its file is gone from there, and so are its profile and its queue.
             transaction.execute("DELETE FROM asset_file WHERE path = ?1 AND asset_uuid <> ?2", (place, uuid))?;
             transaction.execute(&format!("INSERT INTO asset_file (path, asset_uuid, seen_at) VALUES (?1, ?2, {NOW}) ON CONFLICT (path) DO UPDATE SET seen_at = excluded.seen_at"), (place, uuid))?;
+            // A new asset stays at revision 0: nobody has seen it without these values.
+            if keep_facts(transaction, uuid, &file)? && !is_new {
+                changed(transaction, uuid)?;
+            }
             asset(transaction, uuid)
         })
     }
@@ -332,6 +336,31 @@ pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, v
     }
     save(transaction, uuid, data_type, &value, edit, None)?;
     Ok(true)
+}
+
+/// Puts `value` in the place of every value of this type that the same kind of source gave before. False: the asset has it
+/// already, and nothing is written.
+pub(crate) fn replace(transaction: &Transaction, uuid: &str, data_type: &DataType, value: &Value, edit: &Edit) -> Result<bool> {
+    let value = (data_type.check)(value)?;
+    let before: Vec<Kept> = values(transaction, uuid, data_type)?.into_iter().filter(|kept| kept.source.kind == edit.source.kind).collect();
+    if matches!(&before[..], [kept] if kept.value == value) {
+        return Ok(false);
+    }
+    for kept in &before {
+        transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [kept.entry])?;
+    }
+    Ok(add(transaction, uuid, data_type, &value, edit)? || !before.is_empty())
+}
+
+/// Keeps what the file says of each data type. False: all of it is known.
+fn keep_facts(transaction: &Transaction, uuid: &str, file: &WaveFile) -> Result<bool> {
+    let (facts, edit, mut is_changed) = (file.facts(uuid), Edit::by_system(Source::of("file")), false);
+    for data_type in DATA_TYPES {
+        if let Some(value) = (data_type.from_file)(&facts) {
+            is_changed |= replace(transaction, uuid, data_type, &value, &edit)?;
+        }
+    }
+    Ok(is_changed)
 }
 
 /// Tells whether the asset has this value.

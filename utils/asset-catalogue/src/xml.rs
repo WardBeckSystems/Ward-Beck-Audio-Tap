@@ -87,6 +87,15 @@ pub fn children_named<'node, 'input: 'node>(node: Node<'node, 'input>, name: &'s
     node.children().filter(move |child| child.is_element() && child.tag_name().name() == name)
 }
 
+/// Tells each child element and each attribute of `node` that has something and that the caller does not read, so that no
+/// loss is silent. `what`: how the value is named.
+pub fn tell_unread(node: Node, what: &str, children: &[&str], attributes: &[&str], not_read: &mut Vec<String>) {
+    let has_something = |child: &Node| child.is_element() && (child.has_children() || child.attributes().len() > 0);
+    let unread_children = node.children().filter(has_something).map(|child| child.tag_name().name()).filter(|name| !children.contains(name));
+    let unread_attributes = node.attributes().filter(|attribute| attribute.namespace().is_none() && !attributes.contains(&attribute.name())).map(|attribute| attribute.name());
+    not_read.extend(unread_children.chain(unread_attributes).map(|name| format!("{what}: {name}")));
+}
+
 /// Gives all the text in `node`, without the spaces around it. None: there is none.
 pub fn text_of(node: Node) -> Option<String> {
     let text: String = node.descendants().filter(Node::is_text).filter_map(|part| part.text()).collect();

@@ -29,7 +29,7 @@ pub mod xml;
 pub(crate) mod tests;
 
 pub use ebucore::Imported;
-pub use entry::{DataType, Entry, EntryRow, Tier};
+pub use entry::{DataType, Entry, EntryRow, FileFacts, Tier};
 pub use error::{Error, Result};
 pub use search::{Found, Search};
 pub use store::{Authority, Edit, Source, Store};

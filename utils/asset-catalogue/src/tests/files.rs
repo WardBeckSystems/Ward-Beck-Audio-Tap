@@ -210,7 +210,8 @@ fn many_edits_give_one_write_and_the_same_metadata_gives_none() {
     assert_eq!(run_queue(&store).len(), 1);
     let document = document_in(&export).unwrap();
     assert!((0..5).all(|number| document.contains(&format!("Title {number}<"))));
-    assert_eq!(document, store.ebucore(EXPORT).unwrap());
+    let of_the_profile = ["titles".to_string(), "identifiers".to_string()];
+    assert_eq!(document, store.read(|transaction| crate::ebucore::document(transaction, EXPORT, Some(&of_the_profile))).unwrap());
     let before = state(&export);
     store.retry_write_back(export.to_str().unwrap()).unwrap();
     assert_eq!(run_queue(&store)[0].state, "done");

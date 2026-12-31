@@ -40,6 +40,20 @@ pub struct EntryRow<'connection> {
     pub entry: i64,
 }
 
+/// What a WAVE file says in its headers, for `Entry::from_file`. Its audio is not read.
+pub struct FileFacts<'file> {
+    /// The UUID (Universally Unique Identifier) of the asset.
+    pub asset: &'file str,
+    /// The content of the chunk `fmt `. Empty: the file has none.
+    pub format: &'file [u8],
+    /// The content of the chunk `bext`. Empty: the file has none.
+    pub broadcast: &'file [u8],
+    /// The bytes of audio. None: the chunks are wrong or not finished, so the header does not say it.
+    pub audio_length: Option<u64>,
+    /// The bytes of the whole file. None: a write-back can change them, because the file is an export.
+    pub file_length: Option<u64>,
+}
+
 /// One value of one data type: one title, one identifier.
 ///
 /// Its JSON (JavaScript Object Notation) form is what the API (Application Programming Interface) reads and gives. Put
@@ -72,6 +86,11 @@ pub trait Entry: Serialize + DeserializeOwned {
     fn always(_asset: &str) -> Vec<Self> {
         Vec::new()
     }
+    /// Gives what the file itself says of this type. It is kept when the file is registered, with the source `file`, in the
+    /// place of what the file said before. None: nothing.
+    fn from_file(_facts: &FileFacts) -> Option<Self> {
+        None
+    }
     /// Puts the element into `coreMetadata`. A type inside a shared parent does
     /// `core.child_named("ebucore:format").push(element)`.
     fn place(core: &mut Element, element: Element) {
@@ -100,6 +119,8 @@ pub struct DataType {
     pub(crate) load: fn(&EntryRow) -> Result<Value>,
     pub(crate) may_leave: fn(&Value) -> bool,
     pub(crate) always: fn(&str) -> Vec<Value>,
+    /// Gives what a file says of this type, when it is a value that can be kept.
+    pub(crate) from_file: fn(&FileFacts) -> Option<Value>,
     /// Puts a value into `coreMetadata`.
     pub(crate) write_xml: fn(&Value, &mut Element) -> Result<()>,
     /// Reads all the values of this type: each one, or why it cannot be kept.
@@ -129,6 +150,7 @@ impl DataType {
             load: |row| Ok(json!(Kind::load(row)?)),
             may_leave: |value| read::<Kind>(value).is_ok_and(|entry| entry.may_leave()),
             always: |asset| Kind::always(asset).iter().map(|entry| json!(entry)).collect(),
+            from_file: |facts| Kind::from_file(facts).filter(|entry| entry.check().is_ok()).map(|entry| json!(entry)),
             write_xml: |value, core| {
                 Kind::place(core, read::<Kind>(value)?.to_xml());
                 Ok(())

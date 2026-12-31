@@ -72,6 +72,8 @@ Special cases:
 
 - **Inside a shared parent element** (#178, #179 and #180 are all in `format`): write `place` with
   `core.child_named("ebucore:format").push(element)`, and `find` to look there. Name `format` in `ELEMENTS` of each.
+- **Read from the file** (#178): write `from_file`. Its value is kept when the file is registered, with the source `file`, in
+  the place of what the file said before. A header that does not say something leaves it absent.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
 - **A link to another value** (a publication and its rights): keep the identifier of EBUCore (`rightsID`) as text. A foreign
