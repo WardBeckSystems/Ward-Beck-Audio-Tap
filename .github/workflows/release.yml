@@ -124,7 +124,7 @@ jobs:
         # do not fail the build until those platforms have their own audio back ends.
         continue-on-error: ${{ runner.os != 'Linux' }}
         # macOS: tested for the arm64 target, so that its build below reuses what the tests compiled (Tap #56).
-        run: cargo test --release ${{ matrix.name == 'macos-universal' && '--target aarch64-apple-darwin' || '' }} 2>&1 | tee test-output.txt
+        run: cargo test --release --no-fail-fast ${{ matrix.name == 'macos-universal' && '--target aarch64-apple-darwin' || '' }} 2>&1 | tee test-output.txt
 
       - name: Build
         run: |

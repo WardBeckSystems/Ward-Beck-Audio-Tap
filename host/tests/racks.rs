@@ -616,11 +616,12 @@ fn is12_gives_the_same_devices_split_or_not() {
     let one = is12_objects(port, node);
     assert!(split.len() > 5000, "{} objects", split.len());
     // The copies of the bucket modules (M466.34 …) are declared when COMS and the faders make them, in an order that
-    // differs from start to start in both modes: their objects are compared without the handle.
+    // differs from start to start in both modes: their objects are compared without the handle. The same holds for the
+    // meters of the inputs (`inputs-…`): they are declared in the order in which the flows that a device reads appear.
     let names = |list: &std::collections::BTreeSet<String>| -> std::collections::BTreeSet<String> {
         list.iter()
             .map(|object| {
-                if object.starts_with("racks ") {
+                if object.starts_with("racks ") || object.contains(" inputs-") {
                     object.split(' ').enumerate().filter(|(word_index, _)| *word_index != 2).map(|(_, word)| word).collect::<Vec<_>>().join(" ")
                 } else {
                     object.clone()
