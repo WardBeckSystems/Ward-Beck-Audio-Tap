@@ -6,10 +6,13 @@
 #   apply.sh frame-rate-converter  (it keeps its own settings file: a restart is enough)
 #
 # The corrector's two values are kept in .env beside compose.yml, so a later `docker compose up` keeps them.
+# compose.gpu.yml (MOTION on a GPU (Graphics Processing Unit), XTM.WBSps.ca#388) counts when the installer put it here.
 # WBS_CONDITIONING_COMPOSE names other compose files (separated by ":"), for an install with its own additions.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-export COMPOSE_FILE="${WBS_CONDITIONING_COMPOSE:-$here/compose.yml}"
+compose_files="$here/compose.yml"
+[ ! -f "$here/compose.gpu.yml" ] || compose_files="$compose_files:$here/compose.gpu.yml"
+export COMPOSE_FILE="${WBS_CONDITIONING_COMPOSE:-$compose_files}"
 case "${1:-}" in
   color-corrector)
     case "${CC_SIMD:?}" in auto | avx512 | avx512vl | avx2 | scalar) ;; *) echo "CC_SIMD: $CC_SIMD is not known" >&2; exit 2 ;; esac

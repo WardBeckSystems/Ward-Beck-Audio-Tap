@@ -273,6 +273,101 @@ ran "  the rule for the MXL folder goes" "^sudo rm -f $TEMPORARY_FOLDER/tmpfiles
 run lin - --yes; : > "$CALLS"
 env -i HOME="$TEST_HOME" PATH="$STAND_IN_FOLDER" CALLS="$CALLS" TAP_TMPFILES="$TEMPORARY_FOLDER/tmpfiles" "$BASH_PROGRAM" "$ROOT/linux/uninstall.sh" --purge </dev/null >"$TEMPORARY_FOLDER/out" 2>&1
 ran "uninstall --purge: the volumes go too" "^docker compose .*compose.yml down --volumes$"
+echo "Linux: FRAME RATE MOTION on a GPU (Graphics Processing Unit), XTM.WBSps.ca#388"
+MOTION=$CONDITIONING/compose.gpu.yml
+IDENTIFIER_OLD=GPU-00000000-aaaa-0000-0000-000000000001; IDENTIFIER_TURING=GPU-00000000-bbbb-0000-0000-000000000002
+IDENTIFIER_NEW=GPU-00000000-cccc-0000-0000-000000000003
+# graphics <a line of nvidia-smi> …: the GPUs of this computer; no_graphics: no NVIDIA driver
+graphics() {
+  printf '%s\n' "$@" > "$TEMPORARY_FOLDER/graphics"
+  printf '#!%s\n[ "$1" = --query-gpu=compute_cap,uuid,name ] || exit 2\ncat "%s"\n' "$BASH_PROGRAM" "$TEMPORARY_FOLDER/graphics" > "$STAND_IN_FOLDER/nvidia-smi"; chmod +x "$STAND_IN_FOLDER/nvidia-smi"
+}
+no_graphics() { rm -f "$STAND_IN_FOLDER/nvidia-smi"; }
+toolkit() { stub nvidia-container-runtime-hook; }
+no_toolkit() { rm -f "$STAND_IN_FOLDER/nvidia-container-runtime-hook"; }
+refused() {  # refused <what> <reason>: --with motion stops before anything is changed
+  new_home; run lin - --yes --profile full --with motion
+  eq "$1: --with motion stops, nothing changed" "$EXIT_STATUS $(changed)" "2 0"
+  says "  it says why" "$2"
+  new_home; run lin "n\n" --profile full
+  eq "  no line" "$(line motion)" ""
+}
+toolkit; no_graphics
+refused "no NVIDIA driver" "nvidia-smi not found"
+not_offered() { grep -c "MOTION on the GPU is not offered" "$TEMPORARY_FOLDER/out"; }
+eq "  without --with motion not a word about it" "$(not_offered)" 0
+graphics "6.1, $IDENTIFIER_OLD, NVIDIA GeForce GTX 1060 6GB"
+refused "a GPU that is too old" "NVIDIA GeForce GTX 1060 6GB has 6.1"
+eq "  the list says why it is not offered" "$(not_offered)" 1
+graphics "7.0, $IDENTIFIER_OLD, Tesla V100"
+refused "7.0 is less than 7.5" "Tesla V100 has 7.0"
+graphics "[N/A], $IDENTIFIER_OLD, Some GPU"
+refused "no compute capability told" "Some GPU has [N/A]"
+graphics "8.6, 0;reboot, Some GPU"
+refused "an identifier of another form" "compute capability 7.5"
+graphics ""
+refused "no GPU" "nvidia-smi lists none"
+printf '#!%s\necho "NVIDIA-SMI has failed"; exit 9\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/nvidia-smi"
+refused "the driver does not run" "does not tell the compute capability"
+graphics "8.6, $IDENTIFIER_NEW, NVIDIA RTX A4000"; no_toolkit
+refused "no container toolkit" "NVIDIA Container Toolkit is not installed"
+toolkit
+new_home; run lin - --yes --profile local --with motion
+eq "no line conditioning: --with motion stops, nothing changed" "$EXIT_STATUS $(changed)" "2 0"
+says "  it says why" "it needs the line conditioning"
+
+new_home; run lin - --yes --profile full
+eq "a supported GPU, nobody chose: the line, not marked" "$EXIT_STATUS/$(mark motion)" "0/ "
+[ ! -e "$MOTION" ] && pass "  no GPU for the converter" || bad "a compose.gpu.yml nobody chose"
+ran "  the containers start with compose.yml alone" "conditioning/compose.yml up -d$"
+eq "  it is not in left_out" "$(json left_out)" ""
+new_home; run lin "n\n" --profile full; motion_line=$(line motion)
+new_home; run lin "$motion_line\n" --profile full
+eq "its number puts it in" "$EXIT_STATUS/$(grep -c "device_ids: \[\"$IDENTIFIER_NEW\"\]" "$MOTION")" "0/1"
+ran "  the containers start with both files" "^docker compose .*compose.yml -f .*compose.gpu.yml up -d$"
+says "  it names the GPU" "the converter has the GPU NVIDIA RTX A4000"
+run lin - --yes
+eq "an update keeps it" "$(mark motion)/$(grep -c "$IDENTIFIER_NEW" "$MOTION")" "x/1"
+: > "$CALLS"
+apply() { env -i PATH="$STAND_IN_FOLDER:/usr/bin:/bin" CALLS="$CALLS" "$@" sh "$CONDITIONING/apply.sh" frame-rate-converter >"$TEMPORARY_FOLDER/out" 2>&1; }
+printf '#!%s\ncase "$1 $2" in "compose version"|"info ") exit 0 ;; esac\necho "docker $* [$COMPOSE_FILE]" >> "$CALLS"\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/docker"
+apply
+ran "  APPLY reads both files" "restart frame-rate-converter \[$CONDITIONING/compose.yml:$MOTION\]$"
+: > "$CALLS"; apply WBS_CONDITIONING_COMPOSE=/own.yml
+ran "  APPLY with the user's own list: that list" "restart frame-rate-converter \[/own.yml\]$"
+run lin - --yes --without motion
+[ "$EXIT_STATUS" = 0 ] && [ ! -e "$MOTION" ] && pass "--without motion takes the GPU away" || bad "compose.gpu.yml stays"
+: > "$CALLS"; apply
+ran "  APPLY reads compose.yml alone" "restart frame-rate-converter \[$CONDITIONING/compose.yml\]$"
+graphics "6.1, $IDENTIFIER_OLD, NVIDIA GeForce GTX 1060 6GB" "7.5, $IDENTIFIER_TURING, NVIDIA GeForce RTX 2060" "12.0, $IDENTIFIER_NEW, NVIDIA GeForce RTX 5080"
+run lin - --yes --with motion
+eq "several GPUs: the first supported one" "$EXIT_STATUS/$(grep -c "device_ids: \[\"$IDENTIFIER_TURING\"\]" "$MOTION")" "0/1"
+graphics "12.0, $IDENTIFIER_NEW, NVIDIA GeForce RTX 5080"; run lin - --yes
+eq "another GPU, 12.0: an update takes it" "$(grep -c "$IDENTIFIER_NEW" "$MOTION")" 1
+# The merged files as Docker Compose reads them, where it is installed (it starts nothing and needs no Docker service)
+if docker compose version >/dev/null 2>&1; then
+  docker compose --project-directory "$CONDITIONING" -f "$CONDITIONING/compose.yml" -f "$MOTION" config --format json > "$TEMPORARY_FOLDER/out" 2>&1
+  eq "docker compose config: the converter alone gets the GPU" "$(python3 -I -c 'import json, sys
+services = json.load(open(sys.argv[1]))["services"]
+converter = services["frame-rate-converter"]
+print(converter["deploy"]["resources"]["reservations"]["devices"], converter["environment"], "deploy" in services["color-corrector"])' "$TEMPORARY_FOLDER/out" 2>&1)" \
+    "[{'capabilities': ['gpu', 'compute', 'utility'], 'driver': 'nvidia', 'device_ids': ['$IDENTIFIER_NEW']}] {'FRC_GPU': '0'} False"
+else echo "  --  docker compose config: not run (no Docker Compose here)"; fi
+no_toolkit; run lin - --yes
+eq "the toolkit is gone at an update: it goes on without the GPU" "$EXIT_STATUS/$([ -e "$MOTION" ] && echo there)" "0/"
+says "  it says why" "without the GPU it had, so MOTION blends: the NVIDIA Container Toolkit is not installed"
+toolkit
+# Docker refuses the graphics unit (an old driver, or no restart after the toolkit), then refuses everything
+printf '#!%s\ncase "$1 $2" in "compose version"|"info ") exit 0 ;; esac\necho "docker $*" >> "$CALLS"\ncase "$*" in *compose.gpu.yml*) exit 1 ;; esac\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/docker"
+run lin - --yes --with motion
+eq "Docker refuses the GPU: the install goes on, no GPU file" "$EXIT_STATUS/$(find "$CONDITIONING" -name "compose.gpu.yml*" | wc -l)" "0/0"
+ran "  the containers start without it" "conditioning/compose.yml up -d$"
+says "  it says so" "runs without one and blends"
+printf '#!%s\ncase "$1 $2" in "compose version"|"info ") exit 0 ;; esac\nexit 1\n' "$BASH_PROGRAM" > "$STAND_IN_FOLDER/docker"
+run lin - --yes --with motion
+eq "Docker starts nothing: the choice stays" "$EXIT_STATUS/$(find "$CONDITIONING" -name "compose.gpu.yml*")" "0/$MOTION"
+says "  the command to start them names both files" "-f $MOTION up -d)"
+no_graphics; no_toolkit
 # The menu of a terminal shows the short label only on the lines not under the cursor: it names the rights too
 ( . "$ROOT/linux/install-list.sh"; list_add bridge yes one; list_add conditioning yes two; list_draw 0 ) >"$TEMPORARY_FOLDER/out" 2>&1
 says "the menu's short line names the rights of root" "CONDITIONING in Docker (rights of root)"

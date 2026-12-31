@@ -84,6 +84,20 @@ write the domains folder as user 1000: for a user with another number they canno
 `--without conditioning` removes them and keeps their settings volumes (the installer prints the command that removes
 those); the uninstaller removes them too, and with `--purge` the volumes of containers that are still installed.
 
+**FRAME RATE MOTION on a GPU** (the list's line `motion`): off until you choose it (its number, or `--with motion`).
+Without it the converter gets no GPU and MOTION blends. With it, `conditioning/compose.gpu.yml` gives the converter one
+NVIDIA GPU. The line is there only with the line `conditioning` and when both of these are true:
+
+- `nvidia-smi --query-gpu=compute_cap --format=csv` shows 7.5 (Turing) or more. The converter has no code for an older
+  GPU (a GeForce GTX 10 series, for example) and stops at its first picture there. With several GPUs, the first one that
+  can do it is used, and the converter sees only that one.
+- The NVIDIA Container Toolkit is installed (the program `nvidia-container-runtime-hook`), and Docker was restarted after it.
+
+Otherwise the installer says why, and `--with motion` stops with exit 2 before anything is changed. If Docker cannot
+start the converter with the GPU (the image asks for an NVIDIA driver with CUDA 12.6 or newer, or driver 470, 535 or 550), the
+installer starts it without one and says so. An update keeps the choice, and looks at the GPU again; `--without motion`
+takes the GPU away. MOTION runs when `mode_effective` is `motion` at `http://localhost:8200/api/v1/status`.
+
 **TEST MODE** (off on a new install): the test transmitters (tones, Bit Spitter, batch, arpeggio, Shepard tones,
 DA outputs, wrapped streams) stay off the network until you light TEST MODE in the XTM's SETTINGS. It does not stop timecode and clock
 senders, but Discovery does not announce the clock, scoreboard and ANC (ancillary data) streams while it is off. See [docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).

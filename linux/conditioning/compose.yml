@@ -4,7 +4,8 @@
 #
 # MXL_DOMAIN_DIRECTORY is the folder of the MXL domains on this computer (a tmpfs, writable by user 1000).
 # The converter needs an NVIDIA GPU (Graphics Processing Unit) for MOTION; without one it blends. This file gives it
-# none, so it blends on every computer (XTM.WBSps.ca#388: version 1.0.0 stops on a GPU as old as a GeForce GTX 1060).
+# none. The installer's line "motion" adds compose.gpu.yml, which does, for a GPU the image has code for
+# (XTM.WBSps.ca#388: the converter stops on one as old as a GeForce GTX 1060; gpu.sh has the limit).
 # FRC_OUTPUT_RATE and FRC_DELAY_MS are not set here: a value in the environment cannot be changed from the console.
 services:
   color-corrector:
@@ -19,7 +20,7 @@ services:
       - ${MXL_DOMAIN_DIRECTORY:-/dev/shm/mxl}:/Volumes/mxl
       - color-corrector-state:/config
   frame-rate-converter:
-    image: ghcr.io/leeo86/mxl-frame-rate-converter:1.0.0
+    image: ghcr.io/leeo86/mxl-frame-rate-converter:1.2.0
     network_mode: host
     restart: unless-stopped
     volumes:

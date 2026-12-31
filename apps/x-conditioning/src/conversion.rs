@@ -81,7 +81,7 @@ pub fn plan(input: Format, output: Format) -> Vec<Step> {
     steps
 }
 
-/// Tells whether the mxl-frame-rate-converter 1.0.0 does the whole conversion on its own: 1920 x 1080 only, a
+/// Tells whether the mxl-frame-rate-converter 1.2.0 does the whole conversion on its own: 1920 x 1080 only, a
 /// progressive output, and an interlaced input at 50 or 59.94 fields a second (its README, "Inputs and output").
 pub fn frame_rate_converter_does(input: Format, output: Format) -> bool {
     let interlaced_rates = [PictureRate { numerator: 50, denominator: 1 }, PictureRate { numerator: 60_000, denominator: 1001 }];
