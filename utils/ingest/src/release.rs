@@ -53,6 +53,9 @@ impl Store {
         if let Some(there) = self.good_twin(&entry) {
             return Ok(there);
         }
+        // As late as possible: nothing is changed before the answer.
+        let guard = hooks.guard.as_ref().ok_or_else(|| Failure::Refused(format!("{file}: nobody can tell whether it is under a legal hold")))?;
+        guard.may_move(&record, &from).map_err(|reason| Failure::Refused(format!("{file}: it stays where it is: {reason}")))?;
         let reasons = std::mem::take(&mut record.reasons);
         record.overrides.push(Override { unix_seconds: now(), by: permission.by.clone(), why: permission.why.clone(), reasons });
         record.state = State::Imported;

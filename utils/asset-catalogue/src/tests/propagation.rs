@@ -241,7 +241,7 @@ fn a_correction_is_refused_when_anything_changed_since_its_preview() {
         ("a new descendant", &|| made_from(&store, OTHER_TAKE, TAKE)),
         ("a mark", &|| drop(store.set_inheritance(MIX, "titles", Some("main"), true, &operator()).unwrap())),
         ("a file that is written now", &|| store.set_file_profile(export.to_str().unwrap(), Some("all")).unwrap()),
-        ("a hold", &|| hold(&[SMALL_COPY])),
+        ("a hold", &|| drop(store.place_hold(SMALL_COPY, &declared("a claim")).unwrap())),
         ("a delivery", &|| drop(store.add(OTHER_TAKE, "publication_history", &json!({"event_id": "urn:example:1", "date": "2026-12-31", "channel": {"name": "Two"}}), &privileged("operator")).unwrap())),
     ];
     for (what, step) in steps {
@@ -258,8 +258,14 @@ fn a_correction_is_refused_when_anything_changed_since_its_preview() {
     assert_eq!(changing(&last), [EXPORT]);
     let mut stays = unchanged(&last);
     stays.sort_unstable();
-    assert_eq!(stays, [(EDIT, "local"), (MIX, "declared_local"), (SMALL_COPY, "held"), (OTHER_TAKE, "delivered")]);
-    hold(&[]);
+    assert_eq!(stays, [(EDIT, "held"), (MIX, "held"), (SMALL_COPY, "held"), (OTHER_TAKE, "delivered")], "a hold covers what the copy was made from");
+    let hold = store.active_holds().unwrap()[0]["hold"].as_str().unwrap().to_string();
+    store.lift_hold(&hold, &declared("settled"), |_| Ok(())).unwrap();
+    let after = propagate(&store, TAKE, "titles");
+    assert_eq!(changing(&after), [SMALL_COPY]);
+    let mut stays = unchanged(&after);
+    stays.sort_unstable();
+    assert_eq!(stays, [(EXPORT, "same"), (EDIT, "local"), (MIX, "declared_local"), (OTHER_TAKE, "delivered")]);
 }
 
 /// A failure at the last asset leaves the first one as it was.

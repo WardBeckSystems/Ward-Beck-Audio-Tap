@@ -245,6 +245,11 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?history=<uuid>` | Every change of a technical or a rights field, the newest first: `{history: [{record, uuid, entry_id, data_type, action, tiers: [{tier, field}], old, new, revision, changed_at, authority, caller, role, client, declared_name, source_kind, reason}]}`. `authority` is `privileged` or `program`. `1` in place of the UUID: of all assets. `&before=<record>`, `&limit=` (50, at most 1000) |
 | `/api/catalogue?propagate=<uuid>&data_type=<name>` | What a correction of this asset would change in everything that was made from it (WBSps.ca-Site-building-tools #162): `{plan, complete, needs, not_passed_on, count, files, changes: [{uuid, steps, through, role, revision, made_from, files, fields: [{kind, from, changes: [{action, entry_id, old, new}]}]}], unchanged_count, unchanged: [{uuid, steps, through, kind?, reason}]}`. `reason`: `local`, `declared_local`, `inherited_from_another`, `delivered`, `held`, `not_in_catalogue`, `same`. `&delivered=1`: also in what was delivered. `&offset=`, `&limit=` (100, at most 1000) are for both lists; `plan` and the counts are of all of it |
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
+| `/api/catalogue?lifecycle=<uuid>` | The state of an asset: `{uuid, state, may_become, history: [{number, from, state, why, by, at}], held, reason, holds: [{hold, asset, through}], hold_history}`. See [States and legal holds](#states-and-legal-holds) |
+| `/api/catalogue?purge=<offset>` | The purge candidates, the oldest first: `{count, candidates: [{uuid, since, by, why, held, reason, files}]}`. `&limit=` (50). It is only a list |
+| `/api/catalogue?holds=1` | `{active: [{hold, asset, why, by, at, covers, is_complete}], lost, ledger_unreadable, may_be_lifted, files: {assets, without_file, files: [{uuid, path, outcome, since, checked_at}], complete}}`. `files` has the held files that are not where they were |
+| `/api/catalogue?held=<uuid,…>` | May these be deleted, moved or replaced? `{answers: [{asset, may_go, reason}]}`. With one asset also `&source=<uuid>` and `&path=`. `unknown` in place of a UUID: the file does not say which asset it is |
+| `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
 
 | POST body | Does |
@@ -261,6 +266,10 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
 | `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
+| `{"action": "state", "uuid", "state", "by", "why"}` | Changes the state of an asset |
+| `{"action": "hold", "uuid" or "path", "by", "why"}` | Places a legal hold. A file is registered first. The answer has the UUID of the hold in `hold` |
+| `{"action": "lift", "hold", "by", "why"}` | Lifts a hold. Only a person named in `WBS_HOLD_LIFTED_BY` may ([DEPLOYMENT.md](DEPLOYMENT.md)) |
+| `{"action": "look_at_held"}` | Looks now whether the held files are there. The answer is that of `?holds=1` |
 
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
 answer is 409 when somebody else changed the asset since. 400: a wrong request. 404: no such asset, entry or file. 503: the
@@ -276,6 +285,44 @@ the file says now and the catalogue does not take.
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",
   "value": {"kind": "main", "texts": [{"language": "en", "text": "Winter concert"}, {"language": "fr-CA", "text": "Concert d’hiver"}]}}'
 ```
+
+#### States and legal holds
+
+WBSps.ca-Site-building-tools #153. A state is what a person declared, with who, when and why. `null`: nobody declared one.
+
+| State | Can become |
+|---|---|
+| `null` | every state |
+| `ingested` | `in_cut`, `approved`, `archived`, `purge_candidate` |
+| `in_cut` | `ingested`, `approved` |
+| `approved` | `in_cut`, `archived` |
+| `archived` | `ingested`, `purge_candidate` |
+| `purge_candidate` | `ingested`, `archived` |
+
+- **Nothing deletes a recording.** A purge candidate is a line in a list that a person reads.
+- **The state `archived` is not the role `archived`.** The role says that an asset is no export, and an export gets it for good. The
+  state can be left again. Nothing is written into the files of an asset that has one of the two.
+- **A legal hold is beside the state**, so when it is lifted the asset is in the state that it had. An asset can have more than one hold.
+- **A hold covers** what is needed for the asset (what it was made from, its parts) and what came of it (what was made from it, the whole
+  that it is a part of, its copies in other formats), over every step. It does not cover what is beside it. `through`
+  says which: `itself`, `made_from` (this asset came from the held one) or `needed_for`.
+- **While a hold covers an asset**, its values stay as they are: an edit, an import, an archiving and a correction from another asset
+  are refused with the hold in the reason, also as a privileged action. Its state can change, and a file of it that is new is
+  registered.
+- **While a hold covers a file**, the write-back does not replace it, IMPORT does not take it out of the quarantine, its proxies stay, it
+  cannot become a purge candidate, and no relation of it can be removed. When the holds cannot be read, the answer is no.
+- **A file in a folder of the user can always be deleted outside the Tap**: by a file manager, a script, another program, or with the disk
+  itself. No program can stop that. The Tap looks at the held files once in an hour, writes in its log and in the
+  asset ledger what is `missing`, `folder_absent` (or on a drive that is not connected), `replaced` or `unreadable`, and tells
+  it in `?holds=1`. For real protection keep a second copy where the user of the Tap cannot delete.
+- **`lost`**: holds that the asset ledger has and the database does not know. The database was then replaced or lost, and nothing may be
+  deleted until it is restored or each of these holds is lifted.
+- `by` is what somebody typed: the Tap has no users yet (#161). It is personal data and stays in the catalogue. The
+  asset ledger gets the change without the name and the reason.
+
+What a page needs: the state with a button for each of `may_become`; a sign on every asset with `held`, with its
+`reason`; a form with who and why for each change; the list of holds, with a warning when `files.files`, `files.without_file` or `lost` is not empty;
+the purge list, with the held ones marked and no button that deletes; and for the proxies the dry run before the button that expires.
 
 ### Find takes: `/api/catalogue/takes`, `/categories`, `/music`, `/alike`
 
@@ -509,7 +556,10 @@ Peak files, a waveform picture and a small Opus file of a finished recording ([u
 | `/api/proxies/peaks?uuid=` | GET | A peak file (audiowaveform `.dat`, version 2, 16 bits). `samples_per_point=` 256, 1024, 4096, 16384 or 65536; `from=` and `count=` in points. At most 8 MB: the header has the number of points. |
 | `/api/proxies/picture?uuid=` | GET | A PNG picture, 1200 pixels wide, a lane for each channel. |
 | `/api/proxies/listening?uuid=` | GET | An Ogg Opus file. `from=` and `seconds=` give a part, in whole seconds. |
-| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}` or `{"clear": true}`. |
+| `/api/proxies?expire=1` | GET | A dry run: `{dry_run, goes: [{uuid, bytes, unused_seconds, by}], bytes, stays: [{…, reason}]}`. `&days=` names what was not used for so long, `&bytes=` how much may stay; without both it is `WBS_PROXY_EXPIRE_DAYS`. |
+| `/api/proxies` | POST | `{"make": uuid, "path"?}`, `{"path"}`, `{"cancel": uuid}`, `{"clear": true}` or `{"expire": {"days"?, "bytes"?}}`. The last one deletes what the dry run names. |
+
+Under a legal hold, while it is read, or while it is made, a proxy stays: `stays` has the reason, also after `clear`.
 
 A `GET` asks for what is missing: 202 has the state while the work is not done. 404: no such recording. 409: the state
 with the reason.

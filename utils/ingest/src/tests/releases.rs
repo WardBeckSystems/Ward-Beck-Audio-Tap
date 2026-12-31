@@ -2,7 +2,7 @@
 //! The way out of the quarantine.
 
 use super::*;
-use crate::{Follower, Gate, Permission, State};
+use crate::{Follower, Gate, Guard, Permission, State};
 use std::sync::{Arc, Mutex};
 
 /// Rejects every file, and notes the state of each file that it is told of.
@@ -20,8 +20,18 @@ impl Follower for No {
     }
 }
 
+/// Knows of no hold, or of one on every file.
+struct Holds(bool);
+
+impl Guard for Holds {
+    fn may_move(&self, record: &Record, path: &Path) -> Result<(), String> {
+        assert!(path.is_file() && record.state == State::Quarantined, "the file as it is before the move");
+        if self.0 { Err("it is under a legal hold".into()) } else { Ok(()) }
+    }
+}
+
 fn hooks(no: &No) -> Hooks {
-    Hooks { gates: vec![Box::new(no.clone())], followers: vec![Box::new(no.clone())] }
+    Hooks { guard: Some(Box::new(Holds(false))), gates: vec![Box::new(no.clone())], followers: vec![Box::new(no.clone())] }
 }
 
 fn permission() -> Permission {
@@ -91,4 +101,24 @@ fn a_stop_during_a_release_leaves_one_file_with_its_record() {
     assert_eq!(store.record(&record.asset.uuid).as_ref(), Some(&*record));
     assert!(path.is_file() && store.count() == 1 && place.left_over().is_empty());
     assert!(matches!(release(&store, "a.wav", &hooks(&no)), Err(Failure::Refused(_))));
+}
+
+/// A file under a legal hold stays in the quarantine as it is, and so does every file when nobody can be asked.
+#[test]
+fn a_held_file_is_not_moved() {
+    let (place, no) = (Place::new(), No::default());
+    let store = place.store();
+    place.import_with(&store, &place.put("a.wav", &plain(1)), &hooks(&no)).unwrap();
+    let files = || {
+        let mut files: Vec<_> = std::fs::read_dir(place.store_folder().join("Quarantine")).unwrap().flatten().map(|entry| (entry.file_name(), std::fs::read(entry.path()).unwrap())).collect();
+        files.sort();
+        files
+    };
+    let before = files();
+    for (guard, reason) in [(Some(Box::new(Holds(true)) as Box<dyn Guard>), "under a legal hold"), (None, "nobody can tell")] {
+        let Err(Failure::Refused(why)) = release(&store, "a.wav", &Hooks { guard, ..hooks(&no) }) else { panic!("it was moved") };
+        assert!(why.contains(reason), "{why}");
+        assert_eq!(files(), before);
+    }
+    assert!(matches!(release(&store, "a.wav", &hooks(&no)).unwrap(), Outcome::Arrived(..)), "after the hold");
 }

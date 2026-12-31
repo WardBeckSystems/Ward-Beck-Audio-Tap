@@ -29,6 +29,11 @@
 //! GET  /api/catalogue?propagate=<uuid>&data_type=…  {plan, complete, needs, not_passed_on, count, files, changes, unchanged_count, unchanged}:
 //!                                        what a correction of this asset would change in everything made from it, and what stays and
 //!                                        why; &delivered=1: also in what was delivered; &limit= &offset=
+//! GET  /api/catalogue?lifecycle=<uuid> {state, may_become, history, held, reason, holds, hold_history}: who, when and why
+//! GET  /api/catalogue?purge=<offset>     {count, candidates: [{uuid, since, by, why, held, files}]}: a list for a person; &limit=
+//! GET  /api/catalogue?holds=1            {active, lost, may_be_lifted, files}: the legal holds, and the held files that are gone
+//! GET  /api/catalogue?held=<uuid,…>      {answers: [{asset, may_go, reason}]}: may a file be deleted, moved or replaced?
+//!                                        &source=<uuid>&path=; `unknown`: the file does not say which asset it is
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
 //!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
 //!                                        data types only, never rights
@@ -47,6 +52,10 @@
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
+//!                     {"action": "state",    uuid, state, by, why}       the next state of an asset
+//!                     {"action": "hold",     uuid | path, by, why}       a legal hold; everybody may place one
+//!                     {"action": "lift",     hold, by, why}              only who is named in WBS_HOLD_LIFTED_BY
+//!                     {"action": "look_at_held"}                        looks now whether the held files are there
 //! ```
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
@@ -55,6 +64,7 @@
 
 mod address;
 mod affected;
+mod holds;
 mod listener;
 mod plugin;
 mod queue;
@@ -68,9 +78,10 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use wbs_asset_catalogue::types::lifecycle::State;
 use wbs_asset_catalogue::types::people::Party;
 use wbs_asset_catalogue::types::DATA_TYPES;
-use wbs_asset_catalogue::{Authority, Correction, DataType, Edit, Error, Result, Search, Source, Store};
+use wbs_asset_catalogue::{Authority, Correction, DataType, Declaration, Edit, Error, Result, Search, Source, Store};
 use wbs_plugin::reply::query_value;
 
 /// The most seconds between a planned event and a publication that does not name it, when the request does not say it.
@@ -157,9 +168,27 @@ fn fields() -> Value {
     json!({"data_types": DATA_TYPES.iter().map(of_type).collect::<Vec<_>>()})
 }
 
+/// Answers the questions about the states and the holds. None: the query is another question.
+fn read_life(query: &str) -> Option<Result<Value>> {
+    let asked = |key: &str| query_value(query, key);
+    if let Some(assets) = asked("held") {
+        Some(holds::may_go(&assets, asked("source"), asked("path")))
+    } else if let Some(uuid) = asked("lifecycle") {
+        Some(store().and_then(|store| store.life(&uuid)))
+    } else if asked("purge").is_some() {
+        Some((|| store()?.purge_candidates(number(query, "purge", 0)? as usize, number(query, "limit", 50)? as usize))())
+    } else if asked("holds").is_some() {
+        Some(holds::holds())
+    } else {
+        None
+    }
+}
+
 /// Answers GET /api/catalogue.
 fn read(query: &str) -> Result<Value> {
-    if let Some(uuid) = query_value(query, "uuid") {
+    if let Some(answer) = read_life(query) {
+        answer
+    } else if let Some(uuid) = query_value(query, "uuid") {
         store()?.asset(&uuid)
     } else if let Some(uuid) = query_value(query, "lineage") {
         store()?.lineage(&uuid)
@@ -236,6 +265,10 @@ enum Request {
     Retry { path: String },
     /// A `Value`, so that a request that forgot the provider does not remove it.
     Provider { provider: Value },
+    State { uuid: String, state: State, by: String, why: String },
+    Hold { uuid: Option<String>, path: Option<PathBuf>, by: String, why: String },
+    Lift { hold: String, by: String, why: String },
+    LookAtHeld {},
 }
 
 /// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
@@ -250,6 +283,15 @@ fn register(store: &Store, path: Option<&Path>, uuid: Option<&str>) -> Result<Va
         (Some(path), None) => store.register_file(path),
         (None, Some(uuid)) => store.register_asset(uuid),
         _ => Err(Error::Refused("register has a path or a uuid".into())),
+    }
+}
+
+/// Gives the UUID of an asset that is there, or of the file at `path`, which is registered first.
+fn register_known(store: &Store, uuid: Option<&str>, path: Option<&Path>) -> Result<String> {
+    match (uuid, path) {
+        (Some(uuid), None) => Ok(uuid.to_string()),
+        (None, Some(path)) => Ok(store.register_file(path)?["uuid"].as_str().unwrap_or_default().to_string()),
+        _ => Err(Error::Refused("hold has a uuid or a path".into())),
     }
 }
 
@@ -281,6 +323,10 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         Request::FileProfile { path, profile } => store.set_file_profile(&path, profile.as_deref()).map(nothing),
         Request::Retry { path } => store.retry_write_back(&path).map(nothing),
         Request::Provider { provider } => set_provider(&store, provider).map(nothing),
+        Request::State { uuid, state, by, why } => holds::set_state(&store, &uuid, state, &Declaration { by, why }),
+        Request::Hold { uuid, path, by, why } => holds::place(&store, uuid.as_deref(), path, &Declaration { by, why }),
+        Request::Lift { hold, by, why } => holds::lift(&store, &hold, &Declaration { by, why }),
+        Request::LookAtHeld {} => holds::look(&store).and_then(|()| holds::holds()),
     }?;
     // The UUID and not the values: names and rights do not belong in the log.
     wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));
@@ -289,4 +335,4 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

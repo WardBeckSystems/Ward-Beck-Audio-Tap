@@ -2,7 +2,8 @@
 //! One asset with a value of every data type: its document out, and back into another asset. Each type has its own round
 //! trip in types/; here is what one type does to another.
 
-use super::{check_schema, privileged, values_of, Folder, EXPORT, TAKE};
+use crate::holds::HISTORIES;
+use super::{check_schema, declared, privileged, values_of, Folder, EXPORT, TAKE};
 use crate::types::DATA_TYPES;
 use crate::Store;
 use serde_json::{json, Value};
@@ -58,6 +59,8 @@ fn values() -> Vec<(&'static str, Value)> {
         ("ratings", json!({"kind": "score", "values": [{"text": "4"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": person("Named", true)})),
         ("ratings", json!({"kind": "score", "values": [{"text": "1"}], "scale": {"minimum": "1", "maximum": "5"}, "provider": person("Hidden", false)})),
         ("ratings", json!({"kind": "audience", "values": [{"text": "14A"}], "system": "Example Film System"})),
+        ("lifecycle", json!({"number": 1, "state": "approved", "why": "Hidden"})),
+        ("holds", json!({"hold": "019b7212-0000-7000-8000-000000000043", "event": "placed", "why": "Hidden"})),
         ("music", json!({"tempo": 120.0, "key": {"tonic": "Bb", "mode": "major"}, "note": "Hidden"})),
     ]
 }
@@ -75,7 +78,7 @@ fn rights_as_they_come_back(mut value: Value) -> Option<Value> {
 
 /// Gives a value as it comes back: nobody has agreed, and a person who had not is gone. None: all of it stays.
 fn as_it_comes_back(data_type: &str, mut value: Value) -> Option<Value> {
-    if data_type == "music" {
+    if ["lifecycle", "holds", "music"].contains(&data_type) {
         return None;
     }
     if data_type == "rights" {
@@ -108,14 +111,19 @@ fn a_document_with_every_data_type_comes_back_whole() {
     for data_type in DATA_TYPES {
         assert!(values().iter().any(|(name, _)| *name == data_type.name), "{} has no value here: add one", data_type.name);
     }
-    for (data_type, value) in values() {
-        store.add(TAKE, data_type, &value, &privileged("operator")).unwrap();
+    // The hold comes last: it closes everything else.
+    let (holds, others): (Vec<_>, Vec<_>) = values().into_iter().partition(|(name, _)| *name == "holds");
+    for (data_type, value) in others.into_iter().chain(holds) {
+        let edit = if HISTORIES.contains(&data_type) { crate::Edit::by_system(crate::Source::of("operator")) } else { privileged("operator") };
+        store.add(TAKE, data_type, &value, &edit).unwrap();
     }
     let document = store.ebucore(TAKE).unwrap();
     check_schema(&folder, &document);
     assert!(document.contains("Named") && !document.contains("Hidden"), "{document}");
     let linked = store.ebucore_linked_data(TAKE).unwrap();
     assert!(linked.contains("Named") && !linked.contains("Hidden"), "{linked}");
+    // TAKE gets the document back too, further down, and nothing is written to it while it is held.
+    store.lift_hold("019b7212-0000-7000-8000-000000000043", &declared("settled"), |_| Ok(())).unwrap();
     let (added, not_read) = import(&store, EXPORT, &document);
     let asset = store.asset(EXPORT).unwrap();
     for data_type in DATA_TYPES {
@@ -129,7 +137,7 @@ fn a_document_with_every_data_type_comes_back_whole() {
     }
     // Everything that left, and the UUID of the first asset as an identifier of the second one.
     let left = values().into_iter().filter_map(|(name, value)| as_it_comes_back(name, value)).count();
-    assert_eq!((left, added, not_read), (values().len() - 5, left + 1, vec![]));
+    assert_eq!((left, added, not_read), (values().len() - 7, left + 1, vec![]));
     // The document of an asset adds nothing to it and changes nothing in it: each value is known.
     let before = store.asset(TAKE).unwrap();
     assert_eq!(import(&store, TAKE, &document), (0, vec![]));

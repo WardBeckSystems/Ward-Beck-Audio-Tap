@@ -314,6 +314,7 @@ impl Store {
             let value = (data_type.check)(value)?;
             let tiers = check_tiers(data_type, Some(&old), Some(&value), edit)?;
             let origin = inheritance::origin_of(transaction, entry)?;
+            crate::holds::check_removal(transaction, &uuid, data_type, entry)?;
             // The rows of the entry in every table go with it.
             transaction.execute("DELETE FROM entry WHERE entry_id = ?1", [entry])?;
             if has(transaction, &uuid, data_type, &value)? {
@@ -334,6 +335,7 @@ impl Store {
         self.write(|transaction| {
             let (data_type, _) = entry_of(transaction, &uuid, entry)?;
             check_edit(transaction, &uuid, data_type, edit)?;
+            crate::holds::check_removal(transaction, &uuid, data_type, entry)?;
             remove_entry(transaction, &uuid, data_type, entry, edit)?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)
@@ -354,14 +356,14 @@ fn entry_of(transaction: &Transaction, uuid: &str, entry: i64) -> Result<(&'stat
     Ok((data_type_of(&name)?, position))
 }
 
-/// The one place where a hold can refuse a write (the legal hold of WardBeckSystems/WBSps.ca-Site-building-tools#153): return
-/// `Error::Refused` with the reason. Everything that writes to an asset asks it: the edits, an import, the facts of a file
-/// that is registered again, an archiving, a correction from another asset, and the write-back just before it replaces a file.
-/// There is no hold yet.
-pub(crate) fn check_hold(_connection: &Connection, _uuid: &str) -> Result<()> {
-    #[cfg(test)]
-    crate::tests::check_hold_of_the_test(_uuid)?;
-    Ok(())
+/// The one place where a legal hold (WardBeckSystems/WBSps.ca-Site-building-tools#153, holds.rs) refuses a write. Everything that
+/// writes to an asset asks it: the edits, an import, other facts of a file that is registered again, an archiving, a correction
+/// from another asset, and the write-back just before it replaces a file.
+///
+/// Two things do not ask. The states and the holds themselves: else no hold could be lifted. And what a file says of itself the
+/// first time that it is registered: it changes nothing that is there, and a new export of a held recording must be known.
+pub(crate) fn check_hold(connection: &Connection, uuid: &str) -> Result<()> {
+    crate::holds::covering(connection, uuid, &[])?.check(uuid)
 }
 
 /// Checks that the edit may change each tier in which the two values differ. Gives these tiers, each with a field of it.
@@ -376,8 +378,20 @@ pub(crate) fn check_tiers(data_type: &DataType, old: Option<&Value>, new: Option
 /// Checks that the edit may change something of this data type, and that it was made on the newest state of the asset. The
 /// fields of the value have their own check, `check_tiers`.
 pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &DataType, edit: &Edit) -> Result<()> {
+    if !crate::holds::HISTORIES.contains(&data_type.name) {
+        role_of(transaction, uuid)?;
+        check_hold(transaction, uuid)?;
+    }
+    check_edit_of_held(transaction, uuid, data_type, edit)
+}
+
+/// `check_edit` without the question for a hold.
+fn check_edit_of_held(transaction: &Transaction, uuid: &str, data_type: &DataType, edit: &Edit) -> Result<()> {
     role_of(transaction, uuid)?;
-    check_hold(transaction, uuid)?;
+    // A privileged action is not enough: who may lift a hold is asked elsewhere, and the asset ledger must have a note of it.
+    if crate::holds::HISTORIES.contains(&data_type.name) && !matches!(edit.authority, Authority::System) {
+        return refused(format!("{}: only its own actions write this part of the rights tier", data_type.name));
+    }
     if !data_type.every_field().iter().any(|(_, tier)| edit.authority.may_edit(*tier)) {
         return refused(format!("{}: the {} tier cannot be edited here", data_type.name, data_type.tier.name()));
     }
@@ -427,7 +441,9 @@ pub(crate) fn replace(transaction: &Transaction, uuid: &str, data_type: &DataTyp
     if matches!(&before[..], [kept] if kept.value == value) {
         return Ok(false);
     }
-    check_hold(transaction, uuid)?;
+    if !before.is_empty() || edit.source.kind != "file" {
+        check_hold(transaction, uuid)?;
+    }
     let old = before.first().map(|kept| &kept.value);
     let tiers = check_tiers(data_type, old, Some(&value), edit)?;
     for kept in &before {
@@ -478,7 +494,7 @@ fn add_from_source(transaction: &Transaction, uuid: &str, source: &str, not_kept
     let mut added = false;
     for data_type in DATA_TYPES {
         for value in (data_type.from_source)(source) {
-            match check_edit(transaction, uuid, data_type, &edit).and_then(|()| add(transaction, uuid, data_type, &value, &edit)) {
+            match check_edit_of_held(transaction, uuid, data_type, &edit).and_then(|()| add(transaction, uuid, data_type, &value, &edit)) {
                 Ok(new) => added |= new,
                 Err(Error::Refused(reason)) => not_kept.push(reason),
                 Err(error) => return Err(error),

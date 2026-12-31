@@ -5,7 +5,8 @@
 //! proxy, which takes much longer. Each time the checksum of the audio is counted and compared with the one that the
 //! recorder stored: what was made of other audio is thrown away. A job can be cancelled between two blocks.
 
-use crate::cache::{self, checksum_text, is_apart, peaks_name, Cache, Key, PartWriter, Record};
+use crate::cache::{self, checksum_text, is_apart, peaks_name, Cache, Key, PartWriter, Record, Room};
+use crate::expiry::{may_go, Guard};
 use crate::listening::{not_possible, ListeningMaker};
 use crate::peaks::{file_size, PeakMaker, LEVELS};
 use crate::picture::{self, PictureMaker};
@@ -14,6 +15,7 @@ use crate::Settings;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use uuid::Uuid;
 
 /// About how many bytes of audio are read at a time.
 const BLOCK_SIZE: usize = 1 << 20;
@@ -80,6 +82,9 @@ pub struct Job<'job> {
     pub cache: &'job Cache,
     pub settings: &'job Settings,
     pub progress: &'job Progress,
+    pub guard: &'job Guard,
+    /// Tells if somebody reads the proxies of a recording now.
+    pub is_read: &'job dyn Fn(Uuid) -> bool,
 }
 
 impl Job<'_> {
@@ -91,6 +96,10 @@ impl Job<'_> {
         if !is_apart(&self.cache.folder, path) {
             return Err(Trouble::Cache("the cache folder is beside the recording or around it: choose another folder".into()));
         }
+        // Before anything is made: a job that fails afterwards throws away all that has no record.
+        if self.still_good(&source, &key).is_none() {
+            self.check_replaced(&key, self.cache.has_anything(&key))?;
+        }
         self.cache.make_folder(&key).map_err(Trouble::Cache)?;
         let result = self.make(&source, &key);
         if result.is_err() {
@@ -99,8 +108,13 @@ impl Job<'_> {
         result.map(|()| key)
     }
 
+    /// Gives the record of what the cache has, when it is of the source as it is now.
+    fn still_good(&self, source: &Source, key: &Key) -> Option<Record> {
+        self.cache.record(key).filter(|record| record.is_of(source) && record.parts.contains_key(cache::PICTURE))
+    }
+
     fn make(&self, source: &Source, key: &Key) -> Result<(), Trouble> {
-        let have = self.cache.record(key).filter(|record| record.is_of(source) && record.parts.contains_key(cache::PICTURE));
+        let have = self.still_good(source, key);
         let no_listening = not_possible(&source.format);
         let reads = u64::from(have.is_none()) + u64::from(no_listening.is_none());
         self.progress.total.store(reads * source.frames() * source.format.frame_size() as u64, Ordering::Relaxed);
@@ -125,16 +139,30 @@ impl Job<'_> {
             }
         };
         if no_listening.is_none() && (!record.parts.contains_key(cache::LISTENING) || record.bit_rate != self.settings.bit_rate) {
+            self.check_replaced(key, self.cache.has(key, cache::LISTENING))?;
             self.make_listening(source, key, &mut record)?;
             self.cache.save_record(key, &record).map_err(not_written)?;
         }
         Ok(())
     }
 
+    /// Checks that what is there may be replaced. Nothing there: nobody is asked.
+    fn check_replaced(&self, key: &Key, is_there: bool) -> Result<(), Trouble> {
+        if !is_there {
+            return Ok(());
+        }
+        may_go(self.guard, key.identifier).map_err(|reason| Trouble::Cache(format!("the older proxies are not replaced: {reason}")))
+    }
+
     /// Checks that `needed` bytes fit below the size limit and leave the free space of the disk that is kept.
     fn make_room(&self, key: &Key, needed: u64) -> Result<(), Trouble> {
-        if !self.cache.make_room(key, needed, self.settings.size_limit) {
-            return Err(Trouble::Cache("the proxies of this recording are larger than the size limit of the cache".into()));
+        // Another recording can only be in work before or after this job: there is one thread.
+        let may_go = |other: &Key| self.settings.expire_days.is_some() && !(self.is_read)(other.identifier) && may_go(self.guard, other.identifier).is_ok();
+        match self.cache.make_room(key, needed, self.settings.size_limit, may_go) {
+            Room::Made => {}
+            Room::Never => return Err(Trouble::Cache("the proxies of this recording are larger than the size limit of the cache".into())),
+            Room::Full if self.settings.expire_days.is_none() => return Err(Trouble::Cache("the cache is full, and nothing is deleted by itself: set WBS_PROXY_EXPIRE_DAYS, or let the old ones expire".into())),
+            Room::Full => return Err(Trouble::Cache("the cache is full, and the rest of it is in use or under a legal hold".into())),
         }
         match cache::free_space(&self.cache.folder) {
             Some(free) if free < needed.saturating_add(self.settings.free_space) => Err(Trouble::Cache("the disk of the cache is almost full".into())),

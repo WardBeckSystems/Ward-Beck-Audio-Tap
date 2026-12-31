@@ -276,20 +276,59 @@ fn a_held_asset_is_not_written_to_by_any_way_in() {
     let before = store.add(EXPORT, "titles", &main_title("en", "Kept"), &operator()).unwrap();
     let document = store.ebucore(EXPORT).unwrap().replace("Kept", "New");
     let bytes = std::fs::read(&export).unwrap();
-    hold(&[EXPORT]);
+    // The hold is on the recording that it was made from.
+    store.register_asset(TAKE).unwrap();
+    let hold = store.place_hold(TAKE, &declared("a claim")).unwrap();
     let entry = entry_of(&before, "titles");
-    let is_held = |result: crate::Result<Value>| assert!(matches!(&result, Err(Error::Refused(reason)) if reason.ends_with("is held")), "{result:?}");
+    let is_held = |result: crate::Result<Value>| assert!(matches!(&result, Err(Error::Refused(reason)) if reason.contains(&hold)), "{result:?}");
     is_held(store.add(EXPORT, "titles", &main_title("fr", "Autre"), &operator()));
     is_held(store.add(EXPORT, "rights", &json!({"rights_id": RIGHTS}), &privileged("operator")));
     is_held(store.change(EXPORT, entry, &main_title("fr", "Autre"), &operator()));
     is_held(store.remove(EXPORT, entry, &operator()));
     is_held(store.archive(EXPORT));
+    is_held(store.set_inheritance(EXPORT, "titles", Some("main"), true, &operator()));
     let (imported, _) = store.import_ebucore(EXPORT, &document, &operator()).unwrap();
-    assert_eq!(imported.added, 0);
+    assert!(imported.added == 0 && imported.not_read.iter().any(|reason| reason.contains(&hold)), "{imported:?}");
     let outcome = store.run_write_back().unwrap().unwrap();
-    assert!(outcome.state == "refused" && outcome.message.unwrap().ends_with("is held"));
+    assert!(outcome.state == "refused" && outcome.message.unwrap().contains(&hold));
     assert_eq!(std::fs::read(&export).unwrap(), bytes);
-    hold(&[]);
     let after = store.asset(EXPORT).unwrap();
     assert_eq!((&after["entries"], &after["revision"]), (&before["entries"], &before["revision"]));
+    // What was edited just before the hold goes into the file as soon as it is lifted.
+    store.lift_hold(&hold, &declared("settled"), |_| Ok(())).unwrap();
+    assert_eq!(store.run_write_back().unwrap().unwrap().state, "done");
+    assert_ne!(std::fs::read(&export).unwrap(), bytes);
+    store.change(EXPORT, entry, &main_title("fr", "Autre"), &operator()).unwrap();
+}
+
+/// The states go on under a hold, and a hold can be lifted: only by their own actions, also for who may do everything else.
+#[test]
+fn a_privileged_action_writes_no_hold_and_no_state() {
+    let folder = Folder::new("tiers-hold-privileged");
+    let store = folder.store();
+    store.register_asset(TAKE).unwrap();
+    let hold = store.place_hold(TAKE, &declared("a claim")).unwrap();
+    for (data_type, value) in [("holds", json!({"hold": hold, "event": "lifted", "why": "x"})), ("lifecycle", json!({"number": 1, "state": "archived", "why": "x"}))] {
+        let result = store.add(TAKE, data_type, &value, &privileged("operator"));
+        assert!(matches!(&result, Err(Error::Refused(reason)) if reason.contains("only its own actions")), "{result:?}");
+    }
+    assert!(store.covering(TAKE).unwrap().is_held());
+    store.set_state(TAKE, crate::types::lifecycle::State::Approved, &declared("for the show")).unwrap();
+    store.lift_hold(&hold, &declared("settled"), |_| Ok(())).unwrap();
+}
+
+/// A new export of a held recording is held from its first moment, and the catalogue still gets to know what it is.
+#[test]
+fn a_new_export_of_a_held_recording_is_registered_with_its_facts() {
+    let folder = Folder::new("tiers-hold-new");
+    let store = folder.store();
+    store.register_asset(TAKE).unwrap();
+    store.place_hold(TAKE, &declared("a claim")).unwrap();
+    let export = folder.0.join("export.wav");
+    write_wave(&export, EXPORT, Some("export"), AUDIO, &[]);
+    let asset = store.register_file(&export).unwrap();
+    assert_eq!(asset["not_kept"], Value::Null, "{asset}");
+    assert_eq!((values_of(&asset, "formats").len(), values_of(&asset, "relations").len()), (1, 1));
+    assert!(store.covering(EXPORT).unwrap().is_held());
+    assert_eq!(store.register_file(&export).unwrap()["revision"], asset["revision"]);
 }

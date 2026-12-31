@@ -112,15 +112,7 @@ pub(crate) fn privileged(kind: &str) -> Edit {
     Edit { source: crate::Source::of(kind), authority: crate::Authority::Privileged(privilege), revision: None }
 }
 
-thread_local! {
-    static HELD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Puts a hold on these assets, in this thread. Why: the hold itself is of another issue, and every write must ask for it.
-pub(crate) fn hold(assets: &[&str]) {
-    HELD.set(assets.iter().map(ToString::to_string).collect());
-}
-
-pub(crate) fn check_hold_of_the_test(uuid: &str) -> crate::Result<()> {
-    if HELD.with_borrow(|held| held.iter().any(|asset| asset == uuid)) { crate::error::refused(format!("{uuid} is held")) } else { Ok(()) }
+/// Says who asks for a hold or another state, and why.
+pub(crate) fn declared(why: &str) -> crate::Declaration {
+    crate::Declaration { by: "A. Person".into(), why: why.into() }
 }

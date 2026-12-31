@@ -97,8 +97,8 @@ fn the_names_of_the_data_types_are_their_own() {
     names.dedup();
     assert_eq!(names.len(), DATA_TYPES.len());
     assert!(!["core", "exchange", "history", "inheritance"].iter().any(|name| names.contains(name)), "these are the names of other migrations");
-    // EBUCore has no element for a tempo or a key: that type goes into no document.
-    assert!(DATA_TYPES.iter().all(|data_type| !data_type.migrations.is_empty() && (!data_type.elements.is_empty() || data_type.name == "music")));
+    // The states and holds of an asset (#153) go into no document, and EBUCore has no element for a tempo or a key.
+    assert!(DATA_TYPES.iter().all(|data_type| !data_type.migrations.is_empty() && (!data_type.elements.is_empty() || ["lifecycle", "holds", "music"].contains(&data_type.name))));
 }
 
 // ── migrations ───────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -53,5 +53,8 @@ These read audio files, or change audio only in memory, and write no audio file:
   `GET /api/sprockets/asset?uuid=…&check=1` finds changed audio in one recording, and the scrubber
   ([utils/asset-ledger](../utils/asset-ledger/README.md), #154) in all of them. It only reads.
 
+Before a file of a recording that is there already is deleted, moved or replaced, the asset catalogue is asked for a legal hold
+(WBSps.ca-Site-building-tools #153, `utils/hold-gate`). The test of that crate lists every source file that deletes or renames.
+
 When you add a writer of audio files, make a new file, name the source by its UUID (Universally Unique Identifier), and
 add a line here.

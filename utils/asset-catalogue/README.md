@@ -104,7 +104,7 @@ All of it is done, or nothing.
   which is the only sign that the catalogue has.
 - **An archived file is never written.** The catalogue has the corrected values of an archived asset all the same. The write-back
   queue writes the exports with an export profile, as after every edit.
-- A held asset stays as it is: `check_hold` in store.rs is the one function that says so.
+- An asset under a legal hold stays as it is: `check_hold` in store.rs is the one function that says so.
 - At most 200 000 descendants. When there are more it does nothing. 20 000 took 1 second to preview and 5 seconds to do on a desktop
   computer (release build). While it writes, the other requests to the catalogue wait, and
   another program that edits it gets "busy" after 5 seconds.
@@ -129,6 +129,23 @@ lineage graph (`src/lineage.rs`):
 - **What a bad source affects** (`src/affected.rs`): everything that has its audio in it, over every step: what was made from
   it, copies in other formats, and the whole that it is a part of. A walk goes to each asset once, so it ends in a loop
   too, and to 200000 assets at most. `apps/catalogue` joins it with the quarantine of IMPORT and the last check of the ledger.
+
+## States and legal holds
+
+[HTTP-API.md](../../docs/HTTP-API.md#states-and-legal-holds) has the rules. Here is how they are kept:
+
+- **Two data types**, `lifecycle` and `holds`, whose values are the history: who is the source of the entry, when is its time, why
+  is in the value. They are not in EBUCore, go into no document, and come from none. The database refuses to delete or change
+  them (triggers), and `check_beside` checks each change, so that no other way of adding a value goes around the rules.
+- **The question before a deletion** is `Store::why_held` (`src/holds.rs`). Another part of the Tap asks it with the crate
+  [`wbs-hold-gate`](../hold-gate/src/lib.rs), which takes no answer as a no. Its test `every_path.rs` lists every source file that
+  deletes or renames, and fails when there is a new one.
+- **A write to a held asset** is refused by `check_hold` in `src/store.rs`: an edit, an import, an archiving, a correction from another
+  asset, the write-back. Two things do not ask: the states and the holds themselves, and what a file says of itself the first time
+  that it is registered. Only their own calls write a state or a hold: a privileged action (#161) cannot lift one.
+- **The write-back** asks in the transaction of the rename: no hold can come between. For another process a hold that is
+  placed in the moment between the answer and the deletion comes too late.
+- **Virtual clips are not followed**: the catalogue does not have them. Place the hold on the recordings that they point into.
 
 ## Positions and people
 
@@ -187,6 +204,8 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/take_search.rs`, `sound_categories.rs` | The search for takes, and the picker of sound categories |
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
+| `src/lifecycle.rs`, `src/holds.rs` | The states, the purge list, the legal holds and what they cover |
+| `src/held_files.rs` | Are the files of the held assets still there |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |

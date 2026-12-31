@@ -5074,9 +5074,12 @@ version = "26.12.30"
 dependencies = [
  "serde",
  "serde_json",
+ "uuid",
  "wbs-asset-address",
  "wbs-asset-catalogue",
+ "wbs-asset-ledger",
  "wbs-common",
+ "wbs-hold-gate",
  "wbs-log",
  "wbs-music-analysis",
  "wbs-plugin",
@@ -5462,6 +5465,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wbs-hold-gate"
+version = "26.12.30"
+dependencies = [
+ "serde_json",
+ "wbs-plugin",
+]
+
+[[package]]
 name = "wbs-import"
 version = "26.12.30"
 dependencies = [
@@ -5470,6 +5481,7 @@ dependencies = [
  "uuid",
  "wbs-asset-checks",
  "wbs-common",
+ "wbs-hold-gate",
  "wbs-ingest",
  "wbs-log",
  "wbs-plugin",
@@ -6117,6 +6129,9 @@ dependencies = [
  "serde_json",
  "uuid",
  "wbs-audio-proxies",
+ "wbs-common",
+ "wbs-hold-gate",
+ "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
 ]

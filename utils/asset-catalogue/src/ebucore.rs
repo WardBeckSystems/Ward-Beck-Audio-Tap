@@ -142,7 +142,10 @@ impl Store {
                 }
                 match check_edit(transaction, &uuid, data_type, edit) {
                     Err(Error::Refused(reason)) => {
-                        imported.not_read.push(reason);
+                        // A hold has the same reason for each data type.
+                        if !imported.not_read.contains(&reason) {
+                            imported.not_read.push(reason);
+                        }
                         continue;
                     }
                     result => result?,
