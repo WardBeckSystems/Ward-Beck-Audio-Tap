@@ -223,6 +223,8 @@ fn log_adapter_warnings(mode: &racks::Mode) {
 ///
 /// Why: this is the binary's entry point.
 fn main() {
+    // Before the first line of the log: a test never runs this function (wbs_log::test_folder).
+    wbs_log::declare_no_test();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let has = |names: &[&str]| arguments.iter().any(|argument| names.contains(&argument.as_str()));
 

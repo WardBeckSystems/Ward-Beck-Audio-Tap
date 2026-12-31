@@ -63,6 +63,8 @@ const STEP: u64 = SAMPLE_RATE as u64 / 1000;
 
 #[test]
 fn a_warm_pass_allocates_nothing() {
+    // The rings of a test are in a folder of its own (wbs_log::test_folder), not in one that two programs share.
+    std::env::remove_var("WBS_SHM_BASE");
     let mxl_engine = engine();
     assert!(std::path::Path::new(&mxl_engine.shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
     let source = |flow_id: &str| {
