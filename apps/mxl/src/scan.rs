@@ -325,10 +325,8 @@ impl MxlEngine {
             quantum: header_word_at(0x30).clamp(1, 48000),
             buffer_length: header_word_at(0x8C),
             folder: flow_folder,
-        };
-        if flow.buffer_length == 0 {
-            return None;
         }
+        .usable()?;
         self.inner.external_flows.lock().unwrap().insert(flow_id.to_string(), (util::now_seconds(), flow.clone()));
         Some(flow)
     }
