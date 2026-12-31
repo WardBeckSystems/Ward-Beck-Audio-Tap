@@ -1,0 +1,16 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+[package]
+name = "wbs-audio-definition-model"
+description = "The Audio Definition Model (ITU-R BS.2076) in Broadcast WAVE and BW64 files (ITU-R BS.2088): the axml and chna chunks read and written, beds and objects described, and a new linked file made from a recording"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# the XML (Extensible Markup Language) tokens; no other dependency but memchr
+quick-xml = "0.43"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
