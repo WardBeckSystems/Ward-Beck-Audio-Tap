@@ -104,6 +104,10 @@ mod tests {
         assert_eq!(part("faders", "faders/1/comp", false), Some("eq"));
         assert_eq!(part("faders", "faders/group/1/level", false), Some("buses"));
         assert_eq!(part("faders", "faders/aux/1/on", true), Some("buses"));
+        // The rule of an auxiliary master for its sends before the fader (XTM #433): an option list, with the bus masters.
+        let rule = Parameter::options("faders", "faders/aux/3/pre_rule", "M479 AUX 3 · PRE RULE", &["channel_on", "cut_when_closed", "cut_when_open"]).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#);
+        assert_eq!(part_of(&rule), Some("buses"));
+        assert!(!fades(&rule), "a rule changes at once");
         assert_eq!(part("matrix", "matrix/1/2/on", true), Some("routes"));
         assert_eq!(part("matrix", "matrix/1/2/level", false), Some("faders"));
         assert_eq!(part("headphones", "headphones/level", false), Some("monitor"));
