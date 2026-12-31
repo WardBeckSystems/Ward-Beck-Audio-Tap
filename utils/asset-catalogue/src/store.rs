@@ -243,6 +243,7 @@ impl Store {
             if is_changed && !is_new {
                 changed(transaction, uuid)?;
             }
+            crate::sidecar::queue_asset(transaction, uuid)?;
             let mut asset = asset(transaction, uuid)?;
             if !not_kept.is_empty() {
                 asset["not_kept"] = json!(not_kept);
@@ -260,6 +261,7 @@ impl Store {
             transaction.execute("DELETE FROM write_back WHERE path IN (SELECT path FROM asset_file WHERE asset_uuid = ?1)", [&uuid])?;
             transaction.execute("UPDATE asset_file SET profile = NULL WHERE asset_uuid = ?1", [&uuid])?;
             transaction.execute(&format!("UPDATE asset SET role = 'archived', archived_at = coalesce(archived_at, {NOW}), revision = revision + 1, changed_at = {NOW} WHERE uuid = ?1"), [&uuid])?;
+            crate::sidecar::queue_asset(transaction, &uuid)?;
             asset(transaction, &uuid)
         })
     }

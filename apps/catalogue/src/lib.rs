@@ -21,6 +21,9 @@
 //! GET  /api/catalogue?provider=1         {provider}: who provides the EBUCore documents, or null
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
+//! GET  /api/catalogue?sidecars=1         {folders, sidecars}: where sidecars are written, and the state of each (sidecars.rs)
+//! GET  /api/catalogue?sidecar=<path>     {sidecar_sha256, differences, not_read, …}: the sidecar beside this recording, compared with
+//!                                        the catalogue
 //! GET  /api/catalogue?fields=1           {data_types: [{name, tier, fields: [{field, tier}]}]}: the tier of every field
 //! GET  /api/catalogue?roles=1            {roles, callers, from, has_token, error}: who may do a privileged action
 //! GET  /api/catalogue?history=<uuid>     {history: [{record, uuid, entry_id, data_type, action, tiers, old, new, revision, changed_at,
@@ -46,6 +49,12 @@
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
+//!                     {"action": "sidecar_folder", folder, profile | null}   writes a sidecar beside each archived recording there;
+//!                                        null: no more
+//!                     {"action": "sidecar_import", path, sidecar_sha256, choices?, revision?, privileged?}   what is empty is filled;
+//!                                        choices: {titles: "add" | "replace"}
+//!                     {"action": "sidecar_fill", folder, offset?, limit?, privileged?}   the same for each sidecar in a folder
+//!                     {"action": "sidecar_accept", path, sidecar_sha256}   lets the catalogue write over this sidecar
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //! ```
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
@@ -59,6 +68,7 @@ mod listener;
 mod plugin;
 mod queue;
 mod roles;
+mod sidecars;
 mod takes;
 
 pub use plugin::plug;
@@ -179,6 +189,10 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"provider": store()?.provider()?}))
     } else if let Some(day) = query_value(query, "broadcast_day") {
         Ok(json!({"dates": store()?.broadcast_day(&day)?}))
+    } else if query_value(query, "sidecars").is_some() {
+        Ok(store()?.sidecars()?)
+    } else if let Some(path) = query_value(query, "sidecar") {
+        store()?.compare_sidecar(Path::new(&path))
     } else if query_value(query, "fields").is_some() {
         Ok(fields())
     } else if query_value(query, "roles").is_some() {
@@ -236,6 +250,11 @@ enum Request {
     Retry { path: String },
     /// A `Value`, so that a request that forgot the provider does not remove it.
     Provider { provider: Value },
+    /// A `Value`, so that a request that forgot the profile does not switch the sidecars off.
+    SidecarFolder { folder: PathBuf, profile: Value },
+    SidecarImport(sidecars::Import),
+    SidecarFill(sidecars::Fill),
+    SidecarAccept { path: PathBuf, sidecar_sha256: String },
 }
 
 /// Gives the edit of a person at a page. Without a source of its own it is `kind`, with no name: nobody declared one.
@@ -281,6 +300,10 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         Request::FileProfile { path, profile } => store.set_file_profile(&path, profile.as_deref()).map(nothing),
         Request::Retry { path } => store.retry_write_back(&path).map(nothing),
         Request::Provider { provider } => set_provider(&store, provider).map(nothing),
+        Request::SidecarFolder { folder, profile } => sidecars::set_folder(&store, &folder, &profile).map(nothing),
+        Request::SidecarImport(request) => request.run(&store),
+        Request::SidecarFill(request) => request.run(&store),
+        Request::SidecarAccept { path, sidecar_sha256 } => store.accept_sidecar(&path, &sidecar_sha256).map(nothing),
     }?;
     // The UUID and not the values: names and rights do not belong in the log.
     wbs_log::information("catalogue", &format!("{action} {}", answer["uuid"].as_str().or_else(|| answer["asset"]["uuid"].as_str()).unwrap_or_default()));

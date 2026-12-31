@@ -3,7 +3,8 @@
 Rule (WBSps.ca-Site-building-tools #143): an archive stays readable without this program. So SPROCKETS writes Broadcast
 WAVE, RF64 above 4 GB, and FLAC (Free Lossless Audio Codec) copies.
 
-[AUDIO-FILE-WRITERS.md](AUDIO-FILE-WRITERS.md) has the rule for what may write to a file.
+[AUDIO-FILE-WRITERS.md](AUDIO-FILE-WRITERS.md) has the rule for what may write to a file, and
+[METADATA-IN-FILES.md](METADATA-IN-FILES.md) what metadata each file carries.
 
 ## Written
 

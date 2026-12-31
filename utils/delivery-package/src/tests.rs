@@ -251,6 +251,11 @@ fn several_files_come_from_several_recordings_and_a_stem_is_not_judged() {
     assert!(written[start..].chunks_exact(3).zip(source.chunks_exact(2)).all(|(sample, before)| sample[0] == 0 && sample[1..] == *before));
 }
 
+/// Gives the names of the chunks: the rows "delivery package" of the table in docs/METADATA-IN-FILES.md.
+fn chunks_of(wave: &wbs_audio_definition_model::WaveFile) -> Vec<String> {
+    wave.chunks.iter().map(|chunk| String::from_utf8_lossy(&chunk.name).to_string()).collect()
+}
+
 fn surround() -> Take {
     // Five channels count, two of them with more weight, so each is lower than in stereo.
     Take { channels: 6, ..Take::stereo(-27.7) }
@@ -262,7 +267,9 @@ fn a_multichannel_file_names_its_loudspeakers() {
     let manifest = place.deliver(order(json!([{"role": "mix", "layout": "5.1", "asset": TAKE}])));
     let delivered = manifest.unwrap_or_else(|failure| panic!("{failure}"));
     assert_eq!(delivered.manifest.files[0].channels, ["L", "R", "C", "LFE", "LS", "RS"]);
-    let headers = render::finished_headers(&delivered.folder.join("Harbour at night mix 5.1.wav")).unwrap();
+    let path = delivered.folder.join("Harbour at night mix 5.1.wav");
+    assert_eq!(chunks_of(&wbs_audio_definition_model::WaveFile::open(&path).unwrap()), ["bext", "fmt ", "iXML", "data"]);
+    let headers = render::finished_headers(&path).unwrap();
     assert_eq!(headers.format.unwrap().speaker_mask, Some(0x3F));
 }
 
@@ -276,6 +283,7 @@ fn an_audio_model_is_written_when_it_is_declared() {
     let wave = wbs_audio_definition_model::WaveFile::open(&delivered.folder.join(&delivered.manifest.files[0].name)).unwrap();
     assert!(wave.document().unwrap().unwrap().model().is_some());
     assert_eq!(wave.channel_allocation().unwrap().unwrap().tracks().len(), 6);
+    assert_eq!(chunks_of(&wave), ["bext", "fmt ", "iXML", "chna", "axml", "data"]);
     assert_eq!(wave.format.bytes.len(), 16, "beside a model the format chunk is the plain one");
     std::fs::remove_dir_all(&delivered.folder).unwrap();
 

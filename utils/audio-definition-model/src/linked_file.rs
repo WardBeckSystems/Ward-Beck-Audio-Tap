@@ -11,6 +11,8 @@
 //! - when all is written, the file is read again, goes to the disk and becomes read-only. When something fails, the new file is
 //!   removed, and only that file.
 //!
+//! docs/METADATA-IN-FILES.md has the rules for metadata in files, and a table of what each export carries.
+//!
 //! This reads and writes all of the audio, so call it from the thread of a request or a thread of its own, never from the audio
 //! thread. It holds no lock and changes nothing outside the new file.
 

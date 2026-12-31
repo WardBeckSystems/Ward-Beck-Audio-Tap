@@ -43,7 +43,7 @@ fn with_namespaces(name: &str) -> Element {
 
 /// Gives a value as its own document gives it back. Why: a document can say less than the catalogue (nothing in EBUCore
 /// says that a person agreed to be named), and a value that comes back from it must not be added a second time.
-fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
+pub(crate) fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
     let mut core = with_namespaces("ebucore:coreMetadata");
     (data_type.write_xml)(value, &mut core).ok()?;
     let mut text = String::new();
@@ -56,6 +56,15 @@ fn read_back(data_type: &DataType, value: &Value) -> Option<Value> {
 /// With a list the document goes into a file, and then no field of the tier `Rights` is in it, whatever the list says: not
 /// the rights, and not the names of the rights in a planned or a published event.
 pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>) -> Result<String> {
+    compose(transaction, uuid, data_types, data_types.is_none_or(|chosen| chosen.iter().any(|name| name == TechnicalFormat::NAME)))
+}
+
+/// Writes the document for a sidecar: that of a file, and the checksum of the audio always. Why: it says which audio it is about.
+pub(crate) fn sidecar_document(transaction: &Transaction, uuid: &str, data_types: &[String]) -> Result<String> {
+    compose(transaction, uuid, Some(data_types), true)
+}
+
+fn compose(transaction: &Transaction, uuid: &str, data_types: Option<&[String]>, has_checksum: bool) -> Result<String> {
     role_of(transaction, uuid)?;
     let changed_at: String = transaction.query_row("SELECT changed_at FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
     let (date, time) = changed_at.split_once('T').unwrap_or_default();
@@ -77,7 +86,7 @@ pub(crate) fn document(transaction: &Transaction, uuid: &str, data_types: Option
             }
         }
     }
-    if data_types.is_none_or(|chosen| chosen.iter().any(|name| name == TechnicalFormat::NAME)) {
+    if has_checksum {
         exchange::write_checksum(transaction, uuid, &mut core)?;
     }
     let main = with_namespaces("ebucore:ebuCoreMain")

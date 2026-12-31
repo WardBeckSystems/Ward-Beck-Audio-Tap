@@ -4,7 +4,7 @@
 use crate::{file, open};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
-use wbs_asset_catalogue::{Error, Store};
+use wbs_asset_catalogue::{Error, Outcome, Store};
 
 /// The longest sleep. Why: another program on this computer can put a file into the queue without waking this thread.
 const LONGEST_SLEEP: Duration = Duration::from_secs(60);
@@ -26,15 +26,24 @@ fn sleep(longest: Duration) {
     *work = false;
 }
 
-/// Writes every file that is due. Gives how long it is until the next one.
+/// Tells the log what came of one file.
+fn tell(outcome: &Outcome) {
+    match &outcome.message {
+        None => wbs_log::information("catalogue", &format!("wrote the metadata into {}", outcome.path.display())),
+        Some(message) => wbs_log::warn("catalogue", &format!("metadata not written into {} ({}): {message}", outcome.path.display(), outcome.state)),
+    }
+}
+
+/// Writes every file that is due: the exports, then the sidecars. Gives how long it is until the next one.
 pub fn run_all(store: &Store) -> Result<Duration, Error> {
     while let Some(outcome) = store.run_write_back()? {
-        match &outcome.message {
-            None => wbs_log::information("catalogue", &format!("wrote the metadata into {}", outcome.path.display())),
-            Some(message) => wbs_log::warn("catalogue", &format!("metadata not written into {} ({}): {message}", outcome.path.display(), outcome.state)),
-        }
+        tell(&outcome);
     }
-    Ok(store.next_write_back()?.map_or(LONGEST_SLEEP, |wait| wait.clamp(Duration::from_secs(1), LONGEST_SLEEP)))
+    while let Some(outcome) = store.run_sidecar()? {
+        tell(&outcome);
+    }
+    let next = store.next_write_back()?.into_iter().chain(store.next_sidecar()?).min();
+    Ok(next.map_or(LONGEST_SLEEP, |wait| wait.clamp(Duration::from_secs(1), LONGEST_SLEEP)))
 }
 
 /// Works through the queue for ever. It makes no database: before the first asset there is nothing to do.

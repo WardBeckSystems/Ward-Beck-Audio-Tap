@@ -7,7 +7,7 @@
 //! - Each value has its source, and text has its language. What nobody declared is absent.
 //! - An edit is one transaction in the database: from then on it is found by the search. No edit writes to an audio file.
 //! - A queue writes the metadata into export files that have an export profile, and only there (write_back.rs). An
-//!   archived asset is never written to.
+//!   archived asset is never written to. It can have a sidecar beside it (sidecar.rs), when a person asked for that.
 //! - The metadata follows EBUCore (EBU (European Broadcasting Union) Tech 3293): one file in types/ for each data type.
 //!   README.md shows how to add one.
 //!
@@ -28,6 +28,8 @@ mod propagation;
 mod roles;
 mod search;
 pub mod shared;
+mod sidecar;
+mod sidecar_import;
 pub mod sound_categories;
 mod store;
 pub mod take_search;
@@ -46,5 +48,6 @@ pub use error::{Error, Result};
 pub use propagation::Correction;
 pub use roles::{Privilege, Roles, CALLERS};
 pub use search::{Found, Search};
+pub use sidecar_import::{Choice, SidecarImport};
 pub use store::{Authority, Edit, Source, Store};
 pub use write_back::Outcome;
