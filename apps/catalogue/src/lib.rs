@@ -60,6 +60,10 @@
 //!                     {"action": "deleted",  uuid}                       a person deleted the files of this purge candidate: the asset
 //!                                        ledger gets `deleted`, and the scrubber does not report them as missing (trail.rs)
 //!                     {"action": "archive",  uuid}                       an export becomes archived, for good
+//!                     {"action": "clip_parts", clip, source?}            each piece of the virtual clip of this record becomes a part of
+//!                                        its recording: {clip, parts: [{asset, entry_id, position, known}], not_kept}
+//!                     {"action": "measured", uuid}                       the loudness in the stored profile of the audio of this asset
+//!                                        becomes its `loudness` (measured.rs); the request carries no reading
 //!                     {"action": "profile",  name, data_types | null}    null removes it
 //!                     {"action": "file_profile", path, profile | null}   null: nothing is written to the file any more
 //!                     {"action": "retry",    path}
@@ -80,6 +84,8 @@
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).
 //! The version stacks and the comparison of two recordings are `/api/catalogue/stacks`: stacks.rs.
 //! The review notes have a route of their own, /api/catalogue/notes (notes.rs).
+//! So has the Audio Definition Model of a recording, /api/catalogue/adm (audio_definition_model.rs).
+//! The picker of terms, and what the lists say of a term, are /api/catalogue/terms (terms.rs).
 //!
 //! 400: a wrong request. 404: no such asset. 409: somebody else changed the asset. 503: the database is locked or damaged.
 //!
@@ -87,6 +93,7 @@
 
 mod address;
 mod affected;
+mod audio_definition_model;
 mod holds;
 mod listener;
 mod notes;
@@ -96,6 +103,8 @@ mod roles;
 mod sidecars;
 mod stacks;
 mod takes;
+mod measured;
+mod terms;
 mod tiers;
 mod trail;
 mod unregistered;
@@ -332,6 +341,10 @@ enum Request {
     /// `local` has no default: a request that forgot it must not open a field.
     Inheritance { uuid: String, data_type: String, kind: Option<String>, local: bool, revision: Option<i64>, privileged: Option<Privileged> },
     Archive { uuid: String },
+    /// `clip` is the written record of a virtual clip.
+    ClipParts { clip: Value, source: Option<Source> },
+    /// The audio of the asset has a stored profile: its loudness is kept. No reading is in the request.
+    Measured { uuid: String },
     /// The privileged action has no default: the document sets every tier.
     ImportCatalogue { document: Value, privileged: Privileged },
     Deleted { uuid: String },
@@ -392,6 +405,7 @@ impl Request {
             Request::Propagate { data_type, .. } => Some(format!("corrected-{data_type}")),
             Request::Inheritance { data_type, local, .. } => Some(format!("{}-{data_type}", if *local { "local" } else { "inherited" })),
             Request::Archive { .. } => Some("archived".into()),
+            Request::Measured { .. } => Some("measured-loudness".into()),
             Request::SidecarImport(_) => Some("imported-sidecar".into()),
             _ => None,
         }
@@ -403,6 +417,16 @@ fn import_catalogue(store: &Store, document: &Value, reason: &str) -> Result<Val
     check_every_tier(reason)?;
     let mut answer = store.import_whole(document)?;
     trail::imported(ROUTE, &mut answer);
+    Ok(answer)
+}
+
+/// Keeps a virtual clip as parts of its recordings, and writes each recording that got a part into the asset ledger.
+fn clip_parts(store: &Store, clip: &Value, edit: &Edit) -> Result<Value> {
+    let mut answer = store.keep_clip_as_parts(clip, edit)?;
+    let added = answer["parts"].as_array().into_iter().flatten().filter(|part| part["known"] == false);
+    let mut reached: Vec<String> = added.filter_map(|part| part["asset"].as_str().map(String::from)).collect();
+    reached.dedup();
+    trail::corrected(ROUTE, &mut answer, &reached, "added-parts");
     Ok(answer)
 }
 
@@ -434,6 +458,8 @@ fn post(fields: Map<String, Value>) -> Result<Value> {
         }
         Request::Inheritance { uuid, data_type, kind, local, revision, privileged } => store.set_inheritance(&uuid, &data_type, kind.as_deref(), local, &edit("operator", None, revision, privileged)?),
         Request::Archive { uuid } => store.archive(&uuid),
+        Request::ClipParts { clip, source } => clip_parts(&store, &clip, &edit("operator", source, None, None)?),
+        Request::Measured { uuid } => measured::keep(&store, &wbs_audio_profile::profile_folder(&wbs_log::log_path()), &uuid),
         Request::ImportCatalogue { document, privileged } => import_catalogue(&store, &document, &privileged.reason),
         Request::Deleted { uuid } => trail::declare_deleted(ROUTE, &store, &uuid),
         Request::Profile { name, data_types: Some(data_types) } => store.set_profile(&name, &data_types).map(nothing),

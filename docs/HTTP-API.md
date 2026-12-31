@@ -268,7 +268,7 @@ loudness is told, never corrected. The package stays in `WBS_DELIVERY_FOLDER` ([
 
 | POST body | Does |
 |---|---|
-| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}` |
+| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}`. A file of a recording gets the Audio Definition Model that the asset catalogue has declared of it (`/api/catalogue/adm`) when the file has no `audio_model` of its own, the profile takes one, and the declaration says what each channel of the layout is. A performer and a role go along only with `names_agreed`, and a performer only when the declaration says that the person agreed |
 | `{"action": "stop", "job"?}` | Stops one job, or all of them. Nothing of a stopped package stays |
 
 400: a wrong request.
@@ -365,6 +365,8 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "remove", "uuid", "entry_id", "source"?, "revision"?, "privileged"?}` | Removes a value |
 | `{"action": "import", "uuid", "xml", "source"?, "revision"?, "privileged"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
+| `{"action": "clip_parts", "clip", "source"?}` | `clip` is the record of a virtual clip. Each of its pieces becomes a part of the recording that it is cut from, with its start and duration in samples, the type `virtual clip` and the UUID of the clip: `{clip, parts: [{asset, entry_id, position, known}], not_kept}`. `known`: the part was there. Not kept: a piece of a recording that the catalogue does not have, and a piece that is another clip |
+| `{"action": "measured", "uuid"}` | Keeps the loudness of the stored profile of the audio of this asset as its `loudness`, in the place of an older measurement. The request has no reading: the catalogue reads the profile that `/api/audio-profiles` stored. 404: no profile is stored. The measurement posts this itself when it stores a profile |
 | `{"action": "import_catalogue", "document", "privileged"}` | Adds the assets of a document of `?export=` that this catalogue does not have, with their values as they are: `{assets, added, entries, already_there, not_kept: [{uuid, what, reason}]}`. An asset that is there stays as it is. A role that has every tier |
 | `{"action": "deleted", "uuid"}` | A person says that the files of this purge candidate are deleted: the asset ledger gets `deleted`, and the scrubber does not report them as missing. Refused when the asset is no purge candidate or under a hold; 409 while a file is still at a known place. The record stays |
 | `{"action": "propagate", "uuid", "data_type", "plan", "delivered"?, "source"?, "privileged"?}` | Does what the preview with this `plan` shows, and the same `delivered`. 409: something changed since. Gives `{uuid, data_type, changed, files}` |
@@ -551,6 +553,38 @@ curl -s -X POST http://127.0.0.1:8467/api/catalogue/stacks -d '{"action": "compa
 curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play", "players": [1, 2]}'
 curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "choose", "player": 2}'
 ```
+
+### Audio Definition Model `/api/catalogue/adm`
+
+What a recording says of its beds and objects (ADM, ITU-R BS.2076), what an operator declares of it, and the new ADM file.
+The recording is only read. The XTM shows it in SPROCKETS: ADM, under the files.
+
+| Request | What it does |
+|---|---|
+| `GET /api/catalogue/adm?path=<file>` | `{path, uuid, revision, audio: {channel_count, sample_rate, bit_depth}, model, model_error, declaration, undeclared_tracks, layouts: [{pack, name, channels}]}`. `model` is what the file has, of any maker: `{programmes, sources: [{name, tracks, pack, layout, language, dialogue, tags}], findings}`, else `null`. `declaration` is what the catalogue keeps (data type `audio_definition_model`), else `null`. It writes nothing |
+| `POST /api/catalogue/adm {"action": "declare", "path", "declaration", "revision"?}` | Registers the file and keeps the declaration, in the place of the one before. Refused when a track is not in the file. 409 when `revision` is old. The answer is that of the GET |
+| `POST /api/catalogue/adm {"action": "make", "path"}` | Makes `<name> adm.wav` beside the recording from the declaration, and registers it: `{made: {path, uuid, source_uuid, audio_sha256, recipe, not_read_only, undeclared_tracks}, in_catalogue, not_in_catalogue}`. A file that has a model already, or is not finished, is refused |
+
+A declaration: `{"programme": {"name", "language"?}?, "sources": [{"name", "audio": {"bed": {"pack", "tracks": [1, 2]}} |
+{"object": {"track": 3, "position": {"azimuth", "elevation", "distance"?}}}, "performer": {"name", "identifier"?,
+"agreed"?}?, "role"?, "language"?, "dialogue"?}], "track_formats"?}`. A performer is in the new file only with
+`"agreed": true`. A file without a UUID (Universally Unique Identifier) of its own cannot be declared.
+
+### Terms and their lists `/api/catalogue/terms`
+
+A genre, a type or an audience is a term: a link and a label (WardBeckSystems/WBSps.ca-Site-building-tools #177 and #194).
+**The lists of the EBU (European Broadcasting Union) are not in the program.** The Tap reads the classification schemes from
+the folder that `WBS_EBU_SCHEMES` names, and our own schemes from `WBS_LOCAL_SCHEMES` (`docs/DEPLOYMENT.md`). Reading only.
+
+| Request | Answer |
+|---|---|
+| `GET /api/catalogue/terms` | `{lists, folder, local_folder, schemes: [{name, address, terms, version_date, licence_note, local}], remarks: [{file, text}], help}`. `lists` false: no folder was named. `remarks`: what the reading left out or cleaned |
+| `GET /api/catalogue/terms?scheme=ContentGenreCS` | `{terms: [{scheme, identifier, label, language, link, retired, depth, value}]}`, in the order of the scheme. `&search=words`: the best label first, in every scheme when none is named. `&language=` (en), `&retired=1`, `&limit=` (200, at most 1000). `value` is ready as the `term` of a genre. 404: no such scheme |
+| `GET /api/catalogue/terms?link=…&label=…` | `{checked, label}`: `in its list`, `in its list, and retired there`, `in its list under another label`, `not in its list` or `not checked against a list`; `label` is the one of the list |
+| `GET /api/catalogue/terms?uuid=…` | `{lists, terms: [{data_type, entry_id, field, label, link, checked}]}`: every term of the asset that has a link and a label |
+
+A value of the data type `types` whose link names a scheme that the Tap has is refused (400) when that scheme has no such
+term, or has it under another label. A retired term is kept. A scheme that the Tap does not have is not checked.
 
 ### Review notes `/api/catalogue/notes`
 

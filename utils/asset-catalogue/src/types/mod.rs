@@ -31,6 +31,7 @@ data_types! {
     // #178 format: files and audio
     formats::TechnicalFormat,
     // #179 format: audioFormatExtended (inside the parent element of #178)
+    audio_definition_model::AudioDeclaration,
     // #180 format: loudness (inside the parent element of #178)
     loudness::Loudness,
     // #181 dc:source
@@ -64,5 +65,6 @@ data_types! {
     holds::HoldEvent,
     // #151 tempo and key
     music::Music,
-    // #194 the Ward-Beck extensions
+    // #194: there is no data type of Ward-Beck extensions. What is not EBUCore goes into no document (README.md,
+    // "Vocabularies and extensions"), and the terms are checked in vocabularies.rs.
 }

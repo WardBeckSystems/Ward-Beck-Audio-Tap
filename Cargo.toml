@@ -232,6 +232,8 @@ wbs-racks = { path = "apps/racks" }
 wbs-video-delay = { path = "utils/video-delay" }
 # the Audio Definition Model (ITU-R BS.2076) in Broadcast WAVE and BW64 files; SPROCKETS is to call it (tools #179)
 wbs-audio-definition-model = { path = "utils/audio-definition-model" }
+# controlled vocabularies: the EBU (European Broadcasting Union) classification schemes from a folder, and local ones
+wbs-controlled-vocabularies = { path = "utils/controlled-vocabularies" }
 wbs-console1 = { path = "apps/console1" }
 wbs-pods = { path = "modules/SUB MODULE - P160.WBSps.ca/rust" }
 wbs-cld = { path = "modules/SUB MODULE - CLD.WBSps.ca/rust" }

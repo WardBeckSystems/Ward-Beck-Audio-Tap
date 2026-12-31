@@ -57,6 +57,9 @@ pub struct FileFacts<'file> {
     pub audio_length: Option<u64>,
     /// The bytes of the whole file. None: a write-back can change them, because the file is an export.
     pub file_length: Option<u64>,
+    /// The moment at which the recorder started the take, on its own clock with its zone, as SPROCKETS writes it in the
+    /// iXML chunk (`WARD_BECK` / `CAPTURE_START`): `2026-12-30T20:15:00-05:00`. None: the file does not say it.
+    pub capture_start: Option<&'file str>,
 }
 
 /// One value of one data type: one title, one identifier.

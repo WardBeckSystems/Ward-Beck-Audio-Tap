@@ -167,7 +167,14 @@ impl Desk {
     pub fn post(&self, mut fields: Map<String, Value>) -> Result<Value, String> {
         let action = fields.remove("action").and_then(|action| action.as_str().map(String::from)).unwrap_or_default();
         match action.as_str() {
-            "deliver" => self.ask(serde_json::from_value(Value::Object(fields)).map_err(|error| error.to_string())?),
+            "deliver" => {
+                // The audio model that the catalogue has declared of a recording goes along (audio_models.rs).
+                let rule = fields.get("profile").and_then(Value::as_str).and_then(|name| self.profiles().ok()?.named(name).ok()).map(|profile| profile.audio_model.value);
+                if let Some(rule) = rule {
+                    crate::audio_models::fill(&mut fields, rule, &crate::audio_models::declared_in_catalogue);
+                }
+                self.ask(serde_json::from_value(Value::Object(fields)).map_err(|error| error.to_string())?)
+            }
             "stop" => {
                 let number = fields.get("job").filter(|job| !job.is_null()).map(|job| job.as_u64().ok_or("job is the number of a job")).transpose()?;
                 Ok(self.stop(number))

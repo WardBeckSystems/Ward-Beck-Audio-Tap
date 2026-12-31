@@ -19,7 +19,11 @@ serde_json.workspace = true
 sha2 = "0.10"
 # version 7: the identifier of a new version stack
 uuid = { version = "1", features = ["v7"] }
+# the lists that a genre is checked against, read from a folder that the operator names
+wbs-controlled-vocabularies.workspace = true
 # reads the comments of a FLAC copy
 wbs-asset-address.workspace = true
+# the beds and objects that an operator declares of a recording, and the model that is made of them
+wbs-audio-definition-model.workspace = true
 # where the pieces of a virtual clip come from, so that a note is followed into it
 wbs-virtual-clips.workspace = true

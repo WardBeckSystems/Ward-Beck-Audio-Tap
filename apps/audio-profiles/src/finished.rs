@@ -86,6 +86,17 @@ pub(crate) fn tell(recording: &Recording) -> Told {
     }
 }
 
+/// Tells the catalogue that the profile of the audio of `asset` is stored, so that it keeps the loudness
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#180). The catalogue reads the stored profile itself. An asset that the
+/// catalogue does not have, or a catalogue that does not run: nothing is lost, because the profile stays stored and
+/// `{"action": "measure"}` of this plugin tells it again.
+pub(crate) fn tell_measured(asset: uuid::Uuid) {
+    match read(wbs_plugin::route_post("/api/catalogue", &json!({"action": "measured", "uuid": asset}).to_string())) {
+        Said::Taken | Said::Absent => {}
+        Said::Refused(reason) | Said::Failed(reason) => wbs_log::information("audio-profiles", &format!("{asset} is measured, and the catalogue did not keep its loudness: {reason}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

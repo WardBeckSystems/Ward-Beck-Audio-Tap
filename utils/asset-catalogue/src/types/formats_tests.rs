@@ -164,7 +164,7 @@ fn a_broadcast_wave_take_exports_its_full_audio_format_as_mediainfo_reads_it() {
 
 /// Reads the format in these headers.
 fn read(format: &[u8], broadcast: &[u8], audio_length: Option<u64>) -> Option<TechnicalFormat> {
-    TechnicalFormat::from_file(&FileFacts { asset: TAKE, format, broadcast, audio_length, file_length: None })
+    TechnicalFormat::from_file(&FileFacts { asset: TAKE, format, broadcast, audio_length, file_length: None, capture_start: None })
 }
 
 #[test]

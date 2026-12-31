@@ -4893,6 +4893,8 @@ dependencies = [
  "sha2 0.10.9",
  "uuid",
  "wbs-asset-address",
+ "wbs-audio-definition-model",
+ "wbs-controlled-vocabularies",
  "wbs-virtual-clips",
 ]
 
@@ -5113,7 +5115,10 @@ dependencies = [
  "wbs-asset-address",
  "wbs-asset-catalogue",
  "wbs-asset-ledger",
+ "wbs-audio-definition-model",
+ "wbs-audio-profile",
  "wbs-common",
+ "wbs-controlled-vocabularies",
  "wbs-hold-gate",
  "wbs-ingest",
  "wbs-log",
@@ -5269,6 +5274,14 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
+]
+
+[[package]]
+name = "wbs-controlled-vocabularies"
+version = "26.12.31"
+dependencies = [
+ "roxmltree",
+ "serde_json",
 ]
 
 [[package]]

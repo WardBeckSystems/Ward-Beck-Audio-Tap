@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ClassificationScheme uri="urn:ebu:metadata-cs:TestWrongNameCS">
+   <Term termID="1"><Name xml:lang="en">One</Name></Term>
+</ClassificationScheme>

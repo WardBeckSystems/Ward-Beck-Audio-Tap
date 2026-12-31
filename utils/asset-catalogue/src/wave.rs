@@ -55,6 +55,8 @@ pub(crate) struct WaveFile {
     pub source: Option<String>,
     /// How this file was made from its source: `make` is `export`, `repair` or `flac`. Null: the file does not say it.
     pub recipe: serde_json::Value,
+    /// When the recorder started the take, with the zone of its clock, as the file says it. It is checked where it is used.
+    capture_start: Option<String>,
     /// Our markers of the notes, as they are in the file: the chunk `cue ` and the list `adtl` (markers.rs).
     markers: Vec<u8>,
     /// The text of the chunk `axml`.
@@ -205,6 +207,7 @@ impl WaveFile {
         self.source = inside("HISTORY", "PARENT_UID").and_then(uuid_in);
         self.audio_sha256 = inside("WARD_BECK", "AUDIO_SHA256").and_then(checksum_in);
         self.recipe = inside("WARD_BECK", "RECIPE").and_then(recipe_in).unwrap_or_default();
+        self.capture_start = inside("WARD_BECK", "CAPTURE_START");
     }
 
     /// Tells whether the file says that it is an export: it names its source, and its recipe is an export. A capture and a
@@ -217,7 +220,7 @@ impl WaveFile {
     pub fn facts<'file>(&'file self, asset: &'file str) -> FileFacts<'file> {
         let audio = self.chunks.iter().find(|chunk| &chunk.name == b"data").filter(|_| self.fault.is_none());
         let file_length = (!self.is_export()).then_some(self.length);
-        FileFacts { asset, format: &self.format, broadcast: &self.broadcast, audio_length: audio.map(|chunk| chunk.length), file_length }
+        FileFacts { asset, format: &self.format, broadcast: &self.broadcast, audio_length: audio.map(|chunk| chunk.length), file_length, capture_start: self.capture_start.as_deref() }
     }
 
     /// Gives where the audio starts and how many bytes it has, also in a file above 4 gigabytes. None: there is none to be found.
