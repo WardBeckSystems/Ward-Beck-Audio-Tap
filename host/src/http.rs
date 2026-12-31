@@ -717,6 +717,9 @@ fn client_of(request: &Request) -> String {
 mod callers_tests;
 
 #[cfg(test)]
+mod confirm_page_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
