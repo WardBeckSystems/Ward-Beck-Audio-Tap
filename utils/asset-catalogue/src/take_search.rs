@@ -432,7 +432,8 @@ fn take_of(connection: &Connection, uuid: String, grade: f64, mut reasons: Vec<R
 }
 
 impl Store {
-    /// Gives the takes that meet every part of the question, the best first. Of two equal ones the last changed one is first.
+    /// Gives the takes that meet every part of the question, the best first. Equal ones are in the order of their UUIDs, the
+    /// highest first, which is the newest recording. Why not the last changed one: an edit would move the takes on the page.
     pub fn find_takes(&self, query: &TakeQuery) -> Result<Takes> {
         self.read(|transaction| {
             let mut parts = parts_of(transaction, query)?;
@@ -448,14 +449,13 @@ impl Store {
                     grade += more;
                     reasons.extend(other_reasons.into_iter().take(MOST_REASONS));
                 }
-                let changed_at: String = transaction.query_row("SELECT changed_at FROM asset WHERE uuid = ?1", [&uuid], |row| row.get(0))?;
-                found.push((grade / count, changed_at, uuid, reasons));
+                found.push((grade / count, uuid, reasons));
             }
-            found.sort_by(|one, other| other.0.total_cmp(&one.0).then_with(|| other.1.cmp(&one.1)).then_with(|| one.2.cmp(&other.2)));
+            found.sort_by(|one, other| other.0.total_cmp(&one.0).then_with(|| other.1.cmp(&one.1)));
             let limit = if query.limit == 0 { 50 } else { query.limit.min(MOST_TAKES) };
             let count = found.len();
             let shown = found.into_iter().skip(query.offset as usize).take(limit as usize);
-            let takes = shown.map(|(grade, _, uuid, reasons)| take_of(transaction, uuid, grade, reasons)).collect::<Result<_>>()?;
+            let takes = shown.map(|(grade, uuid, reasons)| take_of(transaction, uuid, grade, reasons)).collect::<Result<_>>()?;
             Ok(Takes { count, takes })
         })
     }
