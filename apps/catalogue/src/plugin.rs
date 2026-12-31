@@ -1,6 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin that connects the asset catalogue to the Tap host: /api/catalogue.
 
+use crate::listener::Task;
 use serde_json::Value;
 use wbs_asset_catalogue::{Error, Result};
 use wbs_plugin::reply::{json_error, loads_object, Reply};
@@ -36,10 +37,14 @@ impl Plugin for CataloguePlugin {
         wbs_common::spawn_named("catalogue-queue", crate::queue::run);
     }
 
-    /// Answers GET /api/catalogue and GET /api/catalogue/ebucore.
+    /// Answers GET /api/catalogue and the routes below it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/catalogue" => Some(reply(crate::read(query))),
+            "/api/catalogue/takes" => Some(reply(crate::takes::read(query))),
+            "/api/catalogue/categories" => Some(reply(crate::takes::categories(query))),
+            "/api/catalogue/music" => Some(reply(crate::listener::read(query))),
+            "/api/catalogue/alike" => Some(reply(crate::listener::alike(query))),
             "/api/catalogue/ebucore" => Some(Ok(match crate::ebucore(query) {
                 Ok(document) => Reply::Raw(200, vec![("Content-Type".into(), "application/xml; charset=utf-8".into())], document.into_bytes()),
                 Err(error) => failure(&error),
@@ -48,21 +53,25 @@ impl Plugin for CataloguePlugin {
         }
     }
 
-    /// Answers POST /api/catalogue.
+    /// Answers POST /api/catalogue and the routes below it.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
-        match path {
-            "/api/catalogue" => Some(match loads_object(body) {
-                Ok(fields) => reply(crate::post(fields)),
-                Err(reason) => Ok(json_error(400, &reason)),
-            }),
-            _ => None,
-        }
+        let act = match path {
+            "/api/catalogue" => crate::post,
+            "/api/catalogue/categories" => crate::takes::change_categories,
+            "/api/catalogue/music" => |fields| crate::listener::act(Task::Music, fields),
+            "/api/catalogue/alike" => |fields| crate::listener::act(Task::Likeness, fields),
+            _ => return None,
+        };
+        Some(match loads_object(body) {
+            Ok(fields) => reply(act(fields)),
+            Err(reason) => Ok(json_error(400, &reason)),
+        })
     }
 
     /// Keeps the bodies out of the log: they can have names and rights. The catalogue logs the action and the UUID
     /// (Universally Unique Identifier) itself.
     fn quiet_post(&self, path: &str, _body: &str) -> bool {
-        path == "/api/catalogue"
+        path == "/api/catalogue" || path == "/api/catalogue/categories"
     }
 }
 

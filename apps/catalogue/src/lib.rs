@@ -30,7 +30,9 @@
 //!                                        what a correction of this asset would change in everything made from it, and what stays and
 //!                                        why; &delivered=1: also in what was delivered; &limit= &offset=
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
-//!                                        RDF (Resource Description Framework)
+//!                                        RDF (Resource Description Framework); &data_types=titles,languages: XML with these
+//!                                        data types only, never rights
+//! GET, POST /api/catalogue/takes, /categories (takes.rs), /music, /alike (listener.rs)
 //! POST /api/catalogue {"action": "register", path | uuid}
 //!                     {"action": "add",      uuid, data_type, value, source?, revision?, privileged?}
 //!                     {"action": "change",   uuid, entry_id, value, source?, revision?, privileged?}
@@ -53,9 +55,11 @@
 
 mod address;
 mod affected;
+mod listener;
 mod plugin;
 mod queue;
 mod roles;
+mod takes;
 
 pub use plugin::plug;
 
@@ -193,6 +197,12 @@ fn read(query: &str) -> Result<Value> {
 /// Gives the EBUCore document of the asset in the query, as `form` says.
 fn ebucore(query: &str) -> Result<String> {
     let uuid = query_value(query, "uuid").ok_or_else(|| Error::Refused("uuid is the UUID of an asset".into()))?;
+    // query_value takes an empty value for an absent one. Here that would give the whole document, with the rights.
+    if query.split('&').any(|part| part == "data_types" || part.starts_with("data_types=")) {
+        let names = query_value(query, "data_types").unwrap_or_default();
+        let names: Vec<String> = names.split(',').map(|name| name.trim().to_string()).collect();
+        return store()?.ebucore_of(&uuid, &names);
+    }
     match query_value(query, "form").as_deref() {
         None | Some("xml") => store()?.ebucore(&uuid),
         Some("rdf") => store()?.ebucore_linked_data(&uuid),

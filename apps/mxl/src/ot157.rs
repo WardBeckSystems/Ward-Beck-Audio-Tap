@@ -33,21 +33,23 @@ fn panel() -> (bool, f64, f64) {
     *PANEL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Gives true while the oscillator is on. Why: the devices list and the signal path show it.
+/// Gives true while the oscillator plays: it is on, and the install profile and TEST MODE let a test signal play. Why: the
+/// devices list and the signal path show it.
 pub fn is_on() -> bool {
-    panel().0
+    settings().is_some()
 }
 
-/// Gives the setting that the tone synthesizer plays (None: off). Why: the tone worker fills the flow with it.
+/// Gives the setting that the tone synthesizer plays (None: off, or held by the install profile or TEST MODE, which keep
+/// the panel as it is, as for the Bit Spitters). Why: the tone worker fills the flow with it.
 pub fn settings() -> Option<ToneSettings> {
     let (on, frequency, level_decibels) = panel();
-    on.then(|| ToneSettings { frequency, level_decibels, ..Default::default() })
+    (on && wbs_common::profile::gates().test_signal()).then(|| ToneSettings { frequency, level_decibels, ..Default::default() })
 }
 
 /// Gives the state with its wire names. Why: GET and POST /api/mxl/ot157 answer it.
 pub fn state() -> Value {
     let (on, frequency, level_decibels) = panel();
-    json!({"on": on, "freq": frequency, "level_db": level_decibels, "flow_id": FLOW_ID})
+    json!({"on": on, "freq": frequency, "level_db": level_decibels, "flow_id": FLOW_ID, "refused": wbs_common::profile::refuse_test_signal()})
 }
 
 /// Takes a post: each field that is there changes, held to the range of the panel; the others stay.
@@ -67,6 +69,9 @@ mod tests {
     /// must not give a tone that the panel cannot give. The only test that sets `PANEL`.
     #[test]
     fn off_then_as_posted() {
+        let _serial_guard = wbs_common::profile::serial();
+        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
+        wbs_common::profile::set_test_mode_unsaved(true);
         assert!(!is_on() && settings().is_none(), "off at the start");
         set(Some(true), Some(440.0), Some(-20.0));
         let playing = settings().expect("on");
@@ -76,6 +81,13 @@ mod tests {
         let peak = left.iter().fold(0f64, |peak_so_far, sample| peak_so_far.max(sample.abs()));
         assert!((peak - 0.1).abs() < 0.002, "-20 dBFS: {peak}");
         assert_eq!(left, right);
+        // TEST MODE off silences it and keeps the panel; on again, it plays as it was.
+        wbs_common::profile::set_test_mode_unsaved(false);
+        assert!(!is_on() && settings().is_none() && state()["on"] == true && state()["refused"] == wbs_common::profile::TEST_MODE_OFF);
+        crate::reftones::ToneGenerator::new().fill_with(settings(), &mut left, &mut right);
+        assert!(left.iter().all(|sample| *sample == 0.0), "held: silence");
+        wbs_common::profile::set_test_mode_unsaved(true);
+        assert_eq!(settings().map(|playing| playing.frequency), Some(440.0));
         set(None, Some(96000.0), Some(30.0));
         assert_eq!(panel(), (true, 20000.0, 1.0));
         set(Some(false), None, None);
@@ -88,9 +100,6 @@ mod tests {
         assert!(matches!(crate::plugin::Mxl.get("/api/mxl/ot157", ""), Some(Ok(_))), "the read is answered");
         assert_eq!(panel(), (false, 100.0, -30.0));
         // Each parameter of the registry: what its write posts, its read finds at its pointer (parameters.rs).
-        let _serial_guard = wbs_common::profile::serial();
-        wbs_common::profile::set_unsaved(wbs_common::profile::Profile::Full); // the default profile transmits nothing
-        wbs_common::profile::set_test_mode_unsaved(true);
         let mut checked = 0;
         for parameter in crate::parameters::params() {
             let (route, pointer) = parameter.get.clone().expect("every parameter here can be read");

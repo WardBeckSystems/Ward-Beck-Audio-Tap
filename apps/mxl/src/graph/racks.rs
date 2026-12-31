@@ -222,6 +222,7 @@ mod tests {
         let live = flow_of(&make("wbs-graph-racks-live", now), now);
         assert_eq!((live["write_seq"].as_u64(), live["label"].as_str()), (Some(7), Some("WBS-GRAPH-RACKS-LIVE")));
         assert!((live["channels"][0]["peak_db"].as_f64().unwrap() + 6.02).abs() < 0.01, "{live}");
+        assert!(!base.join("wbs-graph-racks-live/read.stamp").exists(), "the map is no reader: it keeps no writer at work");
         let old = flow_of(&make("wbs-graph-racks-gone", now - 3600 * 1_000_000_000), now);
         assert_eq!(old["channels"][0]["peak_db"], -120.0, "an old ring has no level now");
         assert_eq!(folders(&base).iter().map(|folder| folder.id.as_str()).collect::<Vec<_>>(), ["wbs-graph-racks-gone", "wbs-graph-racks-live"]);

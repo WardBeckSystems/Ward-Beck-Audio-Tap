@@ -1,0 +1,94 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The queue, as the routes use it. The tests call the worker themselves, so nothing waits. What a package is, is tested in
+//! wbs-delivery-package.
+
+use crate::desk::{Desk, TapRecordings};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use wbs_delivery_package::{DeliveryProfiles, Recordings};
+
+const TAKE: &str = "0195d3a0-0000-7000-8000-0000000000aa";
+
+/// A folder with a desk. It goes away with this value.
+struct Place(PathBuf, Desk);
+
+impl Place {
+    fn new() -> Place {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let folder = std::env::temp_dir().canonicalize().unwrap().join(format!("wbs-delivery-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&folder).unwrap();
+        Place(folder.clone(), Desk::new(Some(folder), Ok(DeliveryProfiles::delivered()), 0))
+    }
+
+    fn post(&self, body: Value) -> Result<Value, String> {
+        self.1.post(body.as_object().unwrap().clone())
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A Tap that knows no recording.
+struct Nothing;
+
+impl Recordings for Nothing {
+    fn files(&self, _: uuid::Uuid) -> Result<Vec<PathBuf>, String> { Ok(Vec::new()) }
+    fn document(&self, _: uuid::Uuid, _: &[String]) -> Result<String, String> { Err("none".into()) }
+}
+
+fn order() -> Value {
+    json!({"action": "deliver", "profile": "EBU R 128 exchange", "title": "Secret title", "files": [{"role": "mix", "layout": "stereo", "asset": TAKE}]})
+}
+
+#[test]
+fn a_job_waits_runs_and_tells_why_there_is_no_package() {
+    let place = Place::new();
+    assert_eq!(place.post(order()), Ok(json!({"job": 1})));
+    assert_eq!(place.post(order()), Ok(json!({"job": 2})));
+    assert_eq!(place.1.get("").unwrap()["jobs"][1]["state"], "waiting");
+    assert_eq!(place.post(json!({"action": "stop", "job": 2})), Ok(json!({"stopped": [2]})));
+    assert!(place.1.run_next(&Nothing) && !place.1.run_next(&Nothing));
+    let status = place.1.get("").unwrap();
+    assert_eq!((&status["jobs"][0]["state"], &status["jobs"][1]["state"]), (&json!("stopped"), &json!("refused")));
+    assert!(status["jobs"][1]["error"].as_str().unwrap().contains("no such recording"), "{status}");
+    assert_eq!(place.1.get("packages=1").unwrap(), json!({"packages": []}));
+    assert!(place.1.get("verify=x").is_err());
+}
+
+#[test]
+fn a_wrong_request_is_refused_at_once() {
+    let place = Place::new();
+    let mut unknown = order();
+    unknown["upload_to"] = json!("somewhere");
+    for (body, reason) in [
+        (json!({}), "action is"),
+        (json!({"action": "deliver"}), "missing field"),
+        (unknown, "unknown field"),
+        (json!({"action": "deliver", "profile": "x", "title": "x", "files": []}), "no delivery profile"),
+        (json!({"action": "stop", "job": "one"}), "number of a job"),
+    ] {
+        let found = place.post(body).unwrap_err();
+        assert!(found.contains(reason), "{found}");
+    }
+    assert_eq!(place.1.get("").unwrap()["jobs"], json!([]));
+}
+
+#[test]
+fn without_a_folder_every_delivery_is_refused_and_the_profiles_can_be_read() {
+    let desk = Desk::new(None, Ok(DeliveryProfiles::delivered()), 0);
+    assert!(desk.post(order().as_object().unwrap().clone()).unwrap_err().contains("WBS_DELIVERY_FOLDER"));
+    assert!(desk.get("").unwrap()["error"].as_str().unwrap().contains("WBS_DELIVERY_FOLDER"));
+    assert_eq!(desk.get("").unwrap()["profiles"][0], json!({"name": "EBU R 128 exchange", "confirmed_by_owner": false}));
+    assert!(desk.get("profiles=1").unwrap()["profiles"][0]["sample_rate"]["document"].as_str().unwrap().contains("R 85"));
+}
+
+#[test]
+fn without_the_other_plugins_the_reason_is_told() {
+    let identifier = uuid::Uuid::parse_str(TAKE).unwrap();
+    assert!(TapRecordings.files(identifier).unwrap_err().contains("SPROCKETS does not answer"));
+    assert!(TapRecordings.document(identifier, &[]).unwrap_err().contains("catalogue does not answer"));
+}

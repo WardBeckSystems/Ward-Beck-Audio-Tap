@@ -19,14 +19,22 @@ fn send(method: &str, path: &str, text: &str) -> (u16, String) {
     }
 }
 
-fn get(query: &str) -> (u16, Value) {
-    let (status, body) = send("GET", "/api/catalogue", query);
+pub(crate) fn get_at(path: &str, query: &str) -> (u16, Value) {
+    let (status, body) = send("GET", path, query);
     (status, serde_json::from_str(&body).unwrap())
 }
 
-fn act(body: Value) -> (u16, Value) {
-    let (status, body) = send("POST", "/api/catalogue", &body.to_string());
+pub(crate) fn post_at(path: &str, body: Value) -> (u16, Value) {
+    let (status, body) = send("POST", path, &body.to_string());
     (status, serde_json::from_str(&body).unwrap())
+}
+
+pub(crate) fn get(query: &str) -> (u16, Value) {
+    get_at("/api/catalogue", query)
+}
+
+pub(crate) fn act(body: Value) -> (u16, Value) {
+    post_at("/api/catalogue", body)
 }
 
 /// Checks the plan of the asset, which has no history yet.
@@ -246,6 +254,16 @@ fn an_address_gives_the_file_where_it_is_now() {
     *REPORTS.lock().unwrap() = [None, None, None];
 }
 
+/// Checks the document with named data types only, as a package that leaves asks for it: it never has the rights.
+fn check_the_named_data_types() {
+    let only = |data_types: &str| send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}&data_types={data_types}"));
+    assert!(only("titles,languages").1.contains("Nuit d’été") && !only("languages").1.contains("Nuit d’été"));
+    for (data_types, reason) in [("titles,rights", "stay in the catalogue"), ("tittles", "no data type"), ("", "no data type")] {
+        let (status, answer) = only(data_types);
+        assert!(status == 400 && answer.contains(reason), "{answer}");
+    }
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -264,6 +282,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(status, 409);
     let (status, document) = send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}"));
     assert!(status == 200 && document.contains("Nuit d’été") && !document.contains("A. Person"), "{document}");
+    check_the_named_data_types();
     let (status, answer) = act(json!({"action": "import", "uuid": ASSET, "xml": document}));
     assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
     assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
@@ -308,4 +327,5 @@ fn the_routes_register_edit_search_and_export() {
     assert!(wbs_plugin::quiet_post("/api/catalogue", "{}"), "the body does not go into the log");
     let log = std::fs::read_to_string(wbs_log::log_path()).unwrap_or_default();
     assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa"), "{log}");
+    crate::listener::tests::a_take_is_listened_to_found_and_compared();
 }
