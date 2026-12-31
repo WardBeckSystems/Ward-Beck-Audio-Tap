@@ -302,6 +302,9 @@ receiver from it.
 | `WBS_MOS_LIVE` | none | `1` serves MOS on every interface whatever the profile or a dry run says. |
 | `WBS_IMPORT_SOURCES` | none | The folders that IMPORT may read, with `:` between them (`;` on Windows): the folder of the cards, a drive. Whole paths. Files in them are only read. Without it every import from a folder is refused. |
 | `WBS_IMPORT_STORES` | none | The folders that IMPORT may write into, listed in the same way. Each has to be there: it is not made. Without it every import is refused. |
+| `WBS_IMPORT_WATCH` | none | The watch folders of IMPORT, listed in the same way, each inside a folder of `WBS_IMPORT_SOURCES`. An audio file that somebody puts there is imported by itself when it stopped growing. It stays in the watch folder; what was taken is remembered in `import-watch.json` beside the log. Without it nothing is watched. |
+| `WBS_IMPORT_WATCH_STORE` | the store, when `WBS_IMPORT_STORES` has one | The folder of `WBS_IMPORT_STORES` that the watched files go into. |
+| `WBS_IMPORT_WATCH_SETTLE_SECONDS` | `30` | How long the length and the time of a watched file have to stay the same before it is taken, 1 to 86400. |
 | `WBS_DELIVERY_FOLDER` | none | The folder for the delivery packages. A whole path. It has to be there: it is not made. Without it every delivery is refused. |
 | `WBS_DELIVERY_PROFILES` | none | A file with delivery profiles in place of those of the Tap, in the form of `utils/delivery-package/delivery-profiles.json`. |
 | `WBS_MOS_MEDIA` | `mos-media` beside the log | The folder of the Tap's MOS media files (profile 6). |
@@ -368,7 +371,7 @@ receiver from it.
 | `WBS_PROXY_CACHE_DIR` | `~/.cache/ward-beck-audio-tap/proxies` | The cache of peak files, pictures and listening proxies of recordings. It can be deleted at any time. Not in a folder with recordings. |
 | `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. When it is full, it takes no new proxies, unless `WBS_PROXY_EXPIRE_DAYS` is set. |
 | `WBS_PROXY_EXPIRE_DAYS` | none | Nothing goes out of that cache by itself. A number of days: what was not used for so long goes, and what was not used for the longest time makes room for new proxies. Never what is under a legal hold. |
-| `WBS_HOLD_LIFTED_BY` | none | The names of the persons who may lift a legal hold, with commas between them. Without it nobody may. Everybody may place one. A name is what somebody types, and no proof: the Tap has no users. So the request also has to come from a caller whose role has the rights tier: this computer with the token (`WBS_API_TOKEN`), until the owner has a `catalogue-roles.json`. |
+| `WBS_HOLD_LIFTED_BY` | none | Everybody may place a legal hold. Lifting one is a privileged action: the request has to come from a caller whose role has the rights tier, which is this computer with the token (`WBS_API_TOKEN`) until the owner has a `catalogue-roles.json`. A Tap with no token cannot lift a hold. This list narrows it further: the names of the persons who may lift, with commas between them. A name is what somebody types, and no proof: the Tap has no users. |
 | `WBS_STORAGE_FOLDERS` | none | The folders that can be [storage tiers](HTTP-API.md#storage-tiers), or have tiers in them, separated as in `PATH`. Without it there can be none. |
 | `WBS_STORAGE_OLD_COPIES_GO` | none | `1`: a person may switch on that the old copy of a recording goes after a move to a storage tier. Without it every old copy stays. |
 | `WBS_PROXY_FREE_BYTES` | `2000000000` | The free space it leaves on its disk (not checked on Windows). |

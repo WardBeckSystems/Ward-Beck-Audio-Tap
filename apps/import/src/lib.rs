@@ -7,10 +7,12 @@
 //! - The folders are set where the Tap is started, and nowhere else: `WBS_IMPORT_SOURCES` and `WBS_IMPORT_STORES`, each a
 //!   list of whole paths with `:` between them (`;` on Windows). Why not over the network: then who can reach the Tap could
 //!   read every folder of the computer. Without them every import is refused.
-//! - The gate checks (utils/asset-checks), the profiling and the catalogue join in `Desk::from_environment` (wbs_ingest::Hooks).
+//! - The gate checks (utils/asset-checks) and the parts that are told of each new file (follow.rs: the catalogue, the proxies and
+//!   the ledger) join in `Desk::from_environment` (wbs_ingest::Hooks).
+//! - A watch folder (watch.rs): `WBS_IMPORT_WATCH`. A file in it is imported by itself when it stopped growing.
 //!
 //! ```text
-//! GET  /api/import                 the folders, the stores and the jobs
+//! GET  /api/import                 the folders, the stores, the watch folder and the jobs
 //! GET  /api/import?find=<words>    the assets whose names and headers have every word
 //! GET  /api/import?uuid=<uuid>     the record of an asset
 //! GET  /api/import/file?uuid=<uuid>&from=<byte>   the file of an asset as it is, at most 4 mebibytes from that byte on
@@ -22,8 +24,10 @@
 //! ```
 
 mod desk;
+mod follow;
 mod job;
 mod plugin;
+mod watch;
 #[cfg(test)]
 mod tests;
 
