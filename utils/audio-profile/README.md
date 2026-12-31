@@ -48,6 +48,21 @@ that the channels are separate tracks.
 
 **A profile gets old** when `ENGINE_VERSION` rises: `Profile::is_current` tells.
 
+## Playing at a matched loudness
+
+A player gets its gain from a stored profile and writes nothing:
+
+```rust
+let profile = read_profile(folder, audio_sha256)?;             // None: not measured, so it plays unmatched
+let levels = profile.stereo_levels(audio_sha256)?;             // an error says why it plays unmatched
+let matched = levels.matched_to(matched::TARGET_LOUDNESS);     // the gain, held by the true peak
+```
+
+`matched` is `wbs_fault_detectors::matched`, the rule that the carts and the A/V PLAYER use. To compare files, give
+`common_loudness` the levels of all of them and match each to its answer: then a file that its true peak holds back does
+not play under the others. The carts and the A/V PLAYER measure the decoded audio in their memory with the same detectors
+(they also play MP3 and other files that this crate does not read); `tests/audition.rs` checks that both ways agree.
+
 ## Delivery targets
 
 [delivery-targets.json](delivery-targets.json) has EBU R 128, EBU R 128 s1 and ATSC A/85 short-form. To change them, or to

@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::timeline::format_named;
+use wbs_fault_detectors::matched::Levels;
 
 const START: u64 = 40_000_000_000;
 
@@ -90,11 +91,24 @@ fn match_sets_the_gain_at_the_take() {
     let mut channel = channel();
     let mut loud = clip("a", 0, 2);
     loud.sound = std::sync::Arc::new(vec![0.5; 7680]);
-    loud.match_gain_decibels = -20.0;
+    loud.levels = Ok(Levels { loudness: -3.0, true_peak: 0.0 });
     channel.match_loudness = true;
     channel.cued = Some(loud);
     channel.take = true;
     assert!((channel.tick(START).sound[0] - 0.05).abs() < 1e-6);
     channel.match_loudness = false;
     assert!((channel.tick(START + 1).sound[0] - 0.05).abs() < 1e-6, "a sound that plays keeps its level");
+    assert_eq!(channel.gain_on_air(), Some(-20.0));
+}
+
+#[test]
+fn a_clip_that_is_not_measured_plays_as_it_is() {
+    let mut channel = channel();
+    let mut short = clip("a", 0, 2);
+    short.sound = std::sync::Arc::new(vec![0.5; 7680]);
+    assert!(short.matched().is_err());
+    channel.match_loudness = true;
+    channel.cued = Some(short);
+    channel.take = true;
+    assert_eq!((channel.tick(START).sound[0], channel.gain_on_air()), (0.5, None));
 }

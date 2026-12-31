@@ -121,7 +121,8 @@ The Tap keeps and logs none of these requests.
 
 `GET` gives `folder`, `library`, `format`, `formats`, `auto`, `loop`, `repeat`, `match`, `fault`, `deck` and `loop_player`
 (each with `state`, `name`, `position`, `remaining`, `length`, `cued`, `late_frames`, `fault`), `loop_player_file` and
-`playlist`.
+`playlist`. `match_decibels` is the gain that MATCH gave the file on air, and in `cued` the gain that it will give the next
+one. It is `null` for a file that plays unmatched; `not_measured` says why.
 
 `POST` takes one of: `add`, `add_all`, `remove`, `move` (`[entry, ±1]`), `rescan`, `cue`, `cue_number` (from 1), `play`,
 `next`, `stop`, `auto` / `loop` / `repeat` / `match` (`true`, `false` or `"toggle"`), `format`, `loop_load`, `loop_play`,

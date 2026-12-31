@@ -43,6 +43,11 @@ impl Reading {
             Reading::NotMeasured { .. } => None,
         }
     }
+
+    /// Gives the reason why it was not measured. None: it was measured.
+    pub fn reason(&self) -> Option<&str> {
+        if let Reading::NotMeasured { reason } = self { Some(reason) } else { None }
+    }
 }
 
 /// The tool that measured.

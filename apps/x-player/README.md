@@ -17,7 +17,8 @@ its face is the XTM's `MXL-Video/AV-PLAYER/` (X793 … X796).
 - The sound of frame F is exactly the samples of frame F of the MXL clock, so picture and sound stay on the sample.
 - **AUTO** plays the next entry with no gap. **LOOP** starts the file on air again with no gap. **REPEAT** starts the
   playlist again. **NEXT** takes the cued file now.
-- **MATCH** brings each file to -23 LUFS (the measure the carts use).
+- **MATCH** brings each file to -23 LUFS (the measure the carts use). A gain upward stops at a true peak of -1 dBTP; there
+  is no limiter. A file that is too short or silent plays as it is, and the state says so. No file is written.
 - The **loop player** holds one short file in memory (at most 1.5 GB of pictures, `WBS_AVPLAYER_LOOP_BYTES`): about 10 s
   of 1920x1080p25.
 - A file is at most one hour. A file that does not decode in time is counted as late pictures; it does not stop the clock.

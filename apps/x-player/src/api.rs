@@ -4,8 +4,8 @@
 //! ```text
 //! GET  /api/avplayer  {folder, library: [file], format, formats: [name], auto, loop, repeat, match, fault,
 //!                      deck: {state, name, position, remaining, length, cued: {name, position, ready, loading,
-//!                      lufs, match_decibels}, late_frames, fault}, loop_player: {… the same}, playlist: [{file, on_air, cued}],
-//!                      flows: [{picture, sound, engine}]}
+//!                      lufs, match_decibels, held_by_peak, not_measured}, match_decibels, late_frames, fault}, loop_player: {… the same},
+//!                      playlist: [{file, on_air, cued}], flows: [{picture, sound, engine}]}
 //! POST /api/avplayer  {"add": file}  {"add_all": true}  {"remove": i}  {"move": [i, -1 | 1]}  {"rescan": true}
 //!                     {"cue": i}  {"cue_number": 1…}  {"play": true}  {"next": true}  {"stop": true}
 //!                     {"auto" | "loop" | "repeat" | "match": true | false | "toggle"}  {"format": name}
@@ -32,6 +32,7 @@ fn describe(player: &Player, channel: usize) -> Value {
         (true, false) => "ON AIR",
     };
     let cued = state.cued.as_ref();
+    let matched = cued.and_then(|clip| clip.matched().ok());
     json!({
         "state": word,
         "name": name,
@@ -43,11 +44,14 @@ fn describe(player: &Player, channel: usize) -> Value {
             "number": player.position(slot.cued).map_or(0, |position| position + 1),
             "ready": cued.is_some(),
             "loading": slot.loading,
-            "lufs": cued.and_then(|clip| clip.loudness),
-            "match_decibels": cued.map(|clip| clip.match_gain_decibels),
+            "lufs": cued.and_then(|clip| clip.levels.ok()).map(|levels| levels.loudness),
+            "match_decibels": matched.map(|matched| matched.gain_decibels),
+            "held_by_peak": matched.is_some_and(|matched| matched.held_by_peak),
+            "not_measured": cued.and_then(|clip| clip.levels.err()),
             "seconds": cued.map(|clip| format.seconds(clip.frames().unwrap_or(clip.estimated_frames))),
             "waiting_pictures": cued.map_or(0, |clip| clip.waiting_pictures()),
         },
+        "match_decibels": state.gain_on_air(),
         "late_frames": state.late_frames,
         "fault": slot.fault,
     })
