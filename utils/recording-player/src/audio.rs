@@ -236,13 +236,16 @@ impl AudioSide {
 
     /// Gives the sample at which the next block starts. When this thread was held up, or the clock was set, it is near
     /// `now`, and all players move by the same number.
+    ///
+    /// Why one block is the limit: each pass then ends at `now`. A ring of the Tap puts a block that ends more than 50
+    /// milliseconds behind the clock at another place, so to catch up in more than one block would lose audio unseen.
     fn follow_clock(&mut self, now: u64) -> u64 {
         let near = now.saturating_sub(FIRST_BLOCK);
         let Some(cursor) = self.cursor else {
             self.cursor = Some(near);
             return near;
         };
-        if now.abs_diff(cursor) <= MOST_BLOCK as u64 * 4 {
+        if now.abs_diff(cursor) <= MOST_BLOCK as u64 {
             return cursor;
         }
         let samples = near.wrapping_sub(cursor) as i64;
