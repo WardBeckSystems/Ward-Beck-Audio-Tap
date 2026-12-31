@@ -124,8 +124,8 @@ fn cut_fade_and_cross_fade_do_not_click() {
         let frames = ramp as usize + 100;
         let sources = [vec![vec![0.5; frames]], vec![vec![-0.5; frames]]];
         let mut gains = Gains::new(Side::Primary);
-        let out = gains.mix(&sources, 2, frames, Side::Secondary, transition, ramp);
-        assert_eq!(out.len(), 2);
+        let mut out = vec![vec![0.0; frames]; 2];
+        gains.mix([&sources[0], &sources[1]], &mut out, Side::Secondary, transition, ramp);
         let mut last = 0.5;
         let mut largest = 0f64;
         for &sample in &out[1] {

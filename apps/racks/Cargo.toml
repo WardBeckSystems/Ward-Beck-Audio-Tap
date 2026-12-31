@@ -19,6 +19,9 @@ wbs-insert-dsp.workspace = true
 wbs-mxl.workspace = true
 wbs-rackio.workspace = true
 
+[dev-dependencies]
+wbs-pass-proof.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 # the real test of picture and sound (video_tests.rs): the Tap's finder of flows, and the MXL SDK to read pictures
 wbs-mxl-app.workspace = true

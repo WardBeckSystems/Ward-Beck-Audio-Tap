@@ -17,7 +17,8 @@
 //!   ANCILLARY LOST are conditions in the same priority list, after the audio ones.
 //! - It runs with no page open, and every state is an IS-07 tally under `changeover/`.
 //!
-//! Files: engine.rs (conditions, selection, gains; no I/O), picture.rs (the video and ancillary data probes), worker.rs (the audio thread), follow.rs (the router),
+//! Files: engine.rs (conditions, selection, gains; no I/O), picture.rs (the video and ancillary data probes), worker.rs (the audio
+//! thread), clerk.rs (its work with files, flows and tallies, on another thread), follow.rs (the router),
 //! plugin.rs (the host and the parameters), this file (the settings, the state and the API).
 //!
 //! API (Application Programming Interface):
@@ -28,6 +29,7 @@
 //!   {"condition": word, "on"?, "hold_s"?, "threshold"?} · {"priority": [six words]} · {"video_destination"} ·
 //!   {"ancillary_destination"}
 
+mod clerk;
 pub mod engine;
 pub mod follow;
 pub mod picture;
@@ -89,7 +91,13 @@ impl Default for Configuration {
 /// What the worker last saw of one source.
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
+    /// the label of the flow that was opened last (clerk.rs); it counts only while `is_open`
     pub label: String,
+    /// the worker reads the flow
+    pub is_open: bool,
+    /// the flow was looked for, and is not there
+    pub is_missing: bool,
+    /// 0 while the flow is not open
     pub channels: usize,
     /// the held peak of each channel
     pub peak: Vec<f32>,
@@ -97,8 +105,15 @@ pub struct Seen {
     pub severity: u8,
 }
 
+/// A take that the worker did by itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AutomaticTake {
+    pub side: Side,
+    pub severity: [u8; 2],
+}
+
 /// The one state.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct State {
     pub configuration: Configuration,
     pub selector: Selector,
@@ -110,7 +125,10 @@ pub struct State {
     /// counts each take and each change of a destination: the router follows
     pub take_serial: u64,
     pub follow_error: String,
-    pub error: String,
+    /// the width that the output needs (0: not known yet): the clerk makes it (clerk.rs)
+    pub wanted_width: usize,
+    /// the newest automatic take that is not logged and saved yet: the clerk does it (clerk.rs)
+    pub automatic_take: Option<AutomaticTake>,
 }
 
 /// Locks the state (read from changeover.json the first time). Why: a poisoned lock must not stop the changeover.
@@ -179,8 +197,17 @@ fn requests(configuration: &Configuration) -> Vec<Value> {
 }
 
 /// Writes changeover.json. Why: `load` reads it; a write error is logged and the changeover runs on.
-pub(crate) fn save(state: &State) {
-    let saved = json!({"requests": requests(&state.configuration), "active": state.selector.active.word(), "mode": mode_word(&state.selector)});
+///
+/// The file is written after the state is let go: the audio thread waits for that lock. One save at a time, so the
+/// newest settings are the last in the file.
+pub(crate) fn save() {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (configuration, selector) = {
+        let state = lock();
+        (state.configuration.clone(), state.selector.clone())
+    };
+    let saved = json!({"requests": requests(&configuration), "active": selector.active.word(), "mode": mode_word(&selector)});
     if let Err(error) = std::fs::write(save_path(), saved.to_string()) {
         wbs_log::warn("changeover", &format!("changeover.json not written: {error}"));
     }
@@ -291,15 +318,17 @@ fn apply(state: &mut State, request: &Map<String, Value>) -> Result<(), String> 
 ///
 /// Why: the face, the IS-12 parameters and LOGIC all set the changeover through it.
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
+    let active;
     {
         let mut state = lock();
         apply(&mut state, request)?;
-        if request.contains_key("take") {
-            wbs_log::information("changeover", &format!("the operator takes {}", state.selector.active.word()));
-        }
-        save(&state);
-        worker::publish(&state);
+        active = state.selector.active;
     }
+    if request.contains_key("take") {
+        wbs_log::information("changeover", &format!("the operator takes {}", active.word()));
+    }
+    save();
+    clerk::publish();
     Ok(status())
 }
 
@@ -334,14 +363,19 @@ fn flows() -> std::sync::Arc<Vec<Value>> {
 
 /// Gives every error of the state as one line ("" none): the audio flows, then the picture probes.
 fn errors_of(state: &State) -> String {
-    let errors = [&state.error, &state.pictures[0].error, &state.pictures[1].error];
-    errors.into_iter().filter(|error| !error.is_empty()).cloned().collect::<Vec<_>>().join("; ")
+    let audio = Side::BOTH.into_iter().map(|side| {
+        let (flow, seen) = (&state.configuration.sources[side as usize].audio, &state.seen[side as usize]);
+        let is_missing = !flow.is_empty() && !seen.is_open && seen.is_missing;
+        if is_missing { format!("{}: {flow} not open (48 kHz audio only)", side.word().to_uppercase()) } else { String::new() }
+    });
+    audio.chain(state.pictures.iter().map(|judged| judged.error.clone())).filter(|error| !error.is_empty()).collect::<Vec<_>>().join("; ")
 }
 
 /// Gives GET /api/changeover. Why: the face draws from it; the parameters read their values in it.
 pub fn status() -> Value {
     let flows = flows();
-    let state = lock();
+    // A copy: the audio thread waits for this lock, and the text takes a while.
+    let state = lock().clone();
     let configuration = &state.configuration;
     let sources: Map<String, Value> = Side::BOTH
         .into_iter()
@@ -350,7 +384,7 @@ pub fn status() -> Value {
             let faults: Map<String, Value> = Condition::ALL.into_iter().map(|condition| (condition.word().to_string(), json!(seen.faults[condition as usize]))).collect();
             let value = json!({
                 "audio": flows.audio, "video": flows.video, "ancillary": flows.ancillary,
-                "label": seen.label, "channels": seen.channels,
+                "label": if seen.is_open { seen.label.as_str() } else { "" }, "channels": seen.channels,
                 "luma": state.pictures[side as usize].luma_percent,
                 "dbfs": seen.peak.iter().map(|&peak| decibels(peak)).collect::<Vec<_>>(),
                 "faults": faults, "severity": seen.severity, "assigned": !flows.audio.is_empty(),
@@ -412,6 +446,10 @@ fn hop_in(state: &State, flow: &str) -> Option<wbs_plugin::path::Hop> {
             .control("/api/changeover"),
     )
 }
+
+/// One test at a time uses the one state.
+#[cfg(test)]
+pub(crate) static TEST_STATE: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
