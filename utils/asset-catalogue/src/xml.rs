@@ -102,3 +102,17 @@ pub fn attribute_of(node: Node, name: &str) -> Option<String> {
 pub fn language_of(node: Node) -> Option<String> {
     node.ancestors().find_map(|around| around.attribute((XML_NAMESPACE, "lang"))).map(str::to_string).filter(|language| !language.is_empty())
 }
+
+/// Tells which attributes and child elements of `node` are not in `kept`, so that no loss is silent. `type*` in `kept` is
+/// each name that starts with `type`. Only names are told and never a value: it can be the name of a person.
+pub fn tell_others(node: Node, what: &str, kept: &[&str], not_read: &mut Vec<String>) {
+    let is_kept = |name: &str| kept.iter().any(|kept| kept.strip_suffix('*').map_or(*kept == name, |start| name.starts_with(start)));
+    let attributes = node.attributes().filter(|attribute| attribute.namespace().is_none()).map(|attribute| attribute.name());
+    let elements = node.children().filter(Node::is_element).map(|child| child.tag_name().name());
+    let mut lost: Vec<&str> = attributes.chain(elements).filter(|name| !is_kept(name)).collect();
+    lost.sort_unstable();
+    lost.dedup();
+    if !lost.is_empty() {
+        not_read.push(format!("{what}: not kept: {}", lost.join(", ")));
+    }
+}

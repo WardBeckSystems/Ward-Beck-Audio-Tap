@@ -16,10 +16,12 @@
 mod ebucore;
 mod entry;
 mod error;
+mod lineage;
 mod migrations;
 mod search;
 pub mod shared;
 mod store;
+pub mod timeline;
 pub mod types;
 mod wave;
 mod write_back;

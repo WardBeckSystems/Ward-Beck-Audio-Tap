@@ -87,6 +87,11 @@ pub struct Edit {
 }
 
 impl Edit {
+    /// Tells whether a person declares the value: at a page, or with a document that the person imports.
+    fn is_by_person(&self) -> bool {
+        self.authority == Authority::Operator && ["operator", "import"].contains(&self.source.kind.as_str())
+    }
+
     pub fn by_operator() -> Edit {
         Edit { source: Source::of("operator"), authority: Authority::Operator, revision: None }
     }
@@ -187,6 +192,9 @@ impl Store {
     ///
     /// The asset is an export only when the file says so (it names its source, and its recipe is an export) and nobody
     /// archived it. Everything else is archived. The same file again, or a copy at another place, gives the same asset.
+    ///
+    /// The first time that a file names its source, the data types keep it (`Entry::from_source`). What they refuse is in
+    /// `not_kept` of the answer, and the asset is registered all the same.
     pub fn register_file(&self, path: &Path) -> Result<Value> {
         let path = path.canonicalize().map_err(|error| Error::NotFound(format!("{}: {error}", path.display())))?;
         let place = path.to_str().ok_or_else(|| Error::Refused(format!("{}: the name is not Unicode text", path.display())))?;
@@ -198,6 +206,7 @@ impl Store {
         let uuid = file.uuid.as_ref().ok_or_else(|| Error::Refused(format!("{place}: the file has no UUID, so it has no identity to keep")))?;
         let role = if file.is_export() { "export" } else { "archived" };
         self.write(|transaction| {
+            let known_source: Option<String> = transaction.query_row("SELECT source_uuid FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0)).optional()?.flatten();
             let sql = format!("INSERT INTO asset (uuid, role, audio_sha256, source_uuid, registered_at, changed_at) VALUES (?1, ?2, ?3, ?4, {NOW}, {NOW}) ON CONFLICT DO NOTHING");
             transaction.execute(&sql, (uuid, role, &file.audio_sha256, &file.source))?;
             let known: Option<String> = transaction.query_row("SELECT audio_sha256 FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
@@ -211,7 +220,16 @@ impl Store {
             // Another asset at the same place: its file is gone from there, and so are its profile and its queue.
             transaction.execute("DELETE FROM asset_file WHERE path = ?1 AND asset_uuid <> ?2", (place, uuid))?;
             transaction.execute(&format!("INSERT INTO asset_file (path, asset_uuid, seen_at) VALUES (?1, ?2, {NOW}) ON CONFLICT (path) DO UPDATE SET seen_at = excluded.seen_at"), (place, uuid))?;
-            asset(transaction, uuid)
+            // Only the first time that the source is known: what a person removed afterwards does not come back.
+            let not_kept = match &file.source {
+                Some(source) if known_source.is_none() => add_from_source(transaction, uuid, source)?,
+                _ => Vec::new(),
+            };
+            let mut asset = asset(transaction, uuid)?;
+            if !not_kept.is_empty() {
+                asset["not_kept"] = json!(not_kept);
+            }
+            Ok(asset)
         })
     }
 
@@ -279,6 +297,7 @@ impl Store {
             if has(transaction, &uuid, data_type, &value)? {
                 return refused(format!("the asset has this value already ({})", data_type.name));
             }
+            (data_type.check_beside)(&value, transaction, &uuid)?;
             save(transaction, &uuid, data_type, &value, edit, Some((entry, position)))?;
             changed(transaction, &uuid)?;
             asset(transaction, &uuid)
@@ -317,6 +336,9 @@ pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &Data
     if !edit.authority.may_edit(data_type.tier) {
         return refused(format!("{}: the {} tier cannot be edited here", data_type.name, data_type.tier.name()));
     }
+    if data_type.by_person_only && !edit.is_by_person() {
+        return refused(format!("{}: only a person sets this value", data_type.name));
+    }
     let newest: i64 = transaction.query_row("SELECT revision FROM asset WHERE uuid = ?1", [uuid], |row| row.get(0))?;
     match edit.revision {
         Some(read) if read != newest => Err(Error::Conflict(format!("somebody changed the asset: it is at revision {newest}, the edit was made on {read}"))),
@@ -330,8 +352,28 @@ pub(crate) fn add(transaction: &Transaction, uuid: &str, data_type: &DataType, v
     if has(transaction, uuid, data_type, &value)? {
         return Ok(false);
     }
+    (data_type.check_beside)(&value, transaction, uuid)?;
     save(transaction, uuid, data_type, &value, edit, None)?;
     Ok(true)
+}
+
+/// Keeps what the file of the asset says of its source. Gives why a value was not kept.
+fn add_from_source(transaction: &Transaction, uuid: &str, source: &str) -> Result<Vec<String>> {
+    let edit = Edit::by_system(Source::of("file"));
+    let (mut added, mut not_kept) = (false, Vec::new());
+    for data_type in DATA_TYPES {
+        for value in (data_type.from_source)(source) {
+            match check_edit(transaction, uuid, data_type, &edit).and_then(|()| add(transaction, uuid, data_type, &value, &edit)) {
+                Ok(new) => added |= new,
+                Err(Error::Refused(reason)) => not_kept.push(reason),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    if added {
+        changed(transaction, uuid)?;
+    }
+    Ok(not_kept)
 }
 
 /// Tells whether the asset has this value.
