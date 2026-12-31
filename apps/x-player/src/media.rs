@@ -217,9 +217,18 @@ fn picture_elements(path: &Path, format: VideoFormat) -> Vec<String> {
 
 /// Decodes the whole sound of a file. A file with no sound gives none.
 fn sound_of(path: &Path) -> Result<Vec<f32>, String> {
-    let (_decoder, mut output) = launch(&sound_elements(path))?;
+    let (_decoder, output) = launch(&sound_elements(path))?;
+    // two channels of 48000 samples of four bytes each second
+    sound_in(output, LONGEST_FILE_SECONDS as u64 * 48_000 * 8)
+}
+
+/// Reads the sound that a decoder gives, at most `most_bytes`. Why: a file can say that it is short and decode to hours.
+fn sound_in(output: impl Read, most_bytes: u64) -> Result<Vec<f32>, String> {
     let mut bytes = Vec::new();
-    output.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    output.take(most_bytes + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > most_bytes {
+        return Err("LONGER THAN ONE HOUR".into());
+    }
     Ok(bytes.chunks_exact(4).map(|sample| f32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]])).collect())
 }
 
@@ -334,6 +343,12 @@ mod tests {
     fn a_file_name_cannot_speak_to_gstreamer() {
         let address = address_of(Path::new("/media/a b ! fakesink %\"é.mp4"));
         assert_eq!(address, "file:///media/a%20b%20%21%20fakesink%20%25%22%C3%A9.mp4");
+    }
+
+    #[test]
+    fn a_sound_longer_than_the_limit_is_refused() {
+        assert_eq!(sound_in(&1.0f32.to_le_bytes()[..], 4), Ok(vec![1.0]));
+        assert!(sound_in(std::io::repeat(0), 1000).is_err());
     }
 
     #[test]
