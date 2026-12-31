@@ -6933,7 +6933,6 @@ dependencies = [
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
- "wbs-sprockets",
 ]
 
 [[package]]
