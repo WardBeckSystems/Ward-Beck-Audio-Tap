@@ -152,7 +152,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "remove", "uuid", "entry_id", "revision"?}` | Removes a value |
 | `{"action": "import", "uuid", "xml", "source"?, "revision"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
-| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `null` removes it |
+| `{"action": "profile", "name", "data_types"}` | Makes an export profile: the data types that may go into a file. `review_note_markers` among them: the review notes that are not done also go into the file as markers (`cue ` and `adtl`). `null` removes it |
 | `{"action": "file_profile", "path", "profile"}` | Gives an export file its profile and writes it. `null`: nothing is written any more |
 | `{"action": "retry", "path"}` | Puts a `refused` or `failed` file into the queue again |
 | `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
@@ -165,6 +165,33 @@ database is locked, damaged or of a newer version. The log has the action and th
 curl -s -X POST http://127.0.0.1:8467/api/catalogue -d '{"action": "add", "uuid": "<uuid>", "data_type": "titles",
   "value": {"kind": "main", "texts": [{"language": "en", "text": "Winter concert"}, {"language": "fr-CA", "text": "Concert d’hiver"}]}}'
 ```
+
+### Review notes `/api/catalogue/notes`
+
+Notes at a sample of a recording, with answers (WBSps.ca-Site-building-tools #157). A note follows the lineage: it shows at the
+right sample of every file that was made from the recording ([utils/asset-catalogue](../utils/asset-catalogue/README.md#review-notes)).
+
+`GET /api/catalogue/notes?uuid=<uuid>` gives `{uuid, sample_rate, notes, cut_away, not_followed}`:
+
+| Field | What it is |
+|---|---|
+| `notes[].asset`, `steps`, `revision` | The asset that has the note, how many steps up the lineage it is (0: this one), and the revision of the note |
+| `notes[].note` | `{identifier, text, position: {sample, sample_rate, duration_samples?}, state, written_at, agent?, answers?: [{identifier, text, written_at, agent?}]}`; the position is that in its own asset. `state` is `open`, `answered` or `done` |
+| `notes[].places` | Where it is in this asset: `[{sample, sample_rate, duration_samples?, certainty, cut?}]`. `certainty` is `exact`, or `nearest` when it falls between two samples of another sample rate. `cut`: a part of its range is not in this file |
+| `notes[].reason` | Why `places` is empty: the place is not known, and it is not guessed |
+| `cut_away` | How many notes are about a part that is not in this file |
+
+| POST body | Does |
+|---|---|
+| `{"action": "add", "uuid", "note": {"identifier", "text", "position", "agent"?, "written_at"?}}` | Adds a note |
+| `{"action": "answer", "uuid", "note", "answer": {"identifier", "text", "agent"?, "written_at"?}}` | Answers the note with the identifier `note`. An open note is then `answered` |
+| `{"action": "change", "uuid", "note", "text"?, "state"?, "revision"}` | Changes the text or the state |
+| `{"action": "clip", "clip"}` | Gives the notes in a virtual clip, from its record; it keeps nothing |
+
+The caller makes each `identifier`. A note or an answer that is there already is not added again (`known: true`), so it can be sent
+again after a lost connection. 409: somebody changed or answered the note since `revision`. 404: no such asset or note. `agent`
+is `{who: "person", names: [{text}], agreed?: true}`: without `agreed` the name goes into no document and no file. The log has no
+text and no name.
 
 ### Make a new file from a recording: `POST /api/sprockets/asset`
 

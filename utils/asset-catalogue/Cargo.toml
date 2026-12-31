@@ -20,3 +20,5 @@ sha2 = "0.10"
 uuid = "1"
 # reads the comments of a FLAC copy
 wbs-asset-address.workspace = true
+# where the pieces of a virtual clip come from, so that a note is followed into it
+wbs-virtual-clips.workspace = true
