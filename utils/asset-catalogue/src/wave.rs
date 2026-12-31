@@ -23,7 +23,9 @@ const LONGEST_METADATA: u64 = 16 << 20;
 /// The most chunks of a file. Why: a file of zeros would give a chunk for every eight of them.
 const MOST_CHUNKS: usize = 1000;
 /// Why the chunks of a file with sizes of 64 bits are not copied.
-const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64)";
+const ABOVE_4_GIGABYTES: &str = "it is made for more than 4 gigabytes (RF64 or BW64), and nothing is written into such a file";
+/// The size in a 32-bit field that says: the size is in the chunk `ds64`.
+const SIZE_IS_ELSEWHERE: u64 = u32::MAX as u64;
 /// Why the chunks of a FLAC (Free Lossless Audio Codec) file are not copied: it has none.
 const IS_FLAC: &str = "it is a FLAC file";
 /// The size of one read of audio.
@@ -59,6 +61,8 @@ pub(crate) struct WaveFile {
     /// The bytes of the whole file.
     length: u64,
     chunks: Vec<Chunk>,
+    /// The file is RF64 or BW64: its sizes have 64 bits.
+    is_long: bool,
     /// Why the chunks cannot be copied one by one: a size is wrong. None: they can.
     fault: Option<String>,
 }
@@ -91,6 +95,16 @@ fn checksum_in(text: String) -> Option<String> {
     Some(text.to_ascii_lowercase()).filter(|text| text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
+/// Gives the length of the audio of a file whose sizes have 64 bits, and what is wrong with it. `said` is the size in the chunk
+/// `ds64`, and `left` is what the file has.
+fn long_audio(said: Option<u64>, left: u64) -> (u64, Option<String>) {
+    match said {
+        Some(size) if size <= left => (size, None),
+        Some(size) => (left, Some(format!("its chunk ds64 says {size} bytes of audio, and the file has {left}"))),
+        None => (left, Some("the size of its audio is missing: it has no whole chunk ds64 before the audio".into())),
+    }
+}
+
 /// Gives the recipe in `text`. None: it has another form.
 fn recipe_in(text: String) -> Option<serde_json::Value> {
     serde_json::from_str(&text).ok()
@@ -112,10 +126,7 @@ impl WaveFile {
         if !is_read || !(is_long || &form[..4] == b"RIFF") || &form[8..] != b"WAVE" {
             return refused(format!("{}: not a WAVE file", path.display()));
         }
-        let mut wave = WaveFile { length: file_length, ..WaveFile::default() };
-        if is_long {
-            wave.fault = Some(ABOVE_4_GIGABYTES.into());
-        }
+        let mut wave = WaveFile { length: file_length, is_long, ..WaveFile::default() };
         let mut position = 12;
         let (mut ixml, mut long_size) = (None, None);
         while position < file_length {
@@ -134,11 +145,7 @@ impl WaveFile {
                 b"axml" => wave.axml = Some(metadata_text(&mut file, chunk.length).map_err(fail)?),
                 b"fmt " => wave.format = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
                 b"ds64" if is_long => long_size = metadata_bytes(&mut file, chunk.length.min(16)).map_err(fail)?.get(8..16).and_then(|bytes| bytes.try_into().ok()).map(u64::from_le_bytes),
-                b"data" if is_long && chunk.length == u64::from(u32::MAX) => {
-                    // More than the file has is no size: then the audio is the last thing that is read.
-                    let left = file_length - chunk.start.min(file_length);
-                    chunk.length = long_size.unwrap_or(left).min(left);
-                }
+                b"data" if is_long && chunk.length == SIZE_IS_ELSEWHERE => (chunk.length, wave.fault) = long_audio(long_size, file_length.saturating_sub(chunk.start)),
                 b"bext" => wave.broadcast = metadata_bytes(&mut file, chunk.length).map_err(fail)?,
                 b"cue " | b"LIST" => {
                     let content = metadata_bytes(&mut file, chunk.length).map_err(fail)?;
@@ -238,7 +245,7 @@ impl WaveFile {
     /// Writes a new file at `target`: every chunk of the file at `path` as it is, then `markers` (whole chunks, in the place of our
     /// old ones), and `document` as the last chunk. Then it reads the new file back and checks that its audio has the stored checksum.
     pub fn write_with(&self, path: &Path, target: &Path, document: &str, markers: &[u8]) -> Result<()> {
-        if let Some(fault) = &self.fault {
+        if let Some(fault) = self.is_long.then_some(ABOVE_4_GIGABYTES).or(self.fault.as_deref()) {
             return refused(format!("the file cannot be copied: {fault}"));
         }
         let Some(checksum) = &self.audio_sha256 else { return refused("the file has no checksum of its audio: it is not finished") };

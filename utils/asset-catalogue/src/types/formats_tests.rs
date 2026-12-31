@@ -62,6 +62,38 @@ fn media_information(path: &Path) -> Option<[Value; 2]> {
     Some(["General", "Audio"].map(|kind| reading["media"]["track"].as_array().unwrap().iter().find(|track| track["@type"] == kind).unwrap().clone()))
 }
 
+/// Writes a take with sizes of 64 bits. Its audio is `length` bytes of a hole, which takes no room on the disk, and `said` is the
+/// size of the audio in the chunk `ds64`.
+fn write_long_take(path: &Path, length: u64, said: u64) {
+    let format = extensible_chunk(1, 64, 24, 24, 0);
+    write_broadcast_wave(path, &format, &[]);
+    let short = std::fs::read(path).unwrap();
+    let sizes = [&b"ds64\x1C\0\0\0"[..], &(short.len() as u64 + 28 + length).to_le_bytes(), &said.to_le_bytes(), &[0; 12]].concat();
+    let start = [b"RF64\xFF\xFF\xFF\xFFWAVE", &sizes[..], &short[12..short.len() - 4], &[0xFF; 4]].concat();
+    std::fs::write(path, &start).unwrap();
+    std::fs::File::options().write(true).open(path).unwrap().set_len(start.len() as u64 + length).unwrap();
+}
+
+/// A take of SPROCKETS above 4 gigabytes: its duration and its size are known. A wrong size in `ds64` gives no duration.
+#[test]
+fn a_take_above_4_gigabytes_has_its_duration() {
+    let folder = Folder::new("formats-long");
+    let path = folder.0.join("take.wav");
+    let frame_size = 64 * 3;
+    let frames = (5 << 30) / frame_size;
+    let length = frames * frame_size;
+    write_long_take(&path, length, length);
+    let format = format_of(&folder.store().register_file(&path).unwrap());
+    assert_eq!(format["duration"]["units"], json!(frames));
+    assert_eq!(format["file_size"], json!(path.metadata().unwrap().len()));
+    for said in [0, length - frame_size, length + 2, u64::MAX] {
+        write_long_take(&path, length, said);
+        let folder = Folder::new("formats-long-wrong");
+        let format = format_of(&folder.store().register_file(&path).unwrap());
+        assert_eq!((&format["duration"], &format["audio"]["channels"].is_i64()), (&Value::Null, &true), "{said}");
+    }
+}
+
 /// One rule for all that a file gives: its format (`from_file`) and its source (`from_source`).
 #[test]
 fn a_new_asset_is_at_revision_0_with_what_its_file_gives_and_a_known_one_goes_up_by_one() {
