@@ -9,6 +9,7 @@
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
+//! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document
 //! POST /api/catalogue {"action": "register", path | uuid}
@@ -96,6 +97,8 @@ fn read(query: &str) -> Result<Value> {
         Ok(json!({"found": store()?.search(&search)?}))
     } else if query_value(query, "assets").is_some() {
         Ok(json!({"assets": store()?.assets(number(query, "assets", 0)?, number(query, "limit", 50)?)?}))
+    } else if let Some(day) = query_value(query, "broadcast_day") {
+        Ok(json!({"dates": store()?.broadcast_day(&day)?}))
     } else if query_value(query, "queue").is_some() {
         Ok(json!({"queue": store()?.write_backs()?}))
     } else {

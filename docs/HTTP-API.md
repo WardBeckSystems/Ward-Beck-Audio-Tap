@@ -75,6 +75,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?uuid=<uuid>` | The asset: `role` (`archived`, `export`), `revision`, `files`, and `entries` by data type, each `{entry_id, value, source, changed_at, may_leave}` |
 | `/api/catalogue?search=<words>` | `{found: [{uuid, entry_id, data_type, language, text}]}`. `&language=fr`, `&data_type=titles`, `&limit=` |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
+| `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language) |
 

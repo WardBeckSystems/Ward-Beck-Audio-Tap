@@ -25,6 +25,7 @@ data_types! {
     // #175 description
     descriptions::Description,
     // #176 date
+    dates::AssetDate,
     // #177 type
     // #178 format: files and audio
     // #179 format: audioFormatExtended (inside the parent element of #178)

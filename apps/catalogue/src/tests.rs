@@ -28,6 +28,16 @@ fn act(body: Value) -> (u16, Value) {
     (status, serde_json::from_str(&body).unwrap())
 }
 
+/// Adds an item at 1 a.m. that is on the broadcast day before, and reads both days.
+fn check_broadcast_day() {
+    let item = json!({"kind": "issued", "dates": {"date": "2026-12-31", "time": "01:00:00-05:00"}, "broadcast_day": "2026-12-30"});
+    assert_eq!(act(json!({"action": "add", "uuid": ASSET, "data_type": "dates", "value": item})).0, 200);
+    let (status, answer) = get("broadcast_day=2026-12-30");
+    assert_eq!((status, &answer["dates"][0]["uuid"], &answer["dates"][0]["date"]), (200, &json!(ASSET), &json!("2026-12-31")));
+    assert_eq!(get("broadcast_day=2026-12-31").1, json!({"dates": []}));
+    assert_eq!(get("broadcast_day=today").0, 400);
+}
+
 /// Adds a person who did not agree to be named. The page shows the name, and the document does not have it.
 fn check_people() {
     let person = json!({"kind": "creator", "party": {"who": "person", "names": [{"text": "Testa Undeclared"}]}});
@@ -62,6 +72,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get("").1["assets"], 1);
     assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);
     assert_eq!(get("queue=1").1, json!({"queue": []}));
+    check_broadcast_day();
     check_people();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
