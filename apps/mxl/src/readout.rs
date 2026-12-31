@@ -232,6 +232,8 @@ impl MxlEngine {
         if let Some(ring_map) = self.external_ring(flow_id) {
             // A writer that stopped (no commit for METER_STALL) is silent, not its last 100 milliseconds for ever.
             let (peak, rms) = if current_tai_ns().saturating_sub(ring_map.tai_nanoseconds()) > wbs_mxl::METER_STALL.as_nanos() as u64 {
+                // Asking for the head marks the read, so a meter alone starts a stopped place again (Tap #38).
+                let _ = ring_map.head();
                 (vec![0.0; ring_map.channel_count], vec![0.0; ring_map.channel_count])
             } else {
                 ring_map.levels((ring_map.sample_rate / 10).max(1) as usize)

@@ -631,9 +631,13 @@ fn a_level_change_of_another_process_shows_within_100_milliseconds() {
     println!("level change seen: levels after {seen_level:?}, PCM after {seen_pcm:?}");
     assert!(seen_level.is_some_and(|elapsed| elapsed.as_millis() < 100), "the levels show the change within 100 ms: {seen_level:?}");
     assert!(seen_pcm.is_some_and(|elapsed| elapsed.as_millis() < 100), "the PCM carries the change within 100 ms: {seen_pcm:?}");
-    // A writer that stopped is silent after 1 second, not its last level for ever.
+    // A writer that stopped is silent after 1 second, not its last level for ever. A meter of it is still a reader:
+    // its place reads the mark and starts again.
     std::thread::sleep(std::time::Duration::from_millis(1100));
+    let mark = Path::new(writer_flow.flow_dir()).join("read.stamp");
+    let _ = fs::remove_file(&mark);
     assert!(peak(&test_engine) <= -120.0, "a stopped writer reads silent ({})", peak(&test_engine));
+    assert!(mark.exists(), "a meter read of a stopped writer marks the flow");
     test_engine.stop();
     let _ = fs::remove_dir_all(&base);
 }
