@@ -71,6 +71,16 @@ pub trait Entry: Serialize + DeserializeOwned {
     fn may_leave(&self) -> bool {
         true
     }
+    /// Checks the value beside what the catalogue has: the other values of this asset and of other assets. It runs just
+    /// before the value is kept, in the same transaction.
+    fn check_beside(&self, _connection: &Connection, _asset: &str) -> Result<()> {
+        Ok(())
+    }
+    /// Values that an asset has because its file names the asset `source` as what it was made from. They are kept when the
+    /// file is first registered, and a person can change or remove them afterwards.
+    fn from_source(_source: &str) -> Vec<Self> {
+        Vec::new()
+    }
     /// Values that every asset has without anybody entering them. They are shown and exported, and not kept.
     fn always(_asset: &str) -> Vec<Self> {
         Vec::new()
@@ -103,6 +113,8 @@ pub struct DataType {
     pub(crate) save: fn(&EntryRow, &Value) -> Result<()>,
     pub(crate) load: fn(&EntryRow) -> Result<Value>,
     pub(crate) may_leave: fn(&Value) -> bool,
+    pub(crate) check_beside: fn(&Value, &Connection, &str) -> Result<()>,
+    pub(crate) from_source: fn(&str) -> Vec<Value>,
     pub(crate) always: fn(&str) -> Vec<Value>,
     /// Puts a value into `coreMetadata`.
     pub(crate) write_xml: fn(&Value, &mut Element) -> Result<()>,
@@ -133,6 +145,8 @@ impl DataType {
             },
             load: |row| Ok(json!(Kind::load(row)?)),
             may_leave: |value| read::<Kind>(value).is_ok_and(|entry| entry.may_leave()),
+            check_beside: |value, connection, asset| read::<Kind>(value)?.check_beside(connection, asset),
+            from_source: |source| Kind::from_source(source).iter().map(|entry| json!(entry)).collect(),
             always: |asset| Kind::always(asset).iter().map(|entry| json!(entry)).collect(),
             write_xml: |value, core| {
                 Kind::place(core, read::<Kind>(value)?.to_xml());

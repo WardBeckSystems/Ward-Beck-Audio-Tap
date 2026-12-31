@@ -32,19 +32,26 @@ data_types! {
     // #179 format: audioFormatExtended (inside the parent element of #178)
     // #180 format: loudness (inside the parent element of #178)
     // #181 dc:source
+    sources::SourceStatement,
     // #182 language
     languages::Language,
     // #183 relation, isVersionOf, hasPart and the other relations
+    relations::Relation,
     // #184 coverage
     coverage::Coverage,
     // #185 rights
     // #186 version
+    versions::Version,
     // #187 publicationHistory
     // #188 planning
     // #189 rating, audienceRating
     // #190 event, action
+    events::Event,
     // #191 part
+    parts::Part,
     // #192 textLine
+    text_lines::TextLine,
     // #193 artefact, costume, food, animal and the stage properties
+    equipment::Equipment,
     // #194 the Ward-Beck extensions
 }

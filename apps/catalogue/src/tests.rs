@@ -67,6 +67,12 @@ fn the_routes_register_edit_search_and_export() {
     let (status, answer) = act(json!({"action": "import", "uuid": ASSET, "xml": document}));
     assert_eq!((status, &answer["imported"]["added"]), (200, &json!(0)));
     assert_eq!(act(json!({"action": "remove", "uuid": ASSET, "entry_id": entry})).0, 200);
+    // A relation is read from its other end too, also when that asset is not in the catalogue.
+    let source = "019b7212-0000-7000-8000-00000000000c";
+    let (status, asset) = act(json!({"action": "add", "uuid": ASSET, "data_type": "relations", "value": {"relation": "isDerivedFrom", "target": {"asset": source}}}));
+    assert_eq!(status, 200, "{asset}");
+    assert_eq!(get(&format!("lineage={source}")).1["descendants"], json!([{"uuid": ASSET, "steps": 1, "in_catalogue": true}]));
+    assert_eq!(get("lineage=019b7212-0000-7000-8000-00000000000d").0, 404);
     assert_eq!(get("search=nuit").1, json!({"found": []}));
     // What everybody can read of the state has no metadata in it.
     assert_eq!(get("").1["assets"], 1);

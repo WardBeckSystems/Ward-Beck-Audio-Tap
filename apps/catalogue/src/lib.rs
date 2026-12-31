@@ -8,6 +8,7 @@
 //!                                        control protocol reads it
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
+//! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
 //! GET  /api/catalogue?assets=<offset>    {assets: [{uuid, role, revision, changed_at}]}, the last changed one first; &limit=
 //! GET  /api/catalogue?broadcast_day=…    {dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}: that day in its order
 //! GET  /api/catalogue?queue=1            {queue: [{path, uuid, state, revision, attempts, message, changed_at}]}
@@ -92,6 +93,8 @@ fn number(query: &str, key: &str, otherwise: u32) -> Result<u32> {
 fn read(query: &str) -> Result<Value> {
     if let Some(uuid) = query_value(query, "uuid") {
         store()?.asset(&uuid)
+    } else if let Some(uuid) = query_value(query, "lineage") {
+        store()?.lineage(&uuid)
     } else if let Some(words) = query_value(query, "search") {
         let search = Search { words, language: query_value(query, "language"), data_type: query_value(query, "data_type"), limit: number(query, "limit", 0)? };
         Ok(json!({"found": store()?.search(&search)?}))
