@@ -158,10 +158,17 @@ fn chunk_bytes(file: &mut impl Read, size: u32, most: u64) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
+/// The most chunks before the audio. Why: each one reads the file anew, and a file of nothing but empty chunks takes hours.
+const MOST_CHUNKS: usize = 1024;
+
 /// Reads the chunks up to the audio.
 fn read_chunks(file: &mut BufReader<File>) -> Result<Chunks, String> {
-    let (mut position, mut format, mut long_size) = (12u64, None, None);
+    let (mut position, mut format, mut long_size, mut count) = (12u64, None, None, 0);
     while let Some((name, size)) = chunk_header(file) {
+        count += 1;
+        if count > MOST_CHUNKS {
+            return Err("too many chunks for a recording".into());
+        }
         let start = position + 8;
         match &name {
             b"ds64" => {
@@ -246,6 +253,18 @@ mod tests {
         assert!(audio_length(Some(0), 60, 6).1.unwrap().contains("not closed"));
         assert_eq!(audio_length(Some(0), 0, 6), (0, None));
         assert!(audio_length(Some(601), 601, 6).1.unwrap().contains("inside a frame"));
+    }
+
+    #[test]
+    fn a_file_of_nothing_but_chunks_is_refused() {
+        let path = std::env::temp_dir().join(format!("wbs-audio-profile-chunks-{}.wav", std::process::id()));
+        let open = |count: usize| {
+            let format = b"fmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0";
+            std::fs::write(&path, [&b"RIFF\0\0\0\0WAVE"[..], format, &b"JUNK\0\0\0\0".repeat(count), b"data\0\0\0\0"].concat()).unwrap();
+            WaveReader::open(&path).map(|_| ())
+        };
+        assert_eq!((open(1000), open(1024)), (Ok(()), Err("too many chunks for a recording".into())));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
