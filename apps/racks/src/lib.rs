@@ -375,8 +375,9 @@ fn device(id: &str, module: &Module) -> wbs_plugin::Device {
         },
         reads: [&module.source, &module.key].into_iter().filter(|flow| !flow.is_empty()).cloned().collect(),
         endpoints: vec![format!("/api/racks#{id}"), format!("/api/racks/{id}")],
+        // one input place (the source), listed also while nothing is connected (XTM (Ward-Beck XTM console) issue 260)
         extra: json!({"module": module.insert.module, "source_label": module.source_label, "key_label": module.key_label,
-                      "channels": module.channels, "rate": module.rate, "error": module.error}),
+                      "channels": module.channels, "rate": module.rate, "error": module.error, "input_places": 1}),
     }
 }
 

@@ -879,6 +879,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 |---|---|---|
 | `/api/params` | GET | Parameters. `?since=rev`, `module=`, `path=a,b`, `limit=` (max. 500), `from=`. |
 | `/api/params` | POST | `{"path", "value"}`. An action takes only `path`. |
+| `/api/inputs` | GET | The inputs of every module: `{plugin: {input: {source, state, level_db}}}`. `state` is `null` (nothing connected), `connected`, `silent` or `active`. Each input is also three read-only parameters, `inputs/<plugin>/<input>/source`, `/state` and `/level_db`, which every control protocol serves first in the module's tree and the MIDI 2.0 profile lists first. A device lists an input place also while nothing is connected when its `extra` says `"input_places": <count>`. The IS-12 handle of such a parameter is made from its path, so it is the same in every process layout. `python3 host/tests/protocol-trees.py --tap <URL>` compares the tree of each protocol with the registry, name for name. |
 | `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. A parameter that `GET /api/params` gives with `"without_undo": true` (a listen key: SOLO, PFL, AFL, SOLO CLEAR, the mode of SOLO) is never in it. |
 | `/api/params/undo` | POST | `{"rev": n}`, `{"n": 1}` or `{"redo": true}`. Add `"arm": true` for an on-air parameter. |
 | `/api/plugins` | GET | Plugins, routes, devices. `?plugin=name`. |
