@@ -64,8 +64,13 @@ pub(crate) struct Discovery {
     thread: OnceLock<Thread>,
 }
 
+/// One question of a look: the flow, and the flow object that a held input reads now (None: the input is not held).
+type Question = (String, Option<Arc<MxlFlow>>);
+/// The answer to one question: the opened input, or why it cannot be one.
+type Answer = (Question, Result<Reader, String>);
+
 /// Opens the routed flow `flow_id` as an input of the router, or gives why it cannot be one.
-fn open_input(flow_id: &str) -> Result<Reader, String> {
+pub(crate) fn open_input(flow_id: &str) -> Result<Reader, String> {
     match Reader::open(flow_id) {
         Some(reader) if reader.rate() != SAMPLE_RATE => Err(format!("{flow_id}: {} Hz (the router runs at 48 kHz)", reader.rate())),
         Some(reader) if !(1..=MAXIMUM_CHANNELS).contains(&reader.channels()) => Err(format!("{flow_id}: {} channels", reader.channels())),
@@ -91,31 +96,40 @@ impl Discovery {
     /// input of this process if its writer made it again. Gives the time until the next one is due, or None when there is
     /// none. `closing` is an empty list that the caller keeps, so that the list of the audio loop keeps its room.
     pub(crate) fn look(&self, now: Instant, closing: &mut Vec<Reader>) -> Option<Duration> {
-        let due: Vec<(String, Option<Arc<MxlFlow>>)> = {
-            let mut mail = lock(&self.mail);
-            std::mem::swap(&mut mail.retired, closing);
-            mail.wanted
-                .iter_mut()
-                .filter(|wanted| wanted.is_open_question() && wanted.tried.is_none_or(|tried| now.duration_since(tried) >= TRY_AGAIN))
-                .map(|wanted| {
-                    wanted.tried = Some(now);
-                    (wanted.flow_id.clone(), wanted.own.clone().filter(|_| wanted.held))
-                })
-                .collect()
-        };
+        let due = self.questions(now, closing);
         closing.clear();
         // No lock while a flow is looked for. `before` is the flow of a held input that the loop reads now.
-        let answers: Vec<(String, Option<Arc<MxlFlow>>, Result<Reader, String>)> = due
+        let answers = due
             .into_iter()
             .filter(|(flow_id, before)| before.as_ref().is_none_or(|held| engine().flow(flow_id).is_some_and(|current| !Arc::ptr_eq(held, &current))))
-            .map(|(flow_id, before)| {
-                let answer = open_input(&flow_id);
-                (flow_id, before, answer)
+            .map(|question| {
+                let answer = open_input(&question.0);
+                (question, answer)
             })
             .collect();
+        self.deliver(answers, now)
+    }
+
+    /// Takes the readers that were let go into `closing`, and gives each input that is due. Why: apart from `deliver`, so
+    /// that a test changes the routes between the two, as the audio loop can.
+    pub(crate) fn questions(&self, now: Instant, closing: &mut Vec<Reader>) -> Vec<Question> {
+        let mut mail = lock(&self.mail);
+        std::mem::swap(&mut mail.retired, closing);
+        mail.wanted
+            .iter_mut()
+            .filter(|wanted| wanted.is_open_question() && wanted.tried.is_none_or(|tried| now.duration_since(tried) >= TRY_AGAIN))
+            .map(|wanted| {
+                wanted.tried = Some(now);
+                (wanted.flow_id.clone(), wanted.own.clone().filter(|_| wanted.held))
+            })
+            .collect()
+    }
+
+    /// Puts the answers into the mailbox, and gives the time until the next input is due (see `look`).
+    pub(crate) fn deliver(&self, answers: Vec<Answer>, now: Instant) -> Option<Duration> {
         let mut guard = lock(&self.mail);
         let Mail { wanted, opened, failed, .. } = &mut *guard;
-        for (flow_id, before, answer) in answers {
+        for ((flow_id, before), answer) in answers {
             // A route that was taken away, or an input that the loop let go in the meantime, gets no answer.
             let Some(entry) = wanted.iter_mut().find(|entry| entry.flow_id == flow_id) else { continue };
             let still_asked = match &before {
