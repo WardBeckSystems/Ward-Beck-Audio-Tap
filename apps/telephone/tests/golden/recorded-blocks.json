@@ -1,0 +1,38 @@
+{
+  "on air": {
+    "flows": {
+      "wbs-telephone-1": "48000 frames d7f5b420eb07e476"
+    },
+    "to the caller": "8000 samples 85a4acdd4d3cc26b",
+    "left out": [
+      "wbs-telephone-1"
+    ]
+  },
+  "off air": {
+    "flows": {
+      "wbs-telephone-1": "62400 frames cfa44c294775f58e"
+    },
+    "to the caller": "10400 samples f2df2aa0451b7b5e",
+    "left out": [
+      "wbs-telephone-1"
+    ]
+  },
+  "held and back": {
+    "flows": {
+      "wbs-telephone-1": "91200 frames 40381cd7b8484355"
+    },
+    "to the caller": "15200 samples 674cf3db86bc386f",
+    "left out": [
+      "wbs-telephone-1"
+    ]
+  },
+  "a call of 8 kilohertz": {
+    "flows": {
+      "wbs-telephone-1": "115200 frames 04f52d80df7561c7"
+    },
+    "to the caller": "19200 samples a6942c311fa6f18c",
+    "left out": [
+      "wbs-telephone-1"
+    ]
+  }
+}

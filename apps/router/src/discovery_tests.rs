@@ -9,7 +9,7 @@ use crate::discovery::{open_input, Discovery, Wanted, TRY_AGAIN};
 use crate::worker::Worker;
 use crate::{Output, Router, DESTINATIONS, OUTPUTS, SAMPLE_RATE};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use wbs_mxl::{engine, media_now, MxlFlow};
 use wbs_rackio::{lock, Reader, MAXIMUM_CHANNELS};
 
@@ -130,6 +130,21 @@ fn an_input_made_again_at_another_rate_is_let_go() {
     assert!(!mail.wanted[0].held && mail.wanted[0].own.is_none());
 }
 
+/// Waits until only the test and the register of flows hold `flow`, and tells if that comes within 5 seconds.
+///
+/// Why a wait, and not one count: a look at the register (`wbs_mxl::registered_flows`, also each `Reader::open` of a test
+/// beside this one) holds every flow for a moment. A reader that stays open holds it for ever.
+fn no_reader_holds(flow: &Arc<MxlFlow>) -> bool {
+    let start = Instant::now();
+    while Arc::strong_count(flow) != 2 {
+        if start.elapsed() > Duration::from_secs(5) {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
 /// A reader that arrives after its route is gone, and a reader of a route that is taken away, both go back to the
 /// discovery, which closes them.
 #[test]
@@ -142,19 +157,19 @@ fn the_reader_of_a_removed_route_is_closed_by_the_discovery() {
     let discovery = worker.discovery();
     let (time, now) = (media_now(SAMPLE_RATE), Instant::now());
     let mut closing: Vec<Reader> = Vec::new();
-    let holders = Arc::strong_count(&flow);
+    assert!(no_reader_holds(&flow));
 
     // Taken by the loop, then the route goes.
     route(true);
     worker.pass(1, time, now);
     discovery.look(now, &mut closing);
     worker.pass(1, time, now);
-    assert!(Arc::strong_count(&flow) > holders, "the loop reads the flow");
+    assert!(Arc::strong_count(&flow) > 2, "the loop reads the flow");
     route(false);
     worker.pass(2, time, now);
     assert_eq!(lock(&discovery.mail).retired.len(), 1, "the loop closes nothing itself");
     discovery.look(now, &mut closing);
-    assert_eq!(Arc::strong_count(&flow), holders, "closed");
+    assert!(no_reader_holds(&flow), "closed");
 
     // Opened, and the route goes before the loop takes the reader.
     route(true);
@@ -165,5 +180,5 @@ fn the_reader_of_a_removed_route_is_closed_by_the_discovery() {
     worker.pass(4, time, now);
     assert_eq!(lock(&discovery.mail).retired.len(), 1);
     discovery.look(now, &mut closing);
-    assert_eq!(Arc::strong_count(&flow), holders, "closed");
+    assert!(no_reader_holds(&flow), "closed");
 }

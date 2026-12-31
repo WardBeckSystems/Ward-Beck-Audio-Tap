@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
+use wbs_rackio::block_loop::{self, BlockWorker};
 use wbs_rackio::pace::{loud64, Pace, MIXER_REST};
 use wbs_rackio::dropouts::Counts;
 use wbs_rackio::{peaks_of_double_samples, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNELS, RING_SECONDS};
@@ -392,31 +393,52 @@ impl Worker {
 /// Runs the router on its own thread: each 1 millisecond it does one pass (`Worker::pass`). It does not return.
 pub(crate) fn worker() {
     let dropouts = wbs_rackio::dropouts::counter("router");
-    let mut state = Worker::new(router(), dropouts);
+    let state = Worker::new(router(), dropouts);
     // Started before this thread is made real-time: a new thread takes the scheduling of the one that makes it.
     let discovery = state.discovery();
     // Linux keeps 15 characters of a thread name.
     if let Err(error) = std::thread::Builder::new().name("router-search".into()).spawn(move || discovery.run()) {
         wbs_log::error("router", &format!("no discovery thread, so no input is opened: {error}"));
     }
-    // Real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
-    let _ = wbs_rackio::real_time::promote(wbs_rackio::real_time::PRIORITY);
-    // The pace: each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38). Why:
-    // with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
-    let mut pace = Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST);
-    loop {
+    // `run` makes the thread real-time first: a 1 millisecond loop must not wait behind the load (Ward-Beck-Audio-Tap#34).
+    block_loop::run(move || Routing::new(state, dropouts), None);
+}
+
+/// The worker with its pace, as the shared loop drives it (XTM.WBSps.ca#301).
+struct Routing {
+    worker: Worker,
+    /// Each 1 millisecond while sound goes through, each 20 milliseconds once every output was silent for 4 s (Tap #38).
+    /// Why: with nothing routed the router wrote silence 1,000 times a second. A route change wakes it at once.
+    pace: Pace,
+    dropouts: &'static Counts,
+    /// The revision of the route table at this pass.
+    revision: u64,
+}
+
+impl Routing {
+    fn new(worker: Worker, dropouts: &'static Counts) -> Routing {
+        Routing { worker, pace: Pace::new(Instant::now(), Duration::from_millis(TICK_MILLISECONDS), MIXER_REST), dropouts, revision: 0 }
+    }
+}
+
+impl BlockWorker for Routing {
+    /// Looks at the deadline and at the revision of the routes. `Worker::pass` takes the routes.
+    fn rewire(&mut self) {
         // A pass is due each TICK_MILLISECONDS; one 20 milliseconds late has lost its margin (docs/ELASTIC-DSP.md step 1).
-        dropouts.tick(Duration::from_millis(20));
-        let now_revision = REVISION.load(Ordering::Acquire);
-        if now_revision != state.revision {
-            pace.wake(Instant::now());
+        self.dropouts.tick(Duration::from_millis(20));
+        self.revision = REVISION.load(Ordering::Acquire);
+        if self.revision != self.worker.revision {
+            self.pace.wake(Instant::now());
         }
+    }
+
+    fn mix_block(&mut self) -> Duration {
         let now_absolute = ((wbs_common::current_tai_nanoseconds() as u128 * SAMPLE_RATE as u128) / 1_000_000_000u128) as u64;
-        let heard = state.pass(now_revision, now_absolute, Instant::now());
-        let wait = pace.after(heard, Instant::now());
+        let heard = self.worker.pass(self.revision, now_absolute, Instant::now());
+        let wait = self.pace.after(heard, Instant::now());
         if wait > Duration::from_millis(TICK_MILLISECONDS) {
-            dropouts.rest(); // a rest pass is no late pass
+            self.dropouts.rest(); // a rest pass is no late pass
         }
-        std::thread::sleep(wait);
+        wait
     }
 }

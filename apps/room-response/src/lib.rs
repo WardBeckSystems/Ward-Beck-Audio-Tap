@@ -28,7 +28,7 @@ pub use worker::start;
 
 use response::{Measurement, LEVELS, RATE};
 use serde_json::{json, Map, Value};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// The flow that carries the sweep.
 pub const SWEEP_FLOW: &str = "wbs-room-sweep";
@@ -43,7 +43,7 @@ pub enum Stage {
     Failed,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct State {
     /// the flow that is recorded; empty: none chosen
     pub input: String,
@@ -55,8 +55,8 @@ pub struct State {
     pub run: u64,
     /// from 0 to 1 while running
     pub progress: f64,
-    /// the last measurement that succeeded, with the number of its run
-    pub measurement: Option<(u64, Measurement)>,
+    /// the last measurement that succeeded, with the number of its run. Shared, so that a copy of the state is short
+    pub measurement: Option<(u64, Arc<Measurement>)>,
 }
 
 impl Default for State {
@@ -143,7 +143,8 @@ pub fn status() -> Value {
     let input = lock().input.clone();
     let input_path = if input.is_empty() { Vec::new() } else { wbs_plugin::path::chain(&input) };
     let input_path: Vec<&str> = input_path.iter().map(|step| wbs_plugin::path::text_of(step)).collect();
-    let state = lock();
+    // The audio thread waits for this lock: it is held for the copy only.
+    let state = lock().clone();
     let result = state.measurement.as_ref().map(|(run, measured)| {
         json!({"delay_seconds": measured.delay_seconds, "slice_seconds": response::SLICE_STEP as f64 / RATE as f64, "full": measured.full, "bass": measured.bass, "run": run})
     });
