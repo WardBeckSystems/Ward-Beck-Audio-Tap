@@ -13,6 +13,7 @@ cargo test -p wbs-plugin -p wbs-common -p wbs-values -p wbs-log -p wbs-sys -p wb
 cargo test -p wbs-transport-stream -- --include-ignored   # --include-ignored needs ffmpeg
 cargo test --manifest-path utils/telephone/Cargo.toml      # a workspace of its own
 bash utils/telephone/test-exchange/run.sh                  # the same against Asterisk; needs docker
+python3 reaper/test/run.py                                  # the REAPER scripts, with a stand-in for REAPER; needs curl and Lua 5.4
 target/release/ward-beck-audio-tap --check
 ```
 
