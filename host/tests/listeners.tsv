@@ -10,9 +10,8 @@ host/src/http.rs                                           1  tap-http          
 host/src/panels.rs                                         1  panel-line,panel-turret        the panel pages
 host/src/racks/child.rs                                    1  rack                           a rack process
 host/src/instance.rs                                       1  probe                          is the Tap port free
-apps/aes67/src/ravenna.rs                                  2  rtsp-aes67,mdns                RTSP and its announcement
+apps/aes67/src/ravenna.rs                                  1  rtsp-aes67                     RTSP
 apps/aoip/src/listen.rs                                    1  sip,sap,ptp-event,ptp-general  one socket each kind of announcement
-apps/discovery/src/bonjour.rs                              1  mdns                           the browse and the announcements
 apps/discovery/src/nmos.rs                                 1  nmos-node                      the node API
 apps/discovery/src/rtsp.rs                                 1  rtsp-discovery                 the wrapped streams
 apps/discovery/src/sap.rs                                  1  sap                            the SAP listener
@@ -22,7 +21,6 @@ apps/transport-stream-receiver/src/worker.rs               2  transport-in      
 apps/nmos/src/is04.rs                                      1  probe                          is the address one of this computer
 apps/ntp/src/standby.rs                                    1  send                           asks a time server
 apps/x-ccu/src/visca.rs                                    1  send                           VISCA commands and their answers
-apps/x-blackmagic/src/discovery.rs                         1  mdns                           browses for switchers and decks
 apps/x-blackmagic/src/link.rs                              1  send                           talks to an ATEM switcher
 apps/x-companions/node/manager.mjs                         1  send                           OSC that a plugin asks to send
 apps/x-gateways/src/real.rs                                1  send                           a test against real equipment
@@ -33,24 +31,20 @@ apps/x-ptz/src/engine.rs                                   2  ptz-freed,ptz-tsl 
 apps/x-ptz/src/sim.rs                                      1  outside                        the simulated camera of the ptz-sim program and the tests
 apps/x-tally/src/control.rs                                3  tally-tsl-in,send              the TSL inputs, UDP and TCP; one more place only sends
 apps/x-tally/src/lib.rs                                    1  send                           tallies
-modules/SUB MODULE - AES70.WBSps.ca/rust/src/lib.rs                     2  aes70,mdns                     the device and its announcement
+modules/SUB MODULE - AES70.WBSps.ca/rust/src/lib.rs                     1  aes70                          the device
 modules/SUB MODULE - ANC.WBSps.ca/rust/src/receiver.rs                  1  rtp                            the ANC receiver
+modules/SUB MODULE - ANC.WBSps.ca/rust/src/scte_listener.rs             1  scte-104                       waits for an automation system, when a person turns it on
 modules/SUB MODULE - ANC.WBSps.ca/rust/wire/src/lib.rs                  1  send                           the ANC transmitter
 modules/SUB MODULE - Codec-Link.WBSps.ca/rust/src/net.rs                3  codec-rtp                      the receiver and its group join; one more place only sends
-modules/SUB MODULE - Ember-Plus.WBSps.ca/rust/src/bonjour.rs            1  mdns                           announcement and finder
 modules/SUB MODULE - Ember-Plus.WBSps.ca/rust/src/provider.rs           1  ember                          the provider
 modules/SUB MODULE - MOS.WBSps.ca/rust/src/link.rs                      2  mos                            the four ports
-modules/SUB MODULE - NMOS-IS-04.WBSps.ca/rust/src/lib.rs                1  mdns                           browse and the registry announcement
 modules/SUB MODULE - NMOS-IS-04.WBSps.ca/rust/src/nvidia.rs             1  nmos-controller                publishes the controller page
 modules/SUB MODULE - NMOS-IS-04.WBSps.ca/rust/src/toolkit.rs            2  nmos-registry,amwa-testing     containers on the host network; one place only looks
 modules/SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/http.rs               1  nmos-is07                      the node
-modules/SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/registrar.rs          1  mdns                           registration
-modules/SUB MODULE - NMOS-IS-12.WBSps.ca/rust/src/registrar.rs          1  mdns                           registration
 modules/SUB MODULE - NMOS-IS-12.WBSps.ca/rust/src/server.rs             1  nmos-is12                      the node
-modules/SUB MODULE - OSC.WBSps.ca/rust/src/lib.rs                       3  osc,mdns                       UDP, TCP and the announcement
+modules/SUB MODULE - OSC.WBSps.ca/rust/src/lib.rs                       2  osc                            UDP and TCP
 modules/SUB MODULE - OSC.WBSps.ca/rust/src/server.rs                    1  send                           messages to a device
 modules/SUB MODULE - RPC.WBSps.ca/rust/src/lib.rs                       1  rpc                            the server
-modules/SUB MODULE - SMPTE-ST2138.WBSps.ca/rust/src/bonjour.rs          1  mdns                           announcement and browse
 modules/SUB MODULE - SMPTE-ST2138.WBSps.ca/rust/src/lib.rs              1  st2138                         the provider
 modules/SUB MODULE - SNMP.WBSps.ca/rust/src/client.rs                   1  send                           asks another agent
 modules/SUB MODULE - SNMP.WBSps.ca/rust/src/lib.rs                      2  snmp                           the agent, on 161 or 1161
@@ -58,6 +52,8 @@ modules/SUB MODULE - Timer.WBSps.ca/rust/src/scoreboard_receive.rs      1  rtp  
 modules/SUB MODULE - WebRTC.WBSps.ca/rust/src/session.rs                1  webrtc                         one socket each session
 SUB MODULE - core/utils/net/src/join.rs                                      2  rtp                            the one gate of the multicast joins
 SUB MODULE - core/utils/net/src/lib.rs                                       1  probe                          which address this computer has
+SUB MODULE - core/utils/net/src/mdns.rs                                      1  mdns                           the one Bonjour daemon: each announcement and browse
+SUB MODULE - core/utils/net/src/send.rs                                      1  probe                          which adapter a packet would leave by
 utils/sacn/src/sender.rs                                   1  send                           sACN
 utils/transport-stream/src/send.rs                         1  send                           MPEG (Moving Picture Experts Group) transport stream output
 utils/telephone/src/line.rs                                4  telephone                      TELEPHONE: SIP and the call audio

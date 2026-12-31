@@ -5286,8 +5286,8 @@ dependencies = [
 
 [[package]]
 name = "wbs-filter-design"
-version = "26.12.30"
-source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#2997cd699d9b622e9aee5d7eabd6ca5219aa581c"
+version = "26.12.22"
+source = "git+https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core#009769d94eb95415d10cb569b4d946409df98c45"
 
 [[package]]
 name = "wbs-fir-filter"

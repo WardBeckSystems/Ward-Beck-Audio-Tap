@@ -49,6 +49,7 @@ NEVER_CELLS = {
     'ptz-tsl': (AS_GIVEN, AS_GIVEN),
     'tally-tsl-in': (AS_GIVEN, AS_GIVEN),
     'transport-in': (AS_GIVEN, AS_GIVEN),
+    'scte-104': (AS_GIVEN, AS_GIVEN),
     'telephone': ('this computer’s network address', 'this computer’s network address'),
     'sip': ('every interface', 'every interface'),
     'codec-rtp': ('every interface', 'every interface'),
