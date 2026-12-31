@@ -19,6 +19,8 @@ wbs-mxl.workspace = true
 wbs-plugin.workspace = true
 # the loudness that MATCH brings a file to: the same measure as the carts'
 wbs-fault-detectors.workspace = true
+# the sound of a WAVE file above 4 GB, which GStreamer plays only in part
+wbs-wave.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

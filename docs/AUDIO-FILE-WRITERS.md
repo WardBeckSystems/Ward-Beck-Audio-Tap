@@ -1,0 +1,56 @@
+# The writers of audio files
+
+Rule (WBSps.ca-Site-building-tools #138): **no edit, fade or loudness change rewrites captured samples.** A change of
+audio is a recipe that is applied when the audio plays, or a new file that names its source.
+
+Audit of 2026-12-30, by reading the code: the Tap at `4e741d6` with the module versions it pins, and the XTM (Ward-Beck
+XTM console) at `c34e7899`. The search was for each call that makes, opens for writing, renames, cuts or removes a file,
+each started program that can write one, and each download in the pages. Tests, build scripts and offline tools are left
+out. The rings in shared memory are left out too: they are live audio, not files.
+
+## Result
+
+One part of the Tap writes captured audio to a file: SPROCKETS. Nothing rewrites a finished take. Three gaps were found
+in SPROCKETS and are closed:
+
+| Gap | Now |
+|---|---|
+| A finished take could be written to by any program | It is read-only from the moment it closes |
+| A new file was opened in a way that empties a file of the same name. The name was checked first, but two Taps that record to one network folder can pass that check together | A file that exists is never opened. The new take gets `<name> (2).wav` |
+| There was no way to change or repair a take but to write to it with another program | `POST /api/sprockets/asset` makes a new linked file |
+
+## Each writer
+
+| Writer | What it writes | Alters a finished file? |
+|---|---|---|
+| SPROCKETS, `broadcast_wave.rs` (`WaveWriter`) | The captures (Broadcast WAVE). Audio at the end, sizes in the header each second (above 4 GB the start of the file becomes that of RF64, see [AUDIO-FORMATS.md](AUDIO-FORMATS.md)), changes of the capture context in their room in the header, the checksum at the close | No. The checksum is the last write, then the file is read-only |
+| SPROCKETS, `derive.rs` | Exports and repaired copies, through the same `WaveWriter` | No. It opens the source for reading only, and makes a new file |
+| SPROCKETS, `flac_copy.rs` | FLAC (Free Lossless Audio Codec) copies, with the UUID of their source. The checksum goes in at the end, then the file is read-only | No. It opens the source for reading only, and makes a new file. When a copy fails it removes only the files that it made |
+| MOS (Media Object Server protocol), `transfer.rs` | Copies of the media of another machine, in the MOS media folder (`<family>-<machine>_<file>`) | **It can replace an earlier copy**, see below. It cannot reach a capture: another folder and other names |
+| Loop Player, `samples.rs` | The sixteen counting voices, when they are missing | No. A file that exists is kept |
+| X757 RECORD DESTINATION, `x-encode` | Nothing itself. OBS (Open Broadcaster Software) Studio writes the video file with its sound | Outside the Tap: the file belongs to OBS |
+| X751 ISO RECORD, `x-replay` | Nothing itself. mxl-replay writes the cameras | Outside the Tap: the files belong to mxl-replay |
+
+These read audio files, or change audio only in memory, and write no audio file:
+
+- **Cart Library, Loop Player, Paging Router, A/V player**: they decode into memory or give the file to GStreamer. MATCH (loudness) is a gain
+  at the time of play: a recipe.
+- **SPROCKETS GAIN, equaliser, SCRATCH**: before the capture. **Film offset**: in memory.
+- **Sample tracks** (`core/utils/samples`): fetched into memory.
+- **COMS / Microcom talk history**: in memory, given to the page as a WAVE file.
+- **FIR Filter**: reads an impulse response.
+- **Command journal** (`host/src/journal.rs`) and the SPROCKETS sidecars: text beside the audio file.
+- **XTM pages**: no recorder. The downloads are settings, lists, drawings and edit lists. AudioAutomation keeps a take
+  as control data, always as a new version.
+
+## Open points
+
+- **MOS copies.** A copy ends with a rename onto `<family>-<machine>_<file>`. Two objects of one machine whose files have
+  the same name in different folders share that name, so the second copy replaces the first. After a restart of the Tap an item is
+  copied again, over the first copy. These are copies of another machine's media, not takes, so this is for the ingest work (#144).
+- **OBS and mxl-replay files** are not made read-only. Those programs may still have to finish or remove them.
+- **The superuser** can write to a read-only file, and so can a person who gives the permission back.
+  `GET /api/sprockets/asset?uuid=…&check=1` finds changed audio.
+
+When you add a writer of audio files, make a new file, name the source by its UUID (Universally Unique Identifier), and
+add a line here.

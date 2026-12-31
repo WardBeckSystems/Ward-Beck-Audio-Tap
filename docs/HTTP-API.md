@@ -48,6 +48,49 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Declare who, where and on what microphone: `/api/sprockets/declaration`
+
+A SPROCKETS recording carries its capture context (WBSps.ca-Site-building-tools #142): the clock, the gains, the modules
+before each track, and what is declared here. The Tap adds nothing that it does not know. The form in the file is in
+the README of the SPROCKETS module, "The capture context".
+
+| Route | Method | Does |
+|---|---|---|
+| `/api/sprockets/declaration` | GET | `{room?, operator?, sources: [{flow, channel?, microphone?, preamplifier_gain_db?, performer?}]}`, each value as `{value, source, declared_at}` |
+| `/api/sprockets/declaration` | POST | The same keys with plain values; `null` takes one back, a key not given stays. `microphone` is `{maker, model, pattern?, serial_number?}`. `operator` and `performer` are `{name, agreed: true}`: without the agreement the name is refused. `picked_on` (a text) marks a microphone that a page took from a pick on another module; it never replaces a declared one |
+
+Names of people are kept in memory only, until they are taken back or the Tap restarts. This `POST` is not in the log or
+in the command journal, and `GET /api/sprockets` does not give the names. A name in a finished file stays in it.
+
+### Make a new file from a recording: `POST /api/sprockets/asset`
+
+A finished SPROCKETS recording is read-only on the disk, and nothing in the Tap writes to it again (WBSps.ca-Site-building-tools
+#138, [AUDIO-FILE-WRITERS.md](AUDIO-FILE-WRITERS.md)). A change of audio is a new file beside it, which names its source by
+the UUID (Universally Unique Identifier).
+
+| Body | Makes |
+|---|---|
+| `{"uuid", "make": "export", "first_sample"?, "end_sample"?, "gain_db"?, "fade_in_samples"?, "fade_out_samples"?}` | `<name> export.wav`: a part of the recording with a gain and fades. Refused when the source is not finished or has changed |
+| `{"uuid", "make": "repair"}` | `<name> repair.wav`: all the audio of a take that was cut short, with a correct header. Refused while the file is still written |
+| `{"uuid", "make": "flac", "context"?: true}` | `<name>.flac`: a FLAC (Free Lossless Audio Codec) copy with the same samples. More than 8 tracks: `<name> tracks 1-8.flac` … With the capture context (room, microphones, names) only when asked. Refused as an export is |
+
+The answer is `{uuid, path, audio_sha256, read_only, not_read_only, clipped_samples, derived_from: {uuid, audio_sha256, file, recipe}}`.
+For `flac` it is `{files: [ … ]}` with the same keys for each file, without `clipped_samples`. It comes when each file is written,
+decoded again and compared (minutes for the largest recordings). The formats: [AUDIO-FORMATS.md](AUDIO-FORMATS.md).
+In `GET /api/sprockets`, each row of `files` has `read_only`: `null` until the file is closed, `false` when its disk does
+not keep file permissions (`error` then gives the reason).
+
+### Find a recording `/api/sprockets/asset`
+
+A SPROCKETS recording is named by its UUID (Universally Unique Identifier), which stays when the file is renamed or
+moved (WBSps.ca-Site-building-tools #139). The rows of `files` in `GET /api/sprockets` have it as `uuid`, with
+`audio_sha256`, the SHA-256 (Secure Hash Algorithm, 256 bits) of the audio data, once the file is closed.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/sprockets/asset?uuid=<uuid>` | GET | `{uuid, files: [{path, audio_sha256, read_only, derived_from}], searched}`: each file with this UUID in the folders of the BIN; copies are all given |
+| `/api/sprockets/asset?uuid=<uuid>&check=1` | GET | Also reads the audio (seconds for a long file): `check: {state, audio_sha256}`, `state` being `unchanged`, `changed`, `not sealed` or `unreadable` |
+
 ### Command journal `/api/journal`
 
 While SPROCKETS records, the Tap writes the accepted `POST` commands of the console, the router, the intercom and the
@@ -59,8 +102,8 @@ object on each line: `header`, `keyframe` (the answers, at the start, of `GET` o
 later with `/api/params` (only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit` and
 `value`; a take that stops before it is read has none), `event` (one for
 each `POST`, and one for each `GET /api/racks/<id>?<settings>`, written as the `POST /api/racks` that does the same, so
-a press and its release are two; those that came before the journal opened stand before the `keyframe`) and
-`end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
+a press and its release are two; those that came before the journal opened stand before the `keyframe`),
+`audio` (one for each audio file of the take: `uuid`, its identifier, and `file`, its name then) and `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
 the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
 password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
 written.

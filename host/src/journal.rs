@@ -14,6 +14,9 @@
 //!   parameters come in a second `keyframe` line a moment later; a take that stops before then has none.
 //! - `event`: `n` (1, 2 …), the time, `path` and `body` of the command, `from` (the client). The commands that came
 //!   while no journal was open yet stand before the keyframe, which may hold them already.
+//! - `audio`: an audio file of the take, once for each: `uuid` (Universally Unique Identifier) and `file`, its name then.
+//!   Why: a file can be renamed or moved; GET /api/sprockets/asset?uuid= still finds it. A SPROCKETS older than the
+//!   identifiers gives no such line.
 //! - `end`: the take stopped. Without it the Tap stopped first, or the file could not be written.
 //!
 //! The time of a line: `utc` (UTC (Coordinated Universal Time) as hours:minutes:seconds.milliseconds), `time_reference`
@@ -85,6 +88,8 @@ struct Journal {
     file: File,
     path: PathBuf,
     events: u64,
+    /// The identifiers of the audio files that have their line.
+    audio: Vec<String>,
 }
 
 /// Gives the three forms of one instant that each line carries.
@@ -128,7 +133,7 @@ impl Journal {
     /// Opens (or continues) the journal file and writes its header.
     fn open(path: PathBuf, at: SystemTime) -> std::io::Result<Journal> {
         let file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-        let mut journal = Journal { file, path, events: 0 };
+        let mut journal = Journal { file, path, events: 0, audio: Vec::new() };
         journal.line("header", at, json!({"format": "wbs-command-journal", "version": 1}))?;
         Ok(journal)
     }
@@ -143,6 +148,18 @@ impl Journal {
         let mut text = Value::Object(fields).to_string();
         text.push('\n');
         self.file.write_all(text.as_bytes())
+    }
+
+    /// Writes the line of each audio file (identifier, path) that has none yet.
+    fn audio(&mut self, at: SystemTime, files: &[(String, String)]) -> std::io::Result<()> {
+        for (identifier, path) in files {
+            if !self.audio.contains(identifier) {
+                let name = Path::new(path).file_name().map(|name| name.to_string_lossy());
+                self.line("audio", at, json!({"uuid": identifier, "file": name}))?;
+                self.audio.push(identifier.clone());
+            }
+        }
+        Ok(())
     }
 
     /// Writes one command.
@@ -322,6 +339,21 @@ fn take_of(status: &Value) -> Take {
     Take::Rolling(files.filter_map(|file| file["path"].as_str()).map(PathBuf::from).collect())
 }
 
+/// Gives the open audio files of the status of SPROCKETS that have an identifier: (identifier, path).
+fn open_audio(status: &Value) -> Vec<(String, String)> {
+    let files = status["files"].as_array().into_iter().flatten().filter(|file| file["open"].as_bool() == Some(true));
+    files.filter_map(|file| Some((file["uuid"].as_str()?.to_string(), file["path"].as_str()?.to_string()))).collect()
+}
+
+/// Writes the audio files of the running take in the open journal, if there is one.
+fn note_audio(at: SystemTime, files: &[(String, String)]) {
+    if let Some(journal) = state().open.as_mut() {
+        if let Err(error) = journal.audio(at, files) {
+            wbs_log::error("journal", &format!("{}: {error}", journal.path.display()));
+        }
+    }
+}
+
 /// What the watch does after one look.
 #[derive(Debug, PartialEq)]
 enum Step {
@@ -384,7 +416,9 @@ fn watch() {
     loop {
         let asked = state().asked;
         let (asked_at, asked_time) = (Instant::now(), SystemTime::now());
-        let take = answer_of("/api/sprockets").map(|status| take_of(&status));
+        let status = answer_of("/api/sprockets");
+        let audio = status.as_ref().map(open_audio).unwrap_or_default();
+        let take = status.map(|status| take_of(&status));
         let journal_open = state().open.is_some();
         match watch.step(take, journal_open, asked_at, Instant::now()) {
             Step::Keep => {}
@@ -409,6 +443,7 @@ fn watch() {
                 }
             }
         }
+        note_audio(asked_time, &audio);
         std::thread::sleep(LOOK);
     }
     let mut state = state();
@@ -562,6 +597,23 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 
+    /// Why: the journal of a take leads to its audio by the identifier, whatever the files are called later.
+    #[test]
+    fn each_audio_file_of_the_take_has_one_line_with_its_identifier() {
+        let path = scratch("audio");
+        let mut journal = Journal::open(path.clone(), SystemTime::now()).unwrap();
+        let row = |name: &str, open: bool| json!({"path": format!("/audio/{name}.wav"), "uuid": format!("uuid-{name}"), "open": open});
+        for files in [json!([row("a", true)]), json!([row("b", true), row("a", true), row("before", false)]), json!([row("b", true)])] {
+            journal.audio(SystemTime::now(), &open_audio(&json!({"files": files}))).unwrap();
+        }
+        // An older SPROCKETS gives no identifier.
+        journal.audio(SystemTime::now(), &open_audio(&json!({"files": [{"path": "/audio/c.wav", "open": true}]}))).unwrap();
+        let lines: Vec<Value> = std::fs::read_to_string(&path).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let audio: Vec<(&str, &str)> = lines.iter().filter(|line| line["type"] == "audio").map(|line| (line["uuid"].as_str().unwrap(), line["file"].as_str().unwrap())).collect();
+        assert_eq!(audio, [("uuid-a", "a.wav"), ("uuid-b", "b.wav")]);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[test]
     fn secrets_are_not_written() {
         let path = scratch("secrets");
@@ -679,7 +731,7 @@ mod tests {
         assert_eq!(events[0]["body"]["level_db"], json!(2));
         let mut state = State::new();
         // Opened for reading only: every write fails.
-        state.open = Some(Journal { file: File::open(&path).unwrap(), path: path.clone(), events: 1 });
+        state.open = Some(Journal { file: File::open(&path).unwrap(), path: path.clone(), events: 1, audio: Vec::new() });
         append(&mut state, SystemTime::now(), "/api/faders", b"{}", "page");
         assert!(state.open.is_none());
         assert_eq!(state.last, Some((path.clone(), 1)));
