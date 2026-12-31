@@ -222,7 +222,7 @@ pub fn apply_profile(body: &[u8]) {
 /// - GET  /__rack/devices?plugin=    the devices of one plugin
 /// - GET  /__rack/sockets            the open sockets of this process (GET /api/ports)
 /// - POST /__rack/call               a route of one plugin (X-WBS-Plugin) or of any plugin of the rack, with
-///   X-WBS-Method GET|POST|BYTES, X-WBS-Target, X-WBS-Client
+///   X-WBS-Method GET|POST|BYTES, X-WBS-Target, X-WBS-Client, X-WBS-Within (the command that the call is a part of)
 /// - GET  /__rack/params?from=       `{count, params}`: the declared parameters from index `from`
 /// - GET  /__rack/hop?flow=          the hop of a flow of this rack, or null
 /// - GET  /__rack/birth?flow=        {born}: this process writes the flow and gave it its ring now
@@ -254,7 +254,7 @@ pub fn internal(connection: &mut Connection, request: Request, path: &str, query
             let (target_path, target_query) = target.split_once('?').unwrap_or((target.as_str(), ""));
             let who = wbs_plugin::rewindle::Who::named(if client.is_empty() { "tap".to_string() } else { client });
             let body = request.body.clone();
-            let result = wbs_plugin::rewindle::as_client(who, || {
+            let run = || {
                 let text = || String::from_utf8_lossy(&body).into_owned();
                 if plugin.is_empty() {
                     match method.as_str() {
@@ -276,7 +276,9 @@ pub fn internal(connection: &mut Connection, request: Request, path: &str, query
                     }
                     result
                 }
-            });
+            };
+            // The process that made the call wrote the command into the journal.
+            let result = wbs_plugin::rewindle::as_client(who, || wbs_plugin::command::within(&header(remote::WITHIN), run));
             write_result(connection, &request, result)
         }
         "/__rack/params" => {

@@ -76,29 +76,48 @@ moved (WBSps.ca-Site-building-tools #139). The rows of `files` in `GET /api/spro
 
 ### Command journal `/api/journal`
 
-While SPROCKETS records, the Tap writes the accepted `POST` commands of the console, the router, the intercom and the
-recorder (the list is `COMMAND_ROUTES` in `host/src/journal.rs`) to `<audio file>.edl.jsonl`, beside the audio (XTM
-#347). The name is that of the audio file being written when the journal opens. One JSON (JavaScript Object Notation)
-object on each line: `header`, `keyframe` (the answers, at the start, of `GET` on `/api/faders`, `/api/racks`,
-`/api/router`, `/api/matrix`, `/api/inserts`, `/api/coms`, `/api/pods`, `/api/premix`, `/api/radiomix`, `/api/a566`,
-`/api/snapshot` and `/api/vrouter`; a route that this Tap does not have is left out), a second `keyframe` a moment
-later with `/api/params` (only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit` and
-`value`; a take that stops before it is read has none), `event` (one for
-each `POST`, and one for each `GET /api/racks/<id>?<settings>`, written as the `POST /api/racks` that does the same, so
-a press and its release are two; those that came before the journal opened stand before the `keyframe`),
-`audio` (one for each audio file of the take: `uuid`, its identifier, and `file`, its name then) and `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
-the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
-password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
-written.
+While SPROCKETS records, the Tap writes the accepted commands of the console, the router, the intercom and the recorder
+(the list is `COMMAND_ROUTES` in `host/src/journal.rs`) to `<audio file>.edl.jsonl`, beside the audio (XTM #347). The name
+is that of the audio file being written when the journal opens. One JSON (JavaScript Object Notation) object on each line:
+
+| `type` | Holds |
+|---|---|
+| `header` | the format and its version |
+| `keyframe` | `state`: the answers of `GET` on `/api/faders`, `/api/racks`, `/api/router`, `/api/matrix`, `/api/inserts`, `/api/coms`, `/api/pods`, `/api/premix`, `/api/radiomix`, `/api/a566`, `/api/snapshot` and `/api/vrouter` (a route that this Tap does not have is left out). A second line with the same `number` follows a moment later with `/api/params`: only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit`, `value` and `set`. Keyframe 1 is the start; one more comes for each new audio file of the take, and ten minutes after the last one. `audio`: the audio files that it is the first one for. Its time is when its reading began, `read_until` (TAI) when that ended. A take that stops first has no second line. Journals of an older Tap have the start only, with no `number` |
+| `event` | one command: `n`, `path`, `body`, `from`, and `cause` for what a snapshot recall or an undo set (the route that made it). A press and its release are two. A `GET /api/racks/<id>?<settings>` is written as the `POST /api/racks` that does the same. Those that came before the journal opened stand before the `keyframe` |
+| `audio` | one for each audio file of the take: `uuid`, its identifier, and `file`, its name then |
+| `lost` | `count` commands came faster than the journal could take them and are missing |
+| `end` | the take stopped |
+
+Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in the
+Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The lines stand in the order in which they were
+written: sort by `tai`. The value of a field named like a password, a token or a secret is not written, nor are the
+`digits` of `/api/telephone`; a dialled number (`dial`) is written.
 
 | Route | Method | Gives |
 |---|---|---|
-| `/api/journal?after=n` | GET | `{recording, file, count, events}`: the take that rolls, or the last one since the Tap started; at most 500 events with a number above `n`. With `n` 0 or none also `opened` (the header line) and `state` (that of the keyframe) |
+| `/api/journal?after=n` | GET | `{recording, file, count, events}`: the take that rolls, or the last one since the Tap started; at most 500 events with a number above `n`. With `n` 0 or none also `opened` (the header line), `state` (that of keyframe 1), `keyframes` (the lines of the later ones, without `state`) and `lost` (how many commands are missing) |
+| `/api/journal?keyframe=n` | GET | `{recording, file, keyframe}`: the whole lines of keyframe `n` |
 
-Not written: changes made inside the Tap without a `POST` to it (LOGIC, automation, hardware control surfaces such as
-CONSOLE 1, network control protocols such as Ember+ and MIDI), and `POST` routes that are not on the list. A capture that starts inside the Tap (not by
-a `POST`) is journalled from the first command that follows. The Tap looks at SPROCKETS each 250 ms: when one take
-follows another, the commands of that moment can be in the journal of the first.
+Where the commands come from. All of them pass one place, `wbs_plugin::command` (core), so a change is written one time,
+also when one command makes another (`POST /api/params` sets a fader with `POST /api/faders`: the first is written):
+
+| Who | `from` |
+|---|---|
+| A page or a script over HTTP | its `X-WBS-Client`, else its address |
+| LOGIC | `logic` |
+| CONSOLE 1 surfaces | `console1` |
+| MIDI, Stream Deck, touch panels, Ember+, OSC, RPC, AES70, ST 2138, IS-12 | `tap/<name of the thread>`, such as `tap/ember-provider`; a touch panel key pressed on a page has the name of the page |
+| An IS-05 controller that connects a receiver | `tap/<name of the thread>`, written as `POST /api/receiver` |
+| vMix video follow, CHANGEOVER follow, the wiring of COMS and the inserts | `tap/<name of the thread>` |
+| A snapshot recall and its fade, an undo | whoever asked for it, with `cause` |
+
+Nothing waits for the journal: commands go through a queue to one thread. In a split Tap each process sends its own
+commands to the supervisor, which writes the file.
+
+Not written: what a module does by itself (a ducker, an automatic mix), and `POST` routes that are not on the list. The Tap
+looks at SPROCKETS each 250 ms: when one take follows another, the commands of that moment can be in the journal of the
+first.
 
 ### Telephone `/api/telephone`
 

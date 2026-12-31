@@ -277,6 +277,8 @@ fn main() {
     }
 
     install_signal_handlers();
+    // The command journal hears the plugins from their start (the supervisor has none, and hears the pages itself).
+    journal::listen();
     // Gives the freed memory that malloc keeps back to the OS, in each process (Ward-Beck-Audio-Tap#20).
     wbs_common::heap::start();
     // A rack: its stand-ins and finders after the plug-in, then its private port. It never opens a browser.

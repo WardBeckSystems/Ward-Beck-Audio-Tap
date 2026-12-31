@@ -682,17 +682,16 @@ fn route_get(path: &str, query: &str) -> RouteResult {
 }
 
 /// Answers a POST through the plugin that owns `path`, else 404, as the client of `request` (client_of).
-/// Why: the host has no POST routes of its own, the change log (REWINDLE) tags each change with its client, and the
-/// command journal (crate::journal) hears each command.
+/// Why: the host has no POST routes of its own, and the change log (REWINDLE) and the command journal (crate::journal,
+/// which hears each command of `route_post`) name its client.
 fn do_post(path: &str, body: &str, request: &Request) -> RouteResult {
     let who = wbs_plugin::rewindle::Who::named(client_of(request));
     if crate::racks::rack().is_some() {
-        return wbs_plugin::rewindle::as_client(who, || crate::racks::child::local_post(path, body).unwrap_or_else(|| Ok(crate::racks::child::unrouted())));
+        // The supervisor hears this command (run_post): what it makes here is a part of it.
+        let post = || wbs_plugin::command::within(path, || crate::racks::child::local_post(path, body));
+        return wbs_plugin::rewindle::as_client(who, post).unwrap_or_else(|| Ok(crate::racks::child::unrouted()));
     }
-    let at = std::time::SystemTime::now();
-    let result = wbs_plugin::rewindle::as_client(who, || wbs_plugin::route_post(path, body).unwrap_or(Ok(Reply::Empty(404))));
-    crate::journal::heard(path, body.as_bytes(), &client_of(request), at, result.as_ref().map_or(500, crate::journal::status_of));
-    result
+    wbs_plugin::rewindle::as_client(who, || wbs_plugin::route_post(path, body)).unwrap_or(Ok(Reply::Empty(404)))
 }
 
 /// Gives the client of a request: its X-WBS-Client header (the XTM window, at most 64 characters), else the peer address.
