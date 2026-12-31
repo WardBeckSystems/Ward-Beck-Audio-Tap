@@ -5832,6 +5832,7 @@ version = "26.12.30"
 dependencies = [
  "serde_json",
  "wbs-common",
+ "wbs-diagnostics",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",
@@ -6394,6 +6395,7 @@ name = "wbs-x-tally"
 version = "26.12.30"
 dependencies = [
  "serde_json",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",

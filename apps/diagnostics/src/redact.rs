@@ -13,7 +13,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// What shows in the place of a secret. Why: the reader sees that a secret was set.
-pub(crate) const REMOVED: &str = "[removed]";
+pub const REMOVED: &str = "[removed]";
 
 /// A name that holds one of these is secret. Why: the one list of the secret names.
 const SECRET_PARTS: [&str; 13] = ["password", "passwd", "passphrase", "secret", "token", "community", "credential", "authorization", "apikey", "privatekey", "streamkey", "accesskey", "psk"];
@@ -23,14 +23,14 @@ const SHORTEST_REPEATED_VALUE: usize = 4;
 
 /// Tells if a field name or a variable name names a secret. A plain "key" does not: the racks keep a side chain source
 /// under that name. Why: the fields and the texts use one rule.
-pub(crate) fn is_secret_name(name: &str) -> bool {
+pub fn is_secret_name(name: &str) -> bool {
     let plain: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
     plain == "pass" || plain == "pwd" || SECRET_PARTS.iter().any(|part| plain.contains(part))
 }
 
 /// The secret values that were found. Why: the same value can show again in the log.
 #[derive(Default)]
-pub(crate) struct Found(BTreeSet<String>);
+pub struct Found(BTreeSet<String>);
 
 impl Found {
     /// Keeps one secret value. "public" is the well known default community, not a secret.
@@ -94,7 +94,7 @@ fn hide(value: &mut Value, found: &mut Found) {
 
 /// Takes the secrets out of a text: the login of a URL, and the value after a secret name and "=" or ":".
 /// Why: a log line or a saved address can hold a password.
-pub(crate) fn redact_text(text: &str, found: &mut Found) -> String {
+pub fn redact_text(text: &str, found: &mut Found) -> String {
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     // scheme://user:password@host
     for (position, mark) in text.match_indices("://") {

@@ -196,7 +196,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 | `/api/processes/upgrade` | POST | Replaces the processes one at a time. |
 | `/api/ports` | GET | Each row of the port table and the sockets open for it now ([PORT-DISCOVERY.md](PORT-DISCOVERY.md)). |
 | `/api/profile` | GET, POST | Install profile and TEST MODE. |
-| `/api/settings` | GET, POST | All saved settings (`apps/setup`). |
+| `/api/settings` | GET, POST | All saved settings (`apps/setup`), without the passwords, communities, tokens and logins; a `POST` keeps those that this Tap has for the same place. |
 | `/api/stream/flow?id=` | GET | SSE (Server-Sent Events) stream of the routes that you want. |
 | `/api/stream/want` | POST | `{"id", "want": ["/api/faders"]}`. |
 | `/api/stream/meters` | GET | SSE stream of meters. |

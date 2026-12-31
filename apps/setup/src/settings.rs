@@ -29,13 +29,36 @@ pub(crate) fn settings() -> Value {
         let mut names: Vec<String> = entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| is_state_file_name(name)).collect();
         names.sort();
         for name in names {
-            if let Some(mut state) = std::fs::read_to_string(folder().join(&name)).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+            if secrets::is_left_out(&name) {
+                continue;
+            }
+            if let Some(mut state) = read(&name) {
                 secrets::redact(&name, &mut state);
                 files.insert(name, state);
             }
         }
     }
     json!({"dir": folder().display().to_string(), "files": files})
+}
+
+/// Reads one state file; None when there is none or it is not JSON (JavaScript Object Notation).
+fn read(name: &str) -> Option<Value> {
+    std::fs::read_to_string(folder().join(name)).ok().and_then(|text| serde_json::from_str(&text).ok())
+}
+
+/// The passwords of the telephone lines, which the console file does not hold (secrets.rs).
+const TELEPHONE_ACCOUNTS: &str = "telephone-accounts.json";
+
+/// Takes the password from each telephone line that the restored telephone.json sends to another exchange or user.
+///
+/// Why: before telephone.json is written, so that a stop between the two leaves no line with a password of another place.
+fn keep_telephone_passwords(restored: &Value, current: &Value) -> Result<(), String> {
+    let Some(accounts) = read(TELEPHONE_ACCOUNTS) else { return Ok(()) };
+    let passwords = secrets::telephone_passwords(restored, current, &accounts);
+    if passwords == accounts {
+        return Ok(());
+    }
+    wbs_common::guard::write_private(&folder().join(TELEPHONE_ACCOUNTS), &passwords.to_string()).map_err(|error| format!("{TELEPHONE_ACCOUNTS}: {error}"))
 }
 
 /// Writes the files back, then starts the Tap again (its own process image, the same arguments), so that each app
@@ -51,11 +74,15 @@ pub(crate) fn restore(body: &Map<String, Value>) -> Result<Value, String> {
         }
         let path = folder().join(name);
         let mut state = state.clone();
-        if let Some(current) = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+        let current = read(name);
+        if name == "telephone.json" && !files.contains_key(TELEPHONE_ACCOUNTS) {
+            keep_telephone_passwords(&state, current.as_ref().unwrap_or(&Value::Null))?;
+        }
+        if let Some(current) = current {
             secrets::keep(name, &mut state, &current);
         }
         let text = serde_json::to_string_pretty(&state).map_err(|error| error.to_string())?;
-        let written = if secrets::holds_secrets(name) { wbs_common::guard::write_private(&path, &text) } else { std::fs::write(&path, text) };
+        let written = if secrets::holds_secrets(name, &state) { wbs_common::guard::write_private(&path, &text) } else { std::fs::write(&path, text) };
         written.map_err(|error| format!("{name}: {error}"))?;
         wrote.push(name.clone());
     }
@@ -115,6 +142,25 @@ mod tests {
         assert!(exported["files"]["vmix.json"]["link"].get("token").is_none(), "a token never goes into the console file");
         restore(json!({"files": {"vmix.json": exported["files"]["vmix.json"]}, "restart": false}).as_object().unwrap()).unwrap();
         assert!(std::fs::read_to_string(folder.join("vmix.json")).unwrap().contains("t0k"), "the restore keeps the token of this Tap");
+        // the telephone passwords are not in the console file, and stay with the lines that keep their exchange
+        let on_disk = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+        std::fs::write(folder.join("telephone.json"), r#"{"lines":[{"line":1,"exchange":"a","user":"u"},{"line":2,"exchange":"b","user":"v"}]}"#).unwrap();
+        std::fs::write(folder.join("telephone-accounts.json"), r#"{"passwords":["w0rd","w1rd"]}"#).unwrap();
+        let exported = settings();
+        assert!(exported["files"].get("telephone-accounts.json").is_none() && !exported.to_string().contains("w0rd"));
+        restore(json!({"files": exported["files"], "restart": false}).as_object().unwrap()).unwrap();
+        assert!(on_disk("telephone-accounts.json").contains("w0rd") && on_disk("telephone-accounts.json").contains("w1rd"));
+        restore(json!({"files": {"telephone.json": {"lines": [{"line": 1, "exchange": "other", "user": "u"}, {"line": 2, "exchange": "b", "user": "v"}]}}, "restart": false}).as_object().unwrap()).unwrap();
+        assert!(!on_disk("telephone-accounts.json").contains("w0rd") && on_disk("telephone-accounts.json").contains("w1rd"));
+        // a console file of before this rule holds its secrets, and still loads
+        let old = json!({"files": {"telephone.json": {"lines": [{"line": 1, "exchange": "c", "user": "u"}]}, "telephone-accounts.json": {"passwords": ["old"]}, "snmp.json": {"community": "old-c"}}, "restart": false});
+        restore(old.as_object().unwrap()).unwrap();
+        assert!(on_disk("telephone-accounts.json").contains("old") && on_disk("snmp.json").contains("old-c"));
+        #[cfg(unix)]
+        for name in ["telephone-accounts.json", "snmp.json"] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(folder.join(name)).unwrap().permissions().mode() & 0o777, 0o600, "{name}");
+        }
         let body = json!({"files": {"faders.json": {"n": 1}}, "restart": false});
         let answer = restore(body.as_object().unwrap()).unwrap();
         assert_eq!(answer["restored"][0], "faders.json");
