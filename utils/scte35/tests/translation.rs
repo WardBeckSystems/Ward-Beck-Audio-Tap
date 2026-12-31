@@ -108,13 +108,17 @@ fn the_largest_numbers_fit() {
 
 #[test]
 fn the_splice_time_wraps_at_33_bits() {
-    for (carried_at, lead_time_milliseconds, presentation_time) in [(TIME_MASK, 1, 89), (TIME_MASK - 89, 1, 0), (TIME_MASK - 90, 1, TIME_MASK), (TIME_MASK, 0, TIME_MASK)] {
+    // 4000 milliseconds are 360 000 ticks
+    for (carried_at, presentation_time) in [(TIME_MASK, 359_999), (TIME_MASK - 359_999, 0), (TIME_MASK - 360_000, TIME_MASK)] {
         let timing = Timing { carried_at, ..NOW };
-        let details = details(SpliceRequest { lead_time_milliseconds, ..request(1) }, &timing).unwrap();
+        let details = details(SpliceRequest { lead_time_milliseconds: 4000, ..request(1) }, &timing).unwrap();
         assert_eq!(details.point, SplicePoint::Program { presentation_time: Some(presentation_time) });
-        let signal = sections(vec![Operation::TimeSignal { lead_time_milliseconds }], &timing);
+        let signal = sections(vec![Operation::TimeSignal { lead_time_milliseconds: 4000 }], &timing);
         assert_eq!(signal[0].splice_time(), Some(presentation_time));
     }
+    // a time signal with no lead time names the picture that carried it
+    let signal = sections(vec![Operation::TimeSignal { lead_time_milliseconds: 0 }], &Timing { carried_at: TIME_MASK, ..NOW });
+    assert_eq!(signal[0].splice_time(), Some(TIME_MASK));
 }
 
 #[test]
@@ -289,5 +293,25 @@ fn a_timestamp_of_coordinated_universal_time_has_a_place_in_the_stream() {
     assert_eq!(at(20.0 * 3600.0, 0), None, "over half a turn away");
     for timestamp in [Timestamp::None, Timestamp::Gpi { number: 1, edge: 1 }, Timestamp::Vitc { hours: 1, minutes: 2, seconds: 3, frames: 4 }] {
         assert_eq!(Timing::presentation_time_of(&timestamp, 0, now), None);
+    }
+}
+
+/// The lead time rules of ANSI/SCTE 104 2023: 0 on a normal start or end is immediate (section 9.3.1.1), and a lead time under 4000
+/// milliseconds is told (section 12.3) but still translated as sent.
+#[test]
+fn a_lead_time_of_zero_is_immediate_and_a_short_one_is_remarked() {
+    for splice_type in [1, 3] {
+        let none = SpliceRequest { lead_time_milliseconds: 0, break_duration_tenths: 0, auto_return: false, ..request(splice_type) };
+        assert_eq!(details(none, &NOW).unwrap().point, SplicePoint::ProgramImmediate, "splice_insert_type {splice_type}");
+        let short = SpliceRequest { lead_time_milliseconds: 3999, break_duration_tenths: 0, auto_return: false, ..request(splice_type) };
+        let translation = translate(&message(vec![Operation::SpliceInsert(short)]), &NOW).unwrap();
+        assert_eq!(translation.remarks, [Remark::LeadTimeUnderMinimum(0x4000_0007)]);
+        let SpliceCommand::SpliceInsert(insert) = &translation.sections[0].clear_body().unwrap().command else { panic!("{translation:?}") };
+        assert_eq!(insert.details.as_ref().unwrap().point, SplicePoint::Program { presentation_time: Some(NOW.carried_at + 3999 * 90) });
+    }
+    // an immediate type ignores its lead time, and a cancellation has none
+    for splice_type in [2, 4, 5] {
+        let request = SpliceRequest { lead_time_milliseconds: 100, break_duration_tenths: 0, auto_return: false, ..request(splice_type) };
+        assert_eq!(translate(&message(vec![Operation::SpliceInsert(request)]), &NOW).unwrap().remarks, []);
     }
 }
