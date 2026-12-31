@@ -274,7 +274,7 @@ fn compute(take: Take) {
             let mut state = lock();
             if state.run == run {
                 state.stage = Stage::Done;
-                state.measurement = Some((run, measurement));
+                state.measurement = Some((run, Arc::new(measurement)));
             }
         }
         Err(error) => fail(run, error),
