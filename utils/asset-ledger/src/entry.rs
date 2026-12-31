@@ -8,7 +8,8 @@ use crate::chain::{Chain, Found, Head};
 use crate::error::{Error, Result};
 use crate::line::{hash_of, is_hash};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 /// The longest name of a program, and the longest code.
@@ -21,10 +22,14 @@ const PLACE_LENGTH: usize = 16;
 #[serde(rename_all = "snake_case")]
 pub enum Event {
     Made,
+    /// A file came from outside into a store of the Tap; `code` says how it went: `imported` or `quarantined`.
+    Ingested,
     /// The file was closed and has its checksum.
     Sealed,
     Copied,
     Exported,
+    /// The audio or the whole metadata of the asset was given to somebody; `code` says as what.
+    Accessed,
     /// The audio was read again; `outcome` says what was found.
     Checked,
     /// Something of the asset was changed on purpose.
@@ -139,6 +144,19 @@ pub struct Ledger {
     pub chain: Chain,
 }
 
+/// Gives the folder of the ledger of the Tap: `asset-ledger` beside the log.
+pub fn folder_of_the_tap() -> PathBuf {
+    wbs_log::log_path().with_file_name("asset-ledger")
+}
+
+/// Gives the one ledger of this program, in the folder of the Tap. Every part of the Tap that records an entry uses this one.
+///
+/// Why one: it counts the entries that the disk refused, and tells them in the next one.
+pub fn shared() -> &'static Ledger {
+    static LEDGER: OnceLock<Ledger> = OnceLock::new();
+    LEDGER.get_or_init(|| Ledger::new(&folder_of_the_tap()))
+}
+
 impl Ledger {
     /// Gives the ledger in `folder`. Nothing is made before the first entry.
     pub fn new(folder: &Path) -> Ledger {
@@ -164,10 +182,10 @@ impl Ledger {
         Ok(!found.lines.is_empty())
     }
 
-    /// Tells whether the last thing that happened to `asset`, checks left out, is that it was deleted.
+    /// Tells whether the last thing that happened to `asset`, checks and reads left out, is that it was deleted.
     pub fn is_deleted(&self, asset: Uuid) -> Result<bool> {
         let asset = asset.to_string();
-        let found = self.chain.read(None, 1, |line| line.entry["asset"] == asset.as_str() && line.entry["event"] != "checked")?;
+        let found = self.chain.read(None, 1, |line| line.entry["asset"] == asset.as_str() && line.entry["event"] != "checked" && line.entry["event"] != "accessed")?;
         Ok(found.lines.first().is_some_and(|line| line.entry["event"] == "deleted"))
     }
 }

@@ -15,20 +15,21 @@ A folder with `ledger-000001.jsonl`, `ledger-000002.jsonl` … Each line is one 
 ```
 
 - `hash` is SHA-256 (Secure Hash Algorithm, 256 bits) of the bytes of the line before `,"hash":`. `previous` is inside them.
-- `event`: `made`, `sealed`, `copied`, `exported`, `checked`, `changed`, `moved`, `deleted`, `override`.
+- `event`: `made`, `ingested`, `sealed`, `copied`, `exported`, `accessed`, `checked`, `changed`, `moved`, `deleted`, `override`.
+  [Who writes which](#who-writes-which-entry) is below.
 - `actor`: `program`, or `person` through a program. **No field takes free text**, so no personal name can come in. A path can
   hold a name too, so the ledger has `place`, the first 16 characters of the hash of the path. The report has both. A person
   who knows a path can make its `place`: it hides the path from a reader, not from somebody who guesses it.
 - `time` is what the clock of the computer said. The order is `sequence`.
 
 ```rust
-let ledger = Ledger::new(&folder);           // keep one for each program: it counts what the disk refused
+let ledger = wbs_asset_ledger::shared();      // the one ledger of the running Tap; a test makes its own with Ledger::new(&folder)
 let mut entry = Entry::new(Event::Override, asset, ActorKind::Person, "gate-checks");
 entry.code = Some("sample-rate".into());
 ledger.record(&entry)?;                       // Ok: it is on the disk. Tell an error to somebody.
 ```
 
-In the Tap the folder is `asset-ledger` beside the log: `wbs_log::log_path().with_file_name("asset-ledger")`. Several programs can
+In the Tap the folder is `asset-ledger` beside the log (`folder_of_the_tap()`), and `shared()` is its one ledger. Several programs can
 write at the same time; a lock puts them in a row. Use a disk of this computer: not every network drive keeps such a lock.
 
 | What happens | What the ledger does |
@@ -37,6 +38,27 @@ write at the same time; a lock puts them in a row. Use a disk of this computer: 
 | The disk is full, or another program holds the ledger for 30 seconds | `record` gives an error. The next entry of this program has `missed`: how many, since when, and the first reason. A program that ends before then takes its count along |
 | A file reaches 8 mebibytes | The next entry opens a new file and names the last hash of the old one. No file is ever removed |
 | A wrong entry | `record` gives `Refused` with the reason. Nothing is written |
+
+### Who writes which entry
+
+Each entry is written by the part of the Tap that did the thing, at the moment it is done. `code` says which case it is.
+
+| Event | Written by | When, and its `code` |
+|---|---|---|
+| `made` | the catalogue (`apps/catalogue`, `trail.rs`) | A recording that is still written is registered. `without-file`: an asset with no file. `catalogue-import`: it came in with the records of another catalogue |
+| `sealed` | the catalogue | A finished recording with the checksum of its audio is registered: SPROCKETS tells it at the close of a take. One time for an asset |
+| `exported` | the catalogue; the delivery (`apps/delivery`) | A file that SPROCKETS made from another recording is registered, with the source in `related`. `delivery-package`: the recording went into a package, which is `related` |
+| `copied` | the catalogue | `place-registered`: the same audio is at one more place. `repair`, `conform`, `rewrap` …: a file that was made from the recording in `related`, as its recipe says. A copy to another storage tier, with the tier |
+| `moved` | the catalogue | A storage tier took the file away from this computer |
+| `ingested` | the import (`apps/import`, `trail.rs`) | A file came into a store: `imported`, or `quarantined` |
+| `override` | the import | `quarantine`: a person took a file out of the quarantine. Who and why is in the record beside the file |
+| `changed` | the catalogue | A value of the asset changed: `added-<type>`, `changed-value`, `removed-value`, `corrected-<type>`, `imported-ebucore`, `imported-sidecar`, `sidecar-filled`, `archived`, `metadata-written` (the write-back changed the header of a file), a state (`state-…`) and a legal hold (`hold-placed-…`, `hold-lifted-…`). Never the value |
+| `accessed` | the catalogue; the recording player (`apps/recording-player`) | The document of the asset was given out (`ebucore-document`, `ebucore-linked-data`, `catalogue-export`), at most one time a minute for an asset and a kind. `audition`: a player opened its audio |
+| `checked` | the scrubber (`apps/ledger`); the catalogue for a file under a hold | The audio was read again: `unchanged`, `mismatch`, `missing`, `unreadable` |
+| `deleted` | the catalogue | `declared-by-a-person`: a person says that the files of a purge candidate are deleted. No part of the Tap deletes a recording |
+
+Not in the ledger: a search, the list of the assets, and the page of one asset. Why: they are read all the time by the pages, and
+an entry for each would hide the others.
 
 `Chain` is the layer below. It knows nothing of assets and takes any JSON, so another log can use it with its own folder.
 

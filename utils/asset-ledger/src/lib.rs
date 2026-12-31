@@ -5,7 +5,7 @@
 //!
 //! - `chain.rs`: the files, one line for each entry, each with the hash of the line before. `line.rs`: one line as bytes.
 //! - `verify.rs`: the check of the whole chain. `notes.rs`: the latest hash, noted in another place.
-//! - `entry.rs`: the entries of an asset. No personal names.
+//! - `entry.rs`: the entries of an asset. No personal names. `shared` is the one ledger of the running Tap.
 //! - `list.rs`: which files there are (`FileList`), for now from the sidecars of SPROCKETS, and which of them are
 //!   new or changed (`ChangedList`). `wave.rs`: the audio of a file.
 //! - `scrub.rs`: the scrubber. `state.rs`: what it remembers, and its report. `priority.rs`: behind everything else.
@@ -26,7 +26,7 @@ mod verify;
 mod wave;
 
 pub use chain::{Chain, Found, Head, SEGMENT_BYTES};
-pub use entry::{place_of, Actor, ActorKind, Entry, Event, Ledger, Outcome, TAKEN_AWAY};
+pub use entry::{folder_of_the_tap, place_of, shared, Actor, ActorKind, Entry, Event, Ledger, Outcome, TAKEN_AWAY};
 pub use error::{Error, Result};
 pub use line::{Interruption, Line, Missed, LONGEST_LINE, NOTHING_BEFORE};
 pub use list::{recording_folders, ChangedList, FileList, KnownFile, Listing, SidecarList, Unread};

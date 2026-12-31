@@ -59,7 +59,7 @@ fn a_wrong_entry_is_refused_with_its_reason_and_writes_nothing() {
 fn every_event_has_its_entry() {
     let folder = Folder::new("events");
     let ledger = Ledger::new(&folder.path("ledger"));
-    let events = [Event::Made, Event::Sealed, Event::Copied, Event::Exported, Event::Checked, Event::Changed, Event::Moved, Event::Deleted, Event::Override];
+    let events = [Event::Made, Event::Ingested, Event::Sealed, Event::Copied, Event::Exported, Event::Accessed, Event::Checked, Event::Changed, Event::Moved, Event::Deleted, Event::Override];
     for event in events {
         let mut entry = Entry::new(event, asset(1), ActorKind::Person, "gate");
         entry.outcome = (event == Event::Checked).then_some(Outcome::Unchanged);
@@ -68,7 +68,28 @@ fn every_event_has_its_entry() {
         assert_eq!(ledger.is_deleted(asset(1)).unwrap(), event == Event::Deleted);
     }
     let names: Vec<String> = ledger.history(asset(1), None, 99).unwrap().lines.iter().rev().map(|line| line.entry["event"].as_str().unwrap().into()).collect();
-    assert_eq!(names, ["made", "sealed", "copied", "exported", "checked", "changed", "moved", "deleted", "override"]);
+    assert_eq!(names, ["made", "ingested", "sealed", "copied", "exported", "accessed", "checked", "changed", "moved", "deleted", "override"]);
+    assert!(ledger.chain.verify(&[]).unwrap().intact);
+}
+
+/// A recording that was deleted stays deleted when somebody asks for it or checks it afterwards.
+#[test]
+fn a_read_after_a_delete_does_not_bring_the_asset_back() {
+    let folder = Folder::new("read-after-delete");
+    let ledger = Ledger::new(&folder.path("ledger"));
+    ledger.record(&Entry::new(Event::Deleted, asset(1), ActorKind::Person, "test")).unwrap();
+    ledger.record(&Entry { code: Some("audition".into()), ..Entry::new(Event::Accessed, asset(1), ActorKind::Person, "test") }).unwrap();
+    assert!(ledger.is_deleted(asset(1)).unwrap());
+    ledger.record(&Entry::new(Event::Made, asset(1), ActorKind::Program, "test")).unwrap();
+    assert!(!ledger.is_deleted(asset(1)).unwrap());
+}
+
+/// The ledger of the Tap is beside the log, and every part gets the same one.
+#[test]
+fn the_shared_ledger_is_one_and_beside_the_log() {
+    assert_eq!(folder_of_the_tap(), wbs_log::log_path().with_file_name("asset-ledger"));
+    assert!(std::ptr::eq(shared(), shared()));
+    assert_eq!(shared().chain.folder(), folder_of_the_tap());
 }
 
 #[test]
