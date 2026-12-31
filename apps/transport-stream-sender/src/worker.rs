@@ -23,6 +23,8 @@ const PAUSE: Duration = Duration::from_millis(2);
 const SLACK: u64 = RATE / 10;
 /// The thread starts again from the clock when it is this far behind (the computer slept), samples.
 const FARTHEST_BEHIND: u64 = 2 * RATE;
+/// The most samples of each channel that one look at a flow reads.
+const LONGEST_READ: usize = 10 * RATE as usize;
 
 #[derive(Default)]
 struct Shared {
@@ -131,6 +133,17 @@ struct Follow {
     present: bool,
 }
 
+/// Gives the ring position and the count of the samples from `last` to `head`, at most LONGEST_READ (the newest ones).
+///
+/// Why: the length of the ring of another program can be anything, and what is read is memory. More than that is too far
+/// behind the clock to send in any case.
+fn span(last: usize, head: usize, length: usize) -> (usize, usize) {
+    let (last, head) = (last % length, head % length);
+    let count = if head >= last { head - last } else { length - last + head };
+    let taken = count.min(LONGEST_READ);
+    (if head >= taken { head - taken } else { length - (taken - head) }, taken)
+}
+
 /// The new samples of a flow since the last look, from its own engine or from another writer.
 fn read(flow: &str, first_channel: usize, channels: usize, follow: &mut Follow) -> Result<(), String> {
     let (head, length, rate, read): (usize, usize, u32, Box<dyn Fn(usize, usize) -> Vec<Vec<f32>>>) = if let Some(own) = wbs_mxl::engine().flow(flow) {
@@ -145,9 +158,9 @@ fn read(flow: &str, first_channel: usize, channels: usize, follow: &mut Follow) 
         return Err(format!("{flow}: not a flow of 48000 samples a second"));
     }
     let last = follow.last.replace(head % length).unwrap_or(head % length);
-    let count = (head % length + length - last) % length;
+    let (start, count) = span(last, head, length);
     // the read also asks the writer of an unborn flow for its audio
-    let planar = read(last, count);
+    let planar = read(start, count);
     for (channel, waiting) in follow.waiting.iter_mut().enumerate().take(channels) {
         match planar.get(first_channel + channel) {
             Some(samples) if samples.len() == count => waiting.extend(samples),
@@ -296,4 +309,19 @@ fn send(settings: &Settings, changed: &impl Fn() -> bool) -> Result<(), String> 
         std::thread::sleep(PAUSE);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_reads_the_newest_samples_up_to_its_limit() {
+        assert_eq!(span(10, 30, 100), (10, 20));
+        assert_eq!(span(90, 10, 100), (90, 20));
+        assert_eq!(span(5, 5, 100), (5, 0));
+        let huge = usize::MAX - 7;
+        assert_eq!(span(0, huge - 1, huge), (huge - 1 - LONGEST_READ, LONGEST_READ));
+        assert_eq!(span(200, 100, huge), (huge - (LONGEST_READ - 100), LONGEST_READ));
+    }
 }
