@@ -30,6 +30,7 @@ data_types! {
     sources::SourceStatement,
     // #182 language
     // #183 relation, isVersionOf, hasPart and the other relations
+    relations::Relation,
     // #184 coverage
     // #185 rights
     // #186 version

@@ -17,6 +17,20 @@ file. The crate `wbs-asset-catalogue` is a library; `apps/catalogue` gives it it
 - **The names are those of EBUCore** (EBU (European Broadcasting Union) Tech 3293, schema 1.10.1). A term has a label and,
   when there is one, a link that resolves. The vocabularies are in `ebu/ebu_cs`: use the term, never a list by hand.
 
+## Relations and lineage
+
+A relation (`src/types/relations.rs`) has the name of its EBUCore element: `isDerivedFrom`, `isVersionOf`, `hasPart`. Its
+target is an asset by its UUID, or another identifier, a link or a text. Those between two assets are the edges of the
+lineage graph (`src/lineage.rs`):
+
+- **An edge is kept once**, with the asset that declares it, and is in the document of that asset only. Both ends read it.
+  The same edge from the other end (`hasVersion` for an `isVersionOf`) is refused, with the asset that has it.
+- **No loops** inside one family: what an asset was made from (derivation, version, master, parent), the whole and its
+  parts, what replaces what, and a sequence. `isRelatedTo`, `references`, `requires`, `sameAs` and the formats can loop.
+- **An export or a repaired copy** gets `isDerivedFrom` with the source that its file names, when it is registered. When
+  the relation is impossible, the asset is registered without it and the answer says why, in `not_kept`.
+- The target does not have to be in the catalogue. What was made from a lost take can still be found.
+
 ## Write-back
 
 An export file gets the EBUCore document in its chunk `axml` (EBU Tech 3285 supplement 5) after three things: it is
@@ -34,6 +48,7 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/entry.rs` | The contract of a data type: the trait `Entry` |
 | `src/shared.rs` | The shapes that many types share: `LanguageText`, `Term`, `Dates` |
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
+| `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/write_back.rs`, `wave.rs` | The queue, and the WAVE files |
 | `migrations/core/` | The shared tables |

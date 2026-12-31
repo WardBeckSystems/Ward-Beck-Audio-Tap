@@ -16,6 +16,7 @@
 mod ebucore;
 mod entry;
 mod error;
+mod lineage;
 mod migrations;
 mod search;
 pub mod shared;
