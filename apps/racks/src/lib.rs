@@ -64,7 +64,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use store::save;
-use wbs_insert_dsp::{modules_json, Insert, MODULES};
+use wbs_insert_dsp::{modules_json, InsertSlot, MODULES};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::{lock, MAXIMUM_CHANNELS};
 use worker::set_source;
@@ -149,7 +149,7 @@ pub fn out_flow_id(id: &str) -> String {
 ///
 /// Why: the API, the audio thread and the store share this state through the module's mutex.
 struct Module {
-    insert: Insert,
+    insert: InsertSlot,
     source: String,
     source_label: String,
     /// The KEY flow ("": the module keys from itself).
@@ -175,7 +175,7 @@ impl Module {
     /// Makes a module with no source. None: the model has no DSP. Why: `module` makes each new rack id with it.
     fn new(id: &str) -> Option<Module> {
         Some(Module {
-            insert: Insert::new(model_of(id))?,
+            insert: InsertSlot::new(model_of(id))?,
             source: String::new(),
             source_label: String::new(),
             key: String::new(),

@@ -281,7 +281,7 @@ wbs-bcp008 = { path = "modules/SUB MODULE - NMOS-BCP-008.WBSps.ca/rust" }
 # and the module crates to the local clones inside the WBSps.ca checkout)
 # `rev` is a fixed commit, so that a Tap commit always builds the same Plugin-Core (Tap #127); to move it, see
 # host/tests/plugin-core-revision.py.
-wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core", rev = "009769d94eb95415d10cb569b4d946409df98c45" }
+wbs-insert-dsp = { package = "wbs-inserts", git = "https://github.com/WardBeckSystems/Ward-Beck-Plugin-Core", rev = "330cb6cf2c44ee3fa30242064b1250e376b25be6" }
 
 # The module repositories take the shared crates, the generators and the PTP (Precision Time Protocol) sniffer by git
 # address, so that each one builds from a clone of its own. Here every such address is the folder of this checkout, so
