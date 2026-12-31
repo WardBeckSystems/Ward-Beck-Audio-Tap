@@ -66,7 +66,7 @@ fn the_other_tiers_are_not_edited_without_a_privileged_action() {
 }
 
 /// Sends a request as this caller, for the route `asked`.
-fn act_as(caller: Caller, asked: &str, body: &Value) -> (u16, Value) {
+pub(crate) fn act_as(caller: Caller, asked: &str, body: &Value) -> (u16, Value) {
     let who = wbs_plugin::rewindle::Who::named("xtm:page");
     wbs_plugin::caller::as_caller(asked, caller, || wbs_plugin::rewindle::as_client(who, || act(body.clone())))
 }

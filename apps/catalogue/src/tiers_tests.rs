@@ -85,7 +85,8 @@ pub(crate) fn a_take_goes_to_a_tier_and_comes_back() {
     let last = tiers("moves=1")["moves"][0].clone();
     assert!(last["state"] == "done" && last["old_copy"].as_str().unwrap().contains(held["hold"].as_str().unwrap()), "{last}");
     assert_eq!(address()["files"][0], json!({"path": old, "from": "catalogue"}), "the fast copy is the first");
-    act(json!({"action": "lift", "hold": held["hold"], "by": "A. Person", "why": "it is over"}));
+    let lift = json!({"action": "lift", "hold": held["hold"], "by": "A. Person", "why": "it is over"});
+    assert_eq!(crate::tests::act_as(wbs_common::guard::Caller::ThisComputerWithToken, "/api/catalogue", &lift).0, 200);
     done(run);
     work();
     let slow = folder.join("cold").join(TAKE).join("take.wav");

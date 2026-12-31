@@ -368,7 +368,7 @@ receiver from it.
 | `WBS_PROXY_CACHE_DIR` | `~/.cache/ward-beck-audio-tap/proxies` | The cache of peak files, pictures and listening proxies of recordings. It can be deleted at any time. Not in a folder with recordings. |
 | `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. When it is full, it takes no new proxies, unless `WBS_PROXY_EXPIRE_DAYS` is set. |
 | `WBS_PROXY_EXPIRE_DAYS` | none | Nothing goes out of that cache by itself. A number of days: what was not used for so long goes, and what was not used for the longest time makes room for new proxies. Never what is under a legal hold. |
-| `WBS_HOLD_LIFTED_BY` | none | The names of the persons who may lift a legal hold, with commas between them. Without it nobody may. Everybody may place one. A name is what somebody types, and no proof: the Tap has no users. |
+| `WBS_HOLD_LIFTED_BY` | none | The names of the persons who may lift a legal hold, with commas between them. Without it nobody may. Everybody may place one. A name is what somebody types, and no proof: the Tap has no users. So the request also has to come from a caller whose role has the rights tier: this computer with the token (`WBS_API_TOKEN`), until the owner has a `catalogue-roles.json`. |
 | `WBS_STORAGE_FOLDERS` | none | The folders that can be [storage tiers](HTTP-API.md#storage-tiers), or have tiers in them, separated as in `PATH`. Without it there can be none. |
 | `WBS_STORAGE_OLD_COPIES_GO` | none | `1`: a person may switch on that the old copy of a recording goes after a move to a storage tier. Without it every old copy stays. |
 | `WBS_PROXY_FREE_BYTES` | `2000000000` | The free space it leaves on its disk (not checked on Windows). |

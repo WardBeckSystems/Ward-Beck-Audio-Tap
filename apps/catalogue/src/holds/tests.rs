@@ -2,7 +2,8 @@
 //! The tests of the states and the holds on the routes. The routes have one database, so lib.rs calls the first one from its test.
 
 use super::*;
-use crate::tests::{act, get, write_wave};
+use crate::tests::{act, act_as, get, write_wave};
+use wbs_common::guard::Caller;
 use wbs_hold_gate::{may_go as may_file_go, File};
 
 const TAKE: &str = "019b7212-0000-7000-8000-000000000020";
@@ -11,6 +12,11 @@ const COPY: &str = "019b7212-0000-7000-8000-000000000021";
 fn codes(asset: &str) -> Vec<String> {
     let lines = ledger().history(Uuid::parse_str(asset).unwrap(), None, 100).unwrap().lines;
     lines.iter().rev().map(|line| line.entry["code"].as_str().or_else(|| line.entry["outcome"].as_str()).unwrap().to_string()).collect()
+}
+
+/// Sends a request as this computer with the token of the Tap.
+fn act_with_token(body: Value) -> (u16, Value) {
+    act_as(Caller::ThisComputerWithToken, "/api/catalogue", &body)
 }
 
 fn may(asset: &str) -> std::result::Result<(), String> {
@@ -28,6 +34,7 @@ pub(crate) fn states_holds_and_the_question_before_a_deletion() {
     let (status, answer) = act(who(json!({"action": "hold", "path": take})));
     assert_eq!((status, &answer["uuid"], &answer["held"], &answer["ledger_error"]), (200, &json!(TAKE), &json!(true), &json!(null)), "{answer}");
     let hold = answer["hold"].as_str().unwrap().to_string();
+    assert_eq!(lost(None).unwrap().get(&hold), Some(&TAKE.to_string()), "it is missed when the database goes now");
     // What is made from it afterwards is held too.
     act(json!({"action": "register", "uuid": COPY}));
     assert_eq!(may(COPY), Ok(()));
@@ -47,14 +54,20 @@ pub(crate) fn states_holds_and_the_question_before_a_deletion() {
     act(json!({"action": "look_at_held"}));
     // Who may lift it is for the owner to say.
     let lift = who(json!({"action": "lift", "hold": hold}));
-    assert!(act(lift.clone()).1["error"].as_str().unwrap().contains("until the owner says who"));
+    assert!(act_with_token(lift.clone()).1["error"].as_str().unwrap().contains("until the owner says who"));
     std::env::set_var(LIFTED_BY, "B. Person, C. Person");
-    assert!(act(lift.clone()).1["error"].as_str().unwrap().contains("this person may not"));
+    assert!(act_with_token(lift.clone()).1["error"].as_str().unwrap().contains("this person may not"));
     assert_eq!((may(TAKE).is_err(), &get("holds=1").1["may_be_lifted"]), (true, &json!(true)));
     std::env::set_var(LIFTED_BY, "B. Person, A. Person");
-    let (status, answer) = act(lift.clone());
+    // The name alone is no proof: everybody can read it in the history.
+    for caller in [Caller::Inside, Caller::AnotherComputer, Caller::ThisComputer] {
+        let (status, answer) = act_as(caller, "/api/catalogue", &lift);
+        assert!(status == 400 && answer["error"].as_str().unwrap().contains("a privileged action is not for"), "{answer}");
+    }
+    assert!(may(TAKE).is_err());
+    let (status, answer) = act_with_token(lift.clone());
     assert_eq!((status, &answer["held"], &answer["state"]), (200, &json!(false), &json!("archived")), "the state before the hold");
-    assert_eq!((act(lift).0, may(TAKE), may(COPY)), (400, Ok(()), Ok(())));
+    assert_eq!((act_with_token(lift).0, may(TAKE), may(COPY)), (400, Ok(()), Ok(())));
     // Each step one time, with no name and no reason.
     assert_eq!(codes(TAKE), [format!("hold-placed-{hold}"), "state-in-cut".into(), "state-approved".into(), "state-archived".into(), "missing".into(), format!("hold-lifted-{hold}")]);
     let text: String = std::fs::read_dir(ledger().chain.folder()).unwrap().flatten().map(|file| std::fs::read_to_string(file.path()).unwrap_or_default()).collect();
@@ -84,7 +97,7 @@ fn check_lost_hold() {
     *OPEN.lock().unwrap() = None;
     assert!(may(COPY).unwrap_err().contains("has lost the legal hold"), "nobody knows what it covers");
     assert_eq!(get("holds=1").1["lost"], json!([{"hold": hold, "asset": TAKE}]));
-    let (status, answer) = act(json!({"action": "lift", "hold": hold, "by": "A. Person", "why": "found out"}));
+    let (status, answer) = act_with_token(json!({"action": "lift", "hold": hold, "by": "A. Person", "why": "found out"}));
     assert_eq!((status, &answer["was_lost"], may(COPY)), (200, &json!(true), Ok(())));
     *OPEN.lock().unwrap() = None;
     assert_eq!(may(COPY), Ok(()), "also after the next start");

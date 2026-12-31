@@ -299,7 +299,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
 | `{"action": "state", "uuid", "state", "by", "why"}` | Changes the state of an asset |
 | `{"action": "hold", "uuid" or "path", "by", "why"}` | Places a legal hold. A file is registered first. The answer has the UUID of the hold in `hold` |
-| `{"action": "lift", "hold", "by", "why"}` | Lifts a hold. Only a person named in `WBS_HOLD_LIFTED_BY` may ([DEPLOYMENT.md](DEPLOYMENT.md)) |
+| `{"action": "lift", "hold", "by", "why"}` | Lifts a hold. Only a person named in `WBS_HOLD_LIFTED_BY` may ([DEPLOYMENT.md](DEPLOYMENT.md)), and only from a caller whose role has the rights tier: this computer with the token, as delivered |
 | `{"action": "look_at_held"}` | Looks now whether the held files are there. The answer is that of `?holds=1` |
 
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the

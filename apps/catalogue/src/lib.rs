@@ -64,7 +64,8 @@
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //!                     {"action": "state",    uuid, state, by, why}       the next state of an asset
 //!                     {"action": "hold",     uuid | path, by, why}       a legal hold; everybody may place one
-//!                     {"action": "lift",     hold, by, why}              only who is named in WBS_HOLD_LIFTED_BY
+//!                     {"action": "lift",     hold, by, why}              only who is named in WBS_HOLD_LIFTED_BY, from a caller whose
+//!                                        role has the rights tier (roles.rs)
 //!                     {"action": "look_at_held"}                        looks now whether the held files are there
 //! ```
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).

@@ -15,7 +15,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use uuid::Uuid;
 use wbs_asset_catalogue::types::lifecycle::State;
-use wbs_asset_catalogue::{Declaration, Difference, Error, MoveState, Place, Question, Result, StorageMove, Store};
+use wbs_asset_catalogue::{Declaration, Difference, Error, MoveState, Place, Question, Result, StorageMove, Store, Tier};
 use wbs_asset_ledger::{place_of, ActorKind, Entry, Event, Ledger, Outcome, TAKEN_AWAY};
 
 /// The name of this program in the ledger.
@@ -131,8 +131,12 @@ pub fn may_go(assets: &str, source: Option<String>, path: Option<String>) -> Res
     Ok(json!({"answers": assets.iter().map(answer).collect::<Result<Vec<Value>>>()?}))
 }
 
-/// Tells whether this person may lift a hold. A name is what somebody typed: the Tap has no users yet (#161).
-fn check_may_lift(by: &str) -> Result<()> {
+/// Tells whether this person may lift a hold. A name is what somebody typed, and everybody can read the names in the history: the
+/// Tap has no users. So the caller has to be one whose role has the tier of the rights too (roles.rs, #161).
+fn check_may_lift(by: &str, why: &str) -> Result<()> {
+    if !crate::roles::authority(Some(why))?.may_edit(Tier::Rights) {
+        return Err(Error::Refused("the role of this caller may not lift a hold: it has no rights tier".into()));
+    }
     let names = std::env::var(LIFTED_BY).unwrap_or_default();
     let mut names = names.split(',').map(str::trim).filter(|name| !name.is_empty()).peekable();
     if names.peek().is_none() {
@@ -162,13 +166,17 @@ pub fn place(store: &Store, uuid: Option<&str>, path: Option<PathBuf>, declarati
     let hold = store.place_hold(&asset, declaration)?;
     let mut life = store.life(&asset)?;
     note_in_ledger(&mut life, &format!("{PLACED}{hold}"));
+    // The ledger was read before this hold. Else nobody misses it when the database goes while this program runs.
+    if let Some(open) = OPEN.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        open.holds.insert(hold.clone(), asset.clone());
+    }
     life["hold"] = json!(hold);
     Ok(life)
 }
 
-/// Lifts a hold, when this person may. It is written into the ledger first: when that fails, the hold stays.
+/// Lifts a hold, when this person and this caller may. It is written into the ledger first: when that fails, the hold stays.
 pub fn lift(store: &Store, hold: &str, declaration: &Declaration) -> Result<Value> {
-    check_may_lift(&declaration.by)?;
+    check_may_lift(&declaration.by, &declaration.why)?;
     let hold = Uuid::parse_str(hold.trim()).map_err(|_| Error::Refused("hold is the UUID of a hold".into()))?.to_string();
     let code = format!("{LIFTED}{hold}");
     let lost = lost(Some(store))?.get(&hold).cloned();
