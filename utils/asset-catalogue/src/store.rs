@@ -361,8 +361,10 @@ fn entry_of(transaction: &Transaction, uuid: &str, entry: i64) -> Result<(&'stat
 /// writes to an asset asks it: the edits, an import, other facts of a file that is registered again, an archiving, a correction
 /// from another asset, and the write-back just before it replaces a file.
 ///
-/// Two things do not ask. The states and the holds themselves: else no hold could be lifted. And what a file says of itself the
-/// first time that it is registered: it changes nothing that is there, and a new export of a held recording must be known.
+/// Three things do not ask. The states and the holds themselves: else no hold could be lifted. What a file says of itself the
+/// first time that it is registered: it changes nothing that is there, and a new export of a held recording must be known. And a
+/// new review note or a new answer to one (notes.rs): it is only added, and people must be able to write down what they hear in a
+/// held recording. The text and the state of a note that is there stay closed.
 pub(crate) fn check_hold(connection: &Connection, uuid: &str) -> Result<()> {
     crate::holds::covering(connection, uuid, &[])?.check(uuid)
 }
@@ -386,8 +388,9 @@ pub(crate) fn check_edit(transaction: &Transaction, uuid: &str, data_type: &Data
     check_edit_of_held(transaction, uuid, data_type, edit)
 }
 
-/// `check_edit` without the question for a hold.
-fn check_edit_of_held(transaction: &Transaction, uuid: &str, data_type: &DataType, edit: &Edit) -> Result<()> {
+/// `check_edit` without the question for a hold. For what only adds and changes nothing that is there: the states, the holds, and a
+/// review note or an answer to one (notes.rs).
+pub(crate) fn check_edit_of_held(transaction: &Transaction, uuid: &str, data_type: &DataType, edit: &Edit) -> Result<()> {
     role_of(transaction, uuid)?;
     // A privileged action is not enough: who may lift a hold is asked elsewhere, and the asset ledger must have a note of it.
     if crate::holds::HISTORIES.contains(&data_type.name) && !matches!(edit.authority, Authority::System) {

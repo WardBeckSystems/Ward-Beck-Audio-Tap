@@ -52,13 +52,13 @@ pub(crate) fn states_holds_and_the_question_before_a_deletion() {
     let (_, answer) = act(json!({"action": "look_at_held"}));
     assert_eq!((&answer["files"]["files"][0]["path"], &answer["files"]["files"][0]["outcome"]), (&json!(take), &json!("missing")));
     act(json!({"action": "look_at_held"}));
-    // Who may lift it is for the owner to say.
+    // Who may lift it: a privileged action on this computer with the token. A list of names of the owner narrows it.
     let lift = who(json!({"action": "lift", "hold": hold}));
-    assert!(act_with_token(lift.clone()).1["error"].as_str().unwrap().contains("until the owner says who"));
     std::env::set_var(LIFTED_BY, "B. Person, C. Person");
     assert!(act_with_token(lift.clone()).1["error"].as_str().unwrap().contains("this person may not"));
-    assert_eq!((may(TAKE).is_err(), &get("holds=1").1["may_be_lifted"]), (true, &json!(true)));
-    std::env::set_var(LIFTED_BY, "B. Person, A. Person");
+    assert_eq!((may(TAKE).is_err(), &get("holds=1").1["lifted_by"]), (true, &json!(["B. Person", "C. Person"])));
+    std::env::remove_var(LIFTED_BY);
+    assert_eq!(get("holds=1").1["lifted_by"], json!([]), "no list: every name is taken, the caller decides");
     // The name alone is no proof: everybody can read it in the history.
     for caller in [Caller::Inside, Caller::AnotherComputer, Caller::ThisComputer] {
         let (status, answer) = act_as(caller, "/api/catalogue", &lift);
@@ -68,6 +68,9 @@ pub(crate) fn states_holds_and_the_question_before_a_deletion() {
     let (status, answer) = act_with_token(lift.clone());
     assert_eq!((status, &answer["held"], &answer["state"]), (200, &json!(false), &json!("archived")), "the state before the hold");
     assert_eq!((act_with_token(lift).0, may(TAKE), may(COPY)), (400, Ok(()), Ok(())));
+    // The history of the catalogue has who lifted it and why; the ledger below has that it happened.
+    let history = get(&format!("lifecycle={TAKE}")).1["hold_history"].clone();
+    assert_eq!((&history[1]["event"], &history[1]["by"], &history[1]["why"], &history[1]["hold"]), (&json!("lifted"), &json!("A. Person"), &json!("the Smith matter"), &json!(hold)), "{history}");
     // Each step one time, with no name and no reason.
     assert_eq!(codes(TAKE), [format!("hold-placed-{hold}"), "state-in-cut".into(), "state-approved".into(), "state-archived".into(), "missing".into(), format!("hold-lifted-{hold}")]);
     let text: String = std::fs::read_dir(ledger().chain.folder()).unwrap().flatten().map(|file| std::fs::read_to_string(file.path()).unwrap_or_default()).collect();

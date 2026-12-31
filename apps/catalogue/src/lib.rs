@@ -34,7 +34,7 @@
 //!                                        why; &delivered=1: also in what was delivered; &limit= &offset=
 //! GET  /api/catalogue?lifecycle=<uuid> {state, may_become, history, held, reason, holds, hold_history}: who, when and why
 //! GET  /api/catalogue?purge=<offset>     {count, candidates: [{uuid, since, by, why, held, files}]}: a list for a person; &limit=
-//! GET  /api/catalogue?holds=1            {active, lost, may_be_lifted, files}: the legal holds, and the held files that are gone
+//! GET  /api/catalogue?holds=1            {active, lost, may_be_lifted, lifted_by, files}: the legal holds, and the held files that are gone
 //! GET  /api/catalogue?held=<uuid,…>      {answers: [{asset, may_go, reason}]}: may a file be deleted, moved or replaced?
 //!                                        &source=<uuid>&path=; `unknown`: the file does not say which asset it is
 //! GET  /api/catalogue/ebucore?uuid=…     the EBUCore XML (Extensible Markup Language) document; &form=rdf: as linked data,
@@ -64,8 +64,8 @@
 //!                     {"action": "provider", provider | null}           who provides the documents; null: nobody
 //!                     {"action": "state",    uuid, state, by, why}       the next state of an asset
 //!                     {"action": "hold",     uuid | path, by, why}       a legal hold; everybody may place one
-//!                     {"action": "lift",     hold, by, why}              only who is named in WBS_HOLD_LIFTED_BY, from a caller whose
-//!                                        role has the rights tier (roles.rs)
+//!                     {"action": "lift",     hold, by, why}              only from a caller whose role has the rights tier (roles.rs):
+//!                                        this computer with the token; WBS_HOLD_LIFTED_BY narrows it to names
 //!                     {"action": "look_at_held"}                        looks now whether the held files are there
 //! ```
 //! `privileged` is `{"reason": "…"}`: the only way to change a field of the technical or the rights tier (roles.rs).

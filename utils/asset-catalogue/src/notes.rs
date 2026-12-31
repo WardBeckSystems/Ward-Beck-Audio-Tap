@@ -7,12 +7,14 @@
 //! - **Nobody overwrites anybody.** An answer is only added, so two people can answer together. A change of the text or of the state
 //!   names the revision of the note that its writer read, and is a conflict when the note has changed since. An answer changes the
 //!   note too: nobody closes a note over an answer that they did not see.
+//! - **A legal hold leaves room for notes** (WardBeckSystems/WBSps.ca-Site-building-tools#153). A new note and a new answer are only
+//!   added, so they stay possible on a held recording. A change of the text or of the state of a note is refused while the hold is on.
 
 use crate::entry::{Entry, EntryRow};
 use crate::error::{refused, Error, Result};
 use crate::follow::{declared_rate, own_notes, queue_descendants};
 use crate::history::{self, Change};
-use crate::store::{add, changed, check_edit, check_tiers, data_type_of, uuid_of, Edit, Store, NOW};
+use crate::store::{add, changed, check_edit, check_edit_of_held, check_tiers, data_type_of, uuid_of, Edit, Store, NOW};
 use crate::types::text_lines::{Answer, State, TextLine, REVIEW_NOTE};
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
@@ -64,10 +66,12 @@ fn write_again(transaction: &Transaction, uuid: &str, (entry, _, before): &Kept,
 
 impl Store {
     /// Does `work` on the note `identifier` and gives the note after it. `work` gives the changed note, or None when nothing is new.
-    fn edit_note(&self, uuid: &str, identifier: &str, edit: &Edit, work: impl FnOnce(&Transaction, i64, TextLine) -> Result<Option<TextLine>>) -> Result<Value> {
+    /// `only_adds`: the work adds an answer and changes nothing else, so a legal hold does not stop it.
+    fn edit_note(&self, uuid: &str, identifier: &str, edit: &Edit, only_adds: bool, work: impl FnOnce(&Transaction, i64, TextLine) -> Result<Option<TextLine>>) -> Result<Value> {
         let uuid = uuid_of(uuid)?;
         self.write(|transaction| {
-            check_edit(transaction, &uuid, data_type_of(TextLine::NAME)?, edit)?;
+            let check = if only_adds { check_edit_of_held } else { check_edit };
+            check(transaction, &uuid, data_type_of(TextLine::NAME)?, edit)?;
             let kept = find(transaction, &uuid, identifier)?.ok_or_else(|| Error::NotFound(format!("{identifier}: {uuid} has no such note")))?;
             let Some(note) = work(transaction, kept.1, kept.2.clone())? else { return Ok(answer(&uuid, &kept, true)) };
             write_again(transaction, &uuid, &kept, &note, edit)?;
@@ -97,7 +101,8 @@ impl Store {
         }
         self.write(|transaction| {
             let data_type = data_type_of(TextLine::NAME)?;
-            check_edit(transaction, &uuid, data_type, edit)?;
+            // A new note changes nothing that is there: a legal hold does not stop it.
+            check_edit_of_held(transaction, &uuid, data_type, edit)?;
             if let Some(kept) = find(transaction, &uuid, &identifier)? {
                 return Ok(answer(&uuid, &kept, true));
             }
@@ -123,7 +128,7 @@ impl Store {
     /// already is not added again.
     pub fn answer_note(&self, uuid: &str, identifier: &str, reply: &Value, edit: &Edit) -> Result<Value> {
         let mut reply: Answer = serde_json::from_value(reply.clone()).map_err(|error| Error::Refused(format!("answer: {error}")))?;
-        self.edit_note(uuid, identifier, edit, |transaction, _, mut note| {
+        self.edit_note(uuid, identifier, edit, true, |transaction, _, mut note| {
             if note.answers.iter().any(|known| known.identifier == reply.identifier) {
                 return Ok(None);
             }
@@ -141,7 +146,7 @@ impl Store {
     /// Changes the text or the state of a note that its editor read at `revision`. A conflict: somebody else changed it since.
     /// A note that is so already is left alone, whatever the revision.
     pub fn change_note(&self, uuid: &str, identifier: &str, change: &NoteChange, revision: i64, edit: &Edit) -> Result<Value> {
-        self.edit_note(uuid, identifier, edit, |_, newest, note| {
+        self.edit_note(uuid, identifier, edit, false, |_, newest, note| {
             let wanted = TextLine { text: change.text.clone().unwrap_or(note.text.clone()), state: change.state.or(note.state), ..note.clone() };
             if wanted == note {
                 return Ok(None);
