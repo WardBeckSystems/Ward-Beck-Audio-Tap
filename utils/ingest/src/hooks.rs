@@ -2,7 +2,7 @@
 //! Where the other parts of asset management join the import.
 //!
 //! - **Gate checks** (WBSps.ca-Site-building-tools#145): a `Gate` looks at the verified copy and its record before the file
-//!   gets its name. One reason is enough for the quarantine.
+//!   gets its name. One reason is enough for the quarantine. A warning stops nothing: it stands in the record.
 //! - **Profiling** (#146) and **the catalogue** (#140): a `Follower` is told of each new asset, after the file and its
 //!   record are in the store. It keeps what it makes in its own place, by the UUID (Universally Unique Identifier) or the
 //!   checksum of the audio, so nothing waits for it and the record is written once.
@@ -18,6 +18,11 @@ use std::path::Path;
 pub trait Gate: Send + Sync {
     /// Gives each reason against the file. `copy` is the verified copy. It has no name yet and must not be changed.
     fn reasons(&self, record: &Record, copy: &Path) -> Vec<String>;
+
+    /// Gives what a person should know of the file and what does not stop it: the file goes in, and its record has the words.
+    fn warnings(&self, _record: &Record, _copy: &Path) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A part that is told of new assets.

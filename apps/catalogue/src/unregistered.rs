@@ -281,6 +281,7 @@ fn make_record(path: &Path) -> Result<Record> {
         schema: SCHEMA.into(),
         state: State::Imported,
         reasons: Vec::new(),
+        warnings: Vec::new(),
         overrides: Vec::new(),
         file: name.clone(),
         asset: Asset { uuid: Uuid::now_v7(), uuid_from: IdentifierFrom::Import, uuid_refused: None, audio_sha256, file_sha256 },

@@ -5,6 +5,7 @@
 //! the record beside it (`<name>.wav.json`), as the scrubber of the asset ledger reads it. So each look takes the files that
 //! are new or changed, and those with a checksum are finished.
 
+use crate::finished::Told;
 use crate::pause::Watch;
 use crate::queue::{seconds, Outcome, Queue, Recording, Stamp};
 use std::collections::BTreeMap;
@@ -98,6 +99,20 @@ impl Keeper {
         self.queue().learn(recordings, unread, |path| list.has(path));
     }
 
+    /// Tells the catalogue and the proxies of each recording that the looks found finished, the oldest first. It ends at the first
+    /// one that a part could not take now: the next look tries again.
+    pub fn tell_finished(&self, tell: &dyn Fn(&Recording) -> Told) {
+        loop {
+            // The lock is let go before a part is asked: it can take its time.
+            let next = self.queue().next_to_tell();
+            let Some(recording) = next else { return };
+            if tell(&recording) == Told::Later {
+                return;
+            }
+            self.queue().told(&recording);
+        }
+    }
+
     /// Measures the first recording of the queue.
     pub fn measure_next(&self, next: &mut dyn FnMut() -> Step) -> After {
         let Some((job, recording)) = self.queue().next() else { return After::Nothing };
@@ -174,6 +189,10 @@ impl Keeper {
         };
         while !wbs_common::is_shutting_down() {
             look_when_due();
+            // Not while a take is recorded: the proxies begin their work at once.
+            if watch.reason().is_none() {
+                self.tell_finished(&crate::finished::tell);
+            }
             let after = self.measure_next(&mut || {
                 look_when_due();
                 self.step(&mut watch)

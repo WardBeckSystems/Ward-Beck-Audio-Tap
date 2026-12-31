@@ -14,6 +14,8 @@ use uuid::Uuid;
 
 /// The most entries of each list that one GET gives.
 const MOST_LISTED: usize = 1000;
+/// The most finished recordings that wait to be told to the catalogue and the proxies. The next look brings the rest.
+const MOST_TO_TELL: usize = 10_000;
 
 /// Gives a time in whole seconds since 1970.
 pub(crate) fn seconds(time: SystemTime) -> u64 {
@@ -86,6 +88,10 @@ struct Saved {
     waiting: Vec<Job>,
     failed: Vec<Failed>,
     found: BTreeMap<PathBuf, Found>,
+    /// The time when the newest recording that the catalogue and the proxies were told of was finished, in seconds since 1970.
+    /// A queue from before this value has none: then it is the first start.
+    #[serde(default)]
+    told_until: u64,
 }
 
 /// How a measurement ended.
@@ -110,6 +116,8 @@ pub(crate) struct Queue {
     unread: BTreeMap<PathBuf, String>,
     /// Why the queue could not be written, or a profile could not be stored.
     pub error: Option<String>,
+    /// The finished recordings that the catalogue and the proxies were not told of yet (finished.rs), the oldest first.
+    to_tell: Vec<Recording>,
     /// Why nothing is measured now, though something waits.
     pub paused: Option<String>,
     /// True: somebody asked for something, and the thread did not see it yet.
@@ -127,9 +135,9 @@ impl Queue {
                 let kept = std::fs::rename(file, &aside).map_or_else(|error| format!("it could not be put aside: {error}"), |()| format!("it is now {}", aside.display()));
                 error = Some(format!("{}: {reason}; {kept}. Recordings from before now are measured when somebody asks", file.display()));
             }
-            Saved { automatic_since: seconds(now), waiting: Vec::new(), failed: Vec::new(), found: BTreeMap::new() }
+            Saved { automatic_since: seconds(now), waiting: Vec::new(), failed: Vec::new(), found: BTreeMap::new(), told_until: 0 }
         });
-        let mut queue = Queue { file: file.into(), saved, known: BTreeMap::new(), running: None, unread: BTreeMap::new(), error, paused: None, is_woken: false };
+        let mut queue = Queue { file: file.into(), saved, known: BTreeMap::new(), running: None, unread: BTreeMap::new(), error, to_tell: Vec::new(), paused: None, is_woken: false };
         if let Some(reason) = &queue.error {
             wbs_log::error("audio-profiles", reason);
         }
@@ -183,10 +191,37 @@ impl Queue {
         self.unread.extend(unread);
         let mut is_changed = false;
         for recording in recordings {
+            self.note_finished(&recording);
             is_changed |= self.take(&recording);
             self.known.insert(recording.path.clone(), recording);
         }
         if is_changed {
+            self.save();
+        }
+    }
+
+    /// Keeps a new or changed recording for the catalogue and the proxies when it is finished, and was so after the first start
+    /// and not before the last one that they were told of. The last one is told once more after a restart, which changes nothing.
+    fn note_finished(&mut self, recording: &Recording) {
+        let since = self.saved.automatic_since.max(self.saved.told_until);
+        if recording.audio_sha256.is_none() || recording.finished_at < since || self.to_tell.len() >= MOST_TO_TELL {
+            return;
+        }
+        self.to_tell.retain(|known| known.path != recording.path);
+        let place = self.to_tell.partition_point(|known| known.finished_at <= recording.finished_at);
+        self.to_tell.insert(place, recording.clone());
+    }
+
+    /// Gives the oldest finished recording that the catalogue and the proxies were not told of.
+    pub fn next_to_tell(&self) -> Option<Recording> {
+        self.to_tell.first().cloned()
+    }
+
+    /// Notes that the catalogue and the proxies have this recording now.
+    pub fn told(&mut self, recording: &Recording) {
+        self.to_tell.retain(|known| known.path != recording.path);
+        if recording.finished_at > self.saved.told_until {
+            self.saved.told_until = recording.finished_at;
             self.save();
         }
     }
@@ -334,7 +369,7 @@ impl Queue {
         json!({
             "state": state, "paused": self.paused, "running": is_running, "waiting": self.saved.waiting.len() - usize::from(self.is_running_wanted()),
             "failed": self.saved.failed.len(), "old": count("old"), "unfinished": count("unfinished"), "measured": count("measured"),
-            "unread": self.unread.len(), "error": self.error.as_ref().map(|_| "GET /api/audio-profiles?list=1 tells it"), "automatic_since": self.saved.automatic_since,
+            "to_tell": self.to_tell.len(), "unread": self.unread.len(), "error": self.error.as_ref().map(|_| "GET /api/audio-profiles?list=1 tells it"), "automatic_since": self.saved.automatic_since,
         })
     }
 

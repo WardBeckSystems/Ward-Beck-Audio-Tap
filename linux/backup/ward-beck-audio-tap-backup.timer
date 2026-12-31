@@ -1,0 +1,14 @@
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# Starts ward-beck-audio-tap-backup.service once a day (WardBeckSystems/WBSps.ca-Site-building-tools#164).
+# No installer copies this file and nothing enables it: linux/backup/README.md says how a person does it.
+[Unit]
+Description=Ward-Beck Audio Tap: a backup each day
+
+[Timer]
+# Each day at half past three in the night, the time of this computer. A suggestion: change it to an hour with no show.
+OnCalendar=*-*-* 03:30:00
+# A computer that was off at that time makes the backup after its next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

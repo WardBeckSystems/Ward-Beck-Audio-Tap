@@ -58,7 +58,7 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 
 | Path | Method | What |
 |---|---|---|
-| `/api/import` | GET | `{error, sources, stores: [{store, open, assets}], uploads, jobs}`, the newest job first: `{job, store, state, files, counts, current, results}`. `results` has at most 1000 imported files and 1000 others; `counts` has all |
+| `/api/import` | GET | `{error, sources, stores: [{store, open, assets}], uploads, watch, jobs}`, the newest job first: `{job, store, state, files, counts, current, results}`. `results` has at most 1000 imported files and 1000 others; `counts` has all |
 | `/api/import?find=<words>` | GET | `{found: [{uuid, state, file, source_name, store}]}`: the assets whose names and headers have every word |
 | `/api/import?quarantine=1` | GET | `{quarantine: [{uuid, path, source_name, reasons}], closed}`: every file in the quarantine of the open stores. `closed`: the stores that are not open, whose quarantine is not known |
 | `/api/import?uuid=<uuid>` | GET | The record of an asset; 404 when there is none |
@@ -69,7 +69,14 @@ only read (WBSps.ca-Site-building-tools #144, [utils/ingest](../utils/ingest/REA
 | `/api/import` | POST | `{"action": "override", "store", "file", "by", "why"}`: takes the file with this name out of the quarantine and into the store. `by` and `why` go into its record (`overrides`). A damaged file is `refused`. The answer is `{job}` |
 | `/api/ingest/import/<upload>/<offset>` | POST | One part of the upload as it is, at most 4 mebibytes, in order. The last one gives `{received, job}` |
 
-A result has `outcome`: `imported`, `quarantined` (with `reasons`), `already_there` (with the `uuid` and `file` in the store;
+`watch` is `null` until `WBS_IMPORT_WATCH` names a folder. Then it is `{folders, store, settle_seconds, waiting, importing, taken,
+failed: [{path, reason}], error}`: an audio file in a watch folder is imported by itself when its length and its time stayed the same
+for `settle_seconds`. The file in the watch folder stays. `{error}` alone: the settings cannot be used, and nothing is watched.
+
+Each imported file is told to the asset catalogue (`POST /api/catalogue/unregistered`), which registers it, and to the proxies
+(`POST /api/proxies`). A part that does not run fails no import. An override is also an `override` entry in the asset ledger.
+
+A result has `outcome`: `imported` (with `warnings`: what the gate checks found and did not reject), `quarantined` (with `reasons`), `already_there` (with the `uuid` and `file` in the store;
 `headers_differ` when only the audio is the same), `failed`, `refused` or `stopped`. 400 is a wrong request. What sends a file
 to the quarantine is in [utils/ingest](../utils/ingest/README.md) and [utils/asset-checks](../utils/asset-checks/README.md)
 (#145: sample rate, timecode, clock, channel layout).
@@ -117,7 +124,7 @@ stored where MATCH of the recording players looks for it (`WBS_AUDIO_PROFILE_DIR
 
 | GET | Gives |
 |---|---|
-| `/api/audio-profiles` | `{state, paused, running, waiting, failed, old, unfinished, measured, unread, error, automatic_since}`: numbers, with no paths. `state` is `idle`, `waiting`, `measuring` or `paused`; `paused` says why |
+| `/api/audio-profiles` | `{state, paused, running, waiting, failed, old, unfinished, measured, to_tell, unread, error, automatic_since}`: numbers, with no paths. `state` is `idle`, `waiting`, `measuring` or `paused`; `paused` says why. `to_tell`: finished recordings that the asset catalogue and the proxies were not told of yet |
 | `/api/audio-profiles?list=1` | `{running, waiting: [{path, uuid, asked}], failed: [{path, uuid, reason, at}], unread: [{path, reason}], error}`, at most 1000 of each |
 | `/api/audio-profiles?uuid=<uuid>` | `{files: [{path, state, reason}]}`: `measured`, `waiting`, `measuring`, `failed`, `old` or `unfinished`; 404 when it is in no known folder |
 
@@ -274,7 +281,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?provider=1` | `{provider}`: who provides the EBUCore documents, or `null` |
 | `/api/catalogue?lifecycle=<uuid>` | The state of an asset: `{uuid, state, may_become, history: [{number, from, state, why, by, at}], held, reason, holds: [{hold, asset, through}], hold_history}`. See [States and legal holds](#states-and-legal-holds) |
 | `/api/catalogue?purge=<offset>` | The purge candidates, the oldest first: `{count, candidates: [{uuid, since, by, why, held, reason, files}]}`. `&limit=` (50). It is only a list |
-| `/api/catalogue?holds=1` | `{active: [{hold, asset, why, by, at, covers, is_complete}], lost, ledger_unreadable, may_be_lifted, files: {assets, without_file, files: [{uuid, path, outcome, since, checked_at}], complete}}`. `files` has the held files that are not where they were |
+| `/api/catalogue?holds=1` | `{active: [{hold, asset, why, by, at, covers, is_complete}], lost, ledger_unreadable, may_be_lifted, lifted_by, files: {assets, without_file, files: [{uuid, path, outcome, since, checked_at}], complete}}`. `files` has the held files that are not where they were. `may_be_lifted` false: the Tap has no token and no roles file, so no caller can lift. `lifted_by`: the names of `WBS_HOLD_LIFTED_BY`, empty when every name is taken |
 | `/api/catalogue?held=<uuid,…>` | May these be deleted, moved or replaced? `{answers: [{asset, may_go, reason}]}`. With one asset also `&source=<uuid>` and `&path=`. `unknown` in place of a UUID: the file does not say which asset it is |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for |
 | `/api/catalogue/ebucore?uuid=<uuid>` | The EBUCore document (XML, Extensible Markup Language). `&form=rdf`: the same as linked data, RDF (Resource Description Framework) in XML, with the terms of the EBUCore ontology; a comment at its end names what the ontology has no place for. `&data_types=titles,languages`: XML with these data types only; rights are refused |
@@ -299,7 +306,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "provider", "provider"}` | Declares who provides the EBUCore documents: a party as in `people`, `{who: "organisation", names: [{text}], link?}`. A person needs `agreed: true`. `null`: nobody. Every export file with a profile is written again |
 | `{"action": "state", "uuid", "state", "by", "why"}` | Changes the state of an asset |
 | `{"action": "hold", "uuid" or "path", "by", "why"}` | Places a legal hold. A file is registered first. The answer has the UUID of the hold in `hold` |
-| `{"action": "lift", "hold", "by", "why"}` | Lifts a hold. Only a person named in `WBS_HOLD_LIFTED_BY` may ([DEPLOYMENT.md](DEPLOYMENT.md)), and only from a caller whose role has the rights tier: this computer with the token, as delivered |
+| `{"action": "lift", "hold", "by", "why"}` | Lifts a hold. Only from a caller whose role has the rights tier: this computer with the token, as delivered. When `WBS_HOLD_LIFTED_BY` is set ([DEPLOYMENT.md](DEPLOYMENT.md)), `by` also has to be one of its names. Who and why are in `hold_history` of `?lifecycle=`; the ledger has `hold-lifted-<hold>` |
 | `{"action": "look_at_held"}` | Looks now whether the held files are there. The answer is that of `?holds=1` |
 
 `source` is `{kind, name?, reference?}`, `kind` being `operator`, `file`, `import` or `measurement`. With `revision`, the
@@ -338,8 +345,8 @@ WBSps.ca-Site-building-tools #153. A state is what a person declared, with who, 
   that it is a part of, its copies in other formats), over every step. It does not cover what is beside it. `through`
   says which: `itself`, `made_from` (this asset came from the held one) or `needed_for`.
 - **While a hold covers an asset**, its values stay as they are: an edit, an import, an archiving and a correction from another asset
-  are refused with the hold in the reason, also as a privileged action. Its state can change, and a file of it that is new is
-  registered.
+  are refused with the hold in the reason, also as a privileged action. Its state can change, a file of it that is new is
+  registered, and a review note or an answer to one can be added (nothing that is there changes by it).
 - **While a hold covers a file**, the write-back does not replace it, IMPORT does not take it out of the quarantine, its proxies stay, it
   cannot become a purge candidate, and no relation of it can be removed. When the holds cannot be read, the answer is no.
 - **A file in a folder of the user can always be deleted outside the Tap**: by a file manager, a script, another program, or with the disk
@@ -495,8 +502,8 @@ right sample of every file that was made from the recording ([utils/asset-catalo
 | `{"action": "clip", "clip"}` | Gives the notes in a virtual clip, from its record; it keeps nothing |
 
 The first three answer `{asset, entry_id, revision, revision_before?, note, known}`. The caller makes each `identifier`. A note or an answer that is there already is not added again (`known: true`), so it can be sent
-again after a lost connection. 409: somebody changed or answered the note since `revision`. 404: no such asset or note. 400: also for a
-recording under a legal hold, and for a `position` with a timecode, which is technical. `agent`
+again after a lost connection. 409: somebody changed or answered the note since `revision`. 404: no such asset or note. 400: also for a `position` with a timecode, which is technical, and for
+`change` on a recording under a legal hold: there a note and an answer can still be added, and the text and the state of a note stay as they are. `agent`
 is `{who: "person", names: [{text}], agreed?: true}`: without `agreed` the name goes into no document and no file. The log has no
 text and no name.
 

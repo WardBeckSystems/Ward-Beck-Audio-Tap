@@ -2,6 +2,7 @@
 //! The queue, as the routes use it. The tests call the worker themselves, so nothing waits.
 
 use crate::desk::Desk;
+use crate::watch::Watch;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -28,6 +29,15 @@ impl Place {
         let allowed = Allowed::new(vec![folder.join("card")], vec![folder.join("store")]);
         let hooks = Hooks { guard: Some(Box::new(crate::desk::Holds)), gates: vec![gate], ..Hooks::default() };
         Place { desk: Desk::new(allowed, hooks, 0), folder }
+    }
+
+    /// A place whose desk tells the other parts of each new file, and whose guard knows of no hold.
+    fn telling() -> Place {
+        let mut place = Place::new();
+        let allowed = Allowed::new(vec![place.folder.join("card")], vec![place.folder.join("store")]);
+        let hooks = Hooks { guard: Some(Box::new(NoHolds)), gates: vec![Box::new(wbs_asset_checks::Checks::default())], followers: vec![Box::new(crate::follow::Tell)] };
+        place.desk = Desk::new(allowed, hooks, 0);
+        place
     }
 
     fn path(&self, name: &str) -> String {
@@ -186,6 +196,187 @@ impl wbs_plugin::Plugin for Catalogue {
         assert!(query.contains("&path=/") && query.contains("Quarantine/slow.wav"), "{query}");
         Some(Ok(wbs_plugin::json_reply(&json!({"answers": [{"asset": asset, "may_go": may_go, "reason": if may_go { None } else { Some("a legal hold") }}]}))))
     }
+
+    /// Keeps what the import tells the catalogue and the proxies of a new file.
+    fn post(&self, path: &str, body: &str) -> Option<wbs_plugin::RouteResult> {
+        if !["/api/catalogue/unregistered", "/api/proxies"].contains(&path) {
+            return None;
+        }
+        TOLD.lock().unwrap().push((path.to_string(), serde_json::from_str(body).unwrap()));
+        Some(Ok(wbs_plugin::json_reply(&json!({}))))
+    }
+}
+
+/// What the import told the other parts: the route and the body.
+static TOLD: std::sync::Mutex<Vec<(String, Value)>> = std::sync::Mutex::new(Vec::new());
+
+/// Gives the routes that were told of the file with this name.
+fn told_of(name: &str) -> Vec<String> {
+    TOLD.lock().unwrap().iter().filter(|(_, body)| body["path"].as_str().is_some_and(|path| path.ends_with(name))).map(|(route, _)| route.clone()).collect()
+}
+
+/// A good file is told to the catalogue and to the proxies. A file in the quarantine is told to nobody, until a person takes it out:
+/// then the ledger of the assets has the override, with no name and no reason in it.
+#[test]
+fn the_catalogue_the_proxies_and_the_ledger_are_told_of_a_new_file() {
+    let place = Place::telling();
+    wbs_plugin::register(&Catalogue);
+    place.put("told good.wav", 21);
+    let mut wrong_rate = wave(22);
+    let at = wrong_rate.windows(4).position(|window| window == 48_000u32.to_le_bytes()).unwrap();
+    wrong_rate[at..at + 4].copy_from_slice(&47_952u32.to_le_bytes());
+    std::fs::write(place.folder.join("card/told slow.wav"), wrong_rate).unwrap();
+    place.post(json!({"action": "import", "store": place.path("store"), "folder": place.path("card")})).unwrap();
+    assert!(place.desk.run_next());
+    assert_eq!(told_of("store/told good.wav"), ["/api/catalogue/unregistered", "/api/proxies"]);
+    assert_eq!(told_of("told slow.wav"), Vec::<String>::new(), "a file in the quarantine is no asset yet");
+    let record = place.desk.status()["jobs"][0]["results"].as_array().unwrap().iter().find(|result| result["outcome"] == "quarantined").unwrap().clone();
+    let asset = Uuid::parse_str(record["uuid"].as_str().unwrap()).unwrap();
+    let ledger = wbs_asset_ledger::Ledger::new(&wbs_log::log_path().with_file_name("asset-ledger"));
+    assert_eq!(ledger.history(asset, None, 10).unwrap().lines.len(), 0);
+    // The answer for the hold asks for the name of the other test: this one has a guard that knows of no hold.
+    place.post(json!({"action": "override", "store": place.path("store"), "file": "told slow.wav", "by": "A. Person", "why": "the Smith matter"})).unwrap();
+    assert!(place.desk.run_next());
+    assert_eq!(place.desk.status()["jobs"][0]["results"][0]["outcome"], json!("imported"), "{}", place.desk.status());
+    assert_eq!(told_of("store/told slow.wav"), ["/api/catalogue/unregistered", "/api/proxies"]);
+    let lines = ledger.history(asset, None, 10).unwrap().lines;
+    assert_eq!(lines.len(), 1);
+    let entry = &lines[0].entry;
+    assert_eq!((&entry["event"], &entry["code"], &entry["actor"]["kind"], &entry["actor"]["program"]), (&json!("override"), &json!("gate-checks"), &json!("person"), &json!("import")));
+    assert!(entry["place"].is_string() && entry["audio_sha256"].as_str().is_some_and(|checksum| checksum.len() == 64), "{entry}");
+    let text = entry.to_string();
+    assert!(!text.contains("Person") && !text.contains("Smith"), "{text}");
+}
+
+/// Knows of no legal hold.
+struct NoHolds;
+
+impl wbs_ingest::Guard for NoHolds {
+    fn may_move(&self, _: &Record, _: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A place whose desk watches the folder `card/in`, and takes a file that stayed the same for one second.
+fn watching(place: &Place) -> Desk {
+    std::fs::create_dir_all(place.folder.join("card/in")).unwrap();
+    let allowed = Allowed::new(vec![place.folder.join("card")], vec![place.folder.join("store")]).unwrap();
+    let watch = Watch::of(&allowed, vec![place.folder.join("card/in")], None, Some("1"));
+    let hooks = Hooks { guard: Some(Box::new(NoHolds)), gates: vec![Box::new(wbs_asset_checks::Checks::default())], ..Hooks::default() };
+    Desk::new(Ok(allowed), hooks, 0).with_watch(watch, &place.folder.join("import-watch.json"))
+}
+
+/// The watch folder: a file that grows is left alone, one that stopped is imported once, a changed one again, and a refused one is
+/// in the quarantine with its reason. A new start does not read the files again.
+#[test]
+fn a_file_in_the_watch_folder_is_imported_when_it_stopped_growing() {
+    let place = Place::new();
+    let desk = watching(&place);
+    let start = std::time::Instant::now();
+    let after = |milliseconds: u64| start + std::time::Duration::from_millis(milliseconds);
+    let watch = |desk: &Desk| desk.status()["watch"].clone();
+    let take = place.folder.join("card/in/take.wav");
+    let bytes = wave(31);
+    // The first half of the file is there, and the look sees it grow.
+    std::fs::write(&take, &bytes[..30]).unwrap();
+    desk.look_at_watch(after(0));
+    desk.look_at_watch(after(900));
+    assert!(!desk.run_next(), "it did not stay the same for a second yet");
+    std::fs::write(&take, &bytes).unwrap();
+    desk.look_at_watch(after(1500));
+    desk.look_at_watch(after(2400));
+    assert_eq!((desk.run_next(), &watch(&desk)["waiting"]), (false, &json!(1)), "it grew at 1.5 s: the second starts again");
+    desk.look_at_watch(after(2600));
+    assert_eq!(watch(&desk)["importing"], json!(1));
+    assert!(desk.run_next());
+    desk.look_at_watch(after(2700));
+    assert_eq!((std::fs::read(place.folder.join("store/take.wav")).unwrap(), std::fs::read(&take).unwrap()), (bytes.clone(), bytes), "the copy is whole, and the file in the watch folder stays");
+    assert_eq!((&watch(&desk)["taken"], &watch(&desk)["waiting"], &watch(&desk)["failed"]), (&json!(1), &json!(0), &json!([])));
+    // It is not taken a second time, also not by a Tap that starts again.
+    desk.look_at_watch(after(9000));
+    desk.look_at_watch(after(19_000));
+    assert!(!desk.run_next());
+    drop(desk);
+    let desk = watching(&place);
+    desk.look_at_watch(after(20_000));
+    desk.look_at_watch(after(30_000));
+    assert_eq!((desk.run_next(), &watch(&desk)["taken"]), (false, &json!(1)), "the memory beside the log has it");
+    // A file that IMPORT refuses goes to the quarantine with its reason, and is not tried again and again.
+    std::fs::write(place.folder.join("card/in/bad.wav"), "bad").unwrap();
+    std::fs::write(place.folder.join("card/in/notes.txt"), "no audio file").unwrap();
+    desk.look_at_watch(after(31_000));
+    desk.look_at_watch(after(32_500));
+    assert!(desk.run_next());
+    desk.look_at_watch(after(33_000));
+    let quarantine = desk.quarantine();
+    assert_eq!(quarantine["quarantine"][0]["path"], json!(place.path("store/Quarantine/bad.wav")));
+    assert!(quarantine["quarantine"][0]["reasons"][0].is_string(), "{quarantine}");
+    desk.look_at_watch(after(40_000));
+    assert_eq!((desk.run_next(), &watch(&desk)["taken"]), (false, &json!(2)));
+    // The file changed: it is another file now, and it comes in beside the first.
+    std::fs::write(&take, wave(32)).unwrap();
+    desk.look_at_watch(after(41_000));
+    desk.look_at_watch(after(42_500));
+    assert!(desk.run_next());
+    assert_eq!(std::fs::read(place.folder.join("store/take (2).wav")).unwrap(), wave(32));
+    // A file that left the watch folder is forgotten.
+    desk.look_at_watch(after(43_000));
+    std::fs::remove_file(&take).unwrap();
+    desk.look_at_watch(after(44_000));
+    assert_eq!(watch(&desk)["taken"], json!(1));
+}
+
+/// A file that could not be read at all is told with its reason and tried again later, not at every look.
+#[test]
+fn a_watched_file_that_fails_is_told_and_tried_again_later() {
+    let place = Place::new();
+    let desk = watching(&place);
+    let start = std::time::Instant::now();
+    let after = |seconds: u64| start + std::time::Duration::from_secs(seconds);
+    std::fs::write(place.folder.join("card/in/a.wav"), wave(41)).unwrap();
+    // Another Tap holds the store.
+    let allowed = Allowed::new(vec![], vec![place.folder.join("store")]).unwrap();
+    let other = wbs_ingest::Store::open(&allowed, &place.folder.join("store"), 0).unwrap();
+    desk.look_at_watch(after(0));
+    desk.look_at_watch(after(2));
+    assert!(desk.run_next());
+    desk.look_at_watch(after(3));
+    let failed = desk.status()["watch"]["failed"].clone();
+    assert!(failed[0]["path"].as_str().unwrap().ends_with("card/in/a.wav") && failed[0]["reason"].as_str().unwrap().contains("another Audio Tap"), "{failed}");
+    drop(other);
+    desk.look_at_watch(after(100));
+    desk.look_at_watch(after(200));
+    assert!(!desk.run_next(), "not before ten minutes");
+    desk.look_at_watch(after(700));
+    desk.look_at_watch(after(702));
+    assert!(desk.run_next());
+    desk.look_at_watch(after(703));
+    assert_eq!((&desk.status()["watch"]["taken"], &desk.status()["watch"]["failed"]), (&json!(1), &json!([])));
+}
+
+#[test]
+fn the_settings_of_the_watch_folder_are_checked() {
+    let folder = |name: &str| PathBuf::from("/media").join(name);
+    let allowed = Allowed::new(vec![folder("cards")], vec![folder("store"), folder("second")]).unwrap();
+    let one_store = Allowed::new(vec![folder("cards")], vec![folder("store")]).unwrap();
+    assert_eq!(Watch::of(&allowed, vec![], Some(folder("store")), None), Ok(None), "nothing is watched until a folder is named");
+    let watch = Watch::of(&one_store, vec![folder("cards/in")], None, None).unwrap().unwrap();
+    assert_eq!((watch.store, watch.settle.as_secs()), (folder("store"), 30));
+    assert_eq!(Watch::of(&allowed, vec![folder("cards")], Some(folder("second")), Some(" 5 ")).unwrap().unwrap().settle.as_secs(), 5);
+    let wrong = [
+        (Watch::of(&allowed, vec![folder("other")], Some(folder("store")), None), "not inside a folder of WBS_IMPORT_SOURCES"),
+        (Watch::of(&allowed, vec![folder("cards/in")], None, None), "say which store"),
+        (Watch::of(&allowed, vec![folder("cards/in")], Some(folder("cards")), None), "not a folder of WBS_IMPORT_STORES"),
+        (Watch::of(&one_store, vec![folder("cards/in")], None, Some("0")), "a whole number of seconds"),
+        (Watch::of(&one_store, vec![folder("cards/in")], None, Some("soon")), "a whole number of seconds"),
+    ];
+    for (result, reason) in wrong {
+        assert!(result.as_ref().is_err_and(|error| error.contains(reason)), "{result:?}");
+    }
+    // Wrong settings watch nothing, and the status tells why.
+    let desk = Desk::new(Ok(one_store.clone()), Hooks::default(), 0).with_watch(Err("the reason".into()), &folder("memory.json"));
+    assert_eq!((desk.has_watch(), &desk.status()["watch"]), (false, &json!({"error": "the reason"})));
+    assert_eq!(Desk::new(Ok(one_store), Hooks::default(), 0).status()["watch"], json!(null));
 }
 
 /// A file with a wrong value goes to the quarantine. A person takes it out, and the record says who and why.

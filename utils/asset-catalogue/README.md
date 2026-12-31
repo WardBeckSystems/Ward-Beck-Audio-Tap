@@ -338,8 +338,8 @@ data then check that it has each class and property that `src/linked_data.rs` wr
 - SQLite is compiled in (`rusqlite`, MIT; SQLite is in the public domain). It adds about 2.4 megabytes to a release program, with
   the rest of this crate.
 - It is in the WAL (Write-Ahead Log) mode: two programs can use it, a reader never waits, a second writer waits 5 seconds
-  and is then told. Keep it on a disk of this computer, not on a network drive. A copy for a backup needs the files
-  `-wal` and `-shm` too, or the Tap stopped.
+  and is then told. Keep it on a disk of this computer, not on a network drive. For a backup use
+  [linux/backup](../../linux/backup/README.md): a plain copy of the file misses the newest edits, which are in `-wal`.
 - A damaged file, a file of another program and one of a newer version are refused and left as they are. The Tap goes on
   without the catalogue; it never starts an empty one in its place.
 - The search ignores capitals and accents and finds the start of a word. Languages without spaces between words (Chinese,

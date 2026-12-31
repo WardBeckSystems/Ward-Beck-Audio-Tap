@@ -122,7 +122,8 @@ fn the_lines_of_an_older_database_stay() {
     assert_eq!((&notes["notes"][0]["note"]["text"], &notes["notes"][0]["revision"]), (&json!("An old note"), &json!(0)));
 }
 
-/// The tiers are asked for a note as for every value, and a legal hold on the recording stops each edit of it.
+/// The tiers are asked for a note as for every value. Under a legal hold a note and an answer can still be added, and nothing that is
+/// there can be changed.
 #[test]
 fn the_edits_of_a_note_ask_the_tiers_and_the_holds() {
     let folder = Folder::new("notes-tiers-and-hold");
@@ -137,11 +138,20 @@ fn the_edits_of_a_note_ask_the_tiers_and_the_holds() {
     let result = store.add_note(TAKE, &with_timecode, &operator());
     assert!(matches!(&result, Err(Error::Refused(reason)) if reason.contains("technical tier")), "{result:?}");
     let hold = store.place_hold(TAKE, &crate::tests::declared("a claim")).unwrap();
+    // What only adds stays possible: a person writes down what they hear in the held recording.
+    assert_eq!(store.add_note(TAKE, &note("two"), &operator()).unwrap()["known"], json!(false));
+    let answered = store.answer_note(TAKE, "one", &json!({"identifier": "b", "text": "Heard again under the hold"}), &operator()).unwrap();
+    assert_eq!((answered["note"]["answers"].as_array().unwrap().len(), &answered["revision_before"]), (2, &json!(revision)));
+    // What is there stays as it is: not the text, not the state, and no technical value comes in by a note.
+    let newest = answered["revision"].as_i64().unwrap();
     let results = [
-        store.add_note(TAKE, &note("two"), &operator()),
-        store.answer_note(TAKE, "one", &json!({"identifier": "b", "text": "x"}), &operator()),
-        store.change_note(TAKE, "one", &state(State::Done), revision, &operator()),
+        store.change_note(TAKE, "one", &state(State::Done), newest, &operator()),
+        store.change_note(TAKE, "one", &NoteChange { text: Some("Other words".into()), state: None }, newest, &operator()),
     ];
     assert!(results.iter().all(|result| matches!(result, Err(Error::Refused(reason)) if reason.contains(&hold))), "{results:?}");
-    assert_eq!(store.notes(TAKE).unwrap()["notes"].as_array().unwrap().len(), 1);
+    with_timecode["identifier"] = json!("three");
+    let result = store.add_note(TAKE, &with_timecode, &operator());
+    assert!(matches!(&result, Err(Error::Refused(reason)) if reason.contains("technical tier")), "{result:?}");
+    let notes = store.notes(TAKE).unwrap();
+    assert_eq!((notes["notes"].as_array().unwrap().len(), &notes["notes"][0]["note"]["text"]), (2, &json!(note("one")["text"])));
 }

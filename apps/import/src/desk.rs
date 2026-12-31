@@ -2,6 +2,7 @@
 //! The queue of the imports, the open stores and the uploads.
 
 use crate::job::{path_text, Job, Phase};
+use crate::watch::{Watch, Watcher};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -92,6 +93,8 @@ pub(crate) struct Desk {
     /// The open stores, by the path in the settings. A store stays open, so that no other Tap clears its work folder.
     stores: Mutex<HashMap<PathBuf, Arc<Store>>>,
     uploads: Mutex<HashMap<Uuid, Incoming>>,
+    /// The watch folder. An error: its settings cannot be used. None: the owner set none.
+    watch: Mutex<Result<Option<Watcher>, String>>,
 }
 
 fn lock<Value>(mutex: &Mutex<Value>) -> MutexGuard<'_, Value> {
@@ -109,15 +112,26 @@ fn guarded(work: impl FnOnce() -> Result<Outcome, Failure>) -> Result<Outcome, F
 
 impl Desk {
     pub fn new(allowed: Result<Allowed, String>, hooks: Hooks, reserve_bytes: u64) -> Desk {
-        Desk { allowed, hooks, reserve_bytes, queue: Mutex::default(), wake: Condvar::new(), stores: Mutex::default(), uploads: Mutex::default() }
+        Desk { allowed, hooks, reserve_bytes, queue: Mutex::default(), wake: Condvar::new(), stores: Mutex::default(), uploads: Mutex::default(), watch: Mutex::new(Ok(None)) }
     }
 
-    /// Makes the desk of the running Tap, with the gate checks (WBSps.ca-Site-building-tools#145). The profiling (#146) and
-    /// the catalogue (#140) go into the `Hooks` here.
+    /// Gives the desk with a watch folder, whose memory is the file `memory_file`.
+    pub fn with_watch(self, watch: Result<Option<Watch>, String>, memory_file: &Path) -> Desk {
+        if let Err(reason) = &watch {
+            wbs_log::warn("import", &format!("no folder is watched: {reason}"));
+        }
+        *lock(&self.watch) = watch.map(|watch| watch.map(|watch| Watcher::new(watch, memory_file)));
+        self
+    }
+
+    /// Makes the desk of the running Tap, with the gate checks (WBSps.ca-Site-building-tools#145), the parts that are told of each
+    /// new file (follow.rs: the catalogue, the proxies, the ledger) and the watch folder (watch.rs).
     pub fn from_environment() -> Desk {
         let folders = |name: &str| std::env::var_os(name).map(|list| std::env::split_paths(&list).filter(|folder| !folder.as_os_str().is_empty()).collect()).unwrap_or_default();
-        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], ..Hooks::default() };
-        Desk::new(Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES")), hooks, RESERVE_BYTES)
+        let hooks = Hooks { guard: Some(Box::new(Holds)), gates: vec![Box::new(Checks::default())], followers: vec![Box::new(crate::follow::Tell)] };
+        let allowed = Allowed::new(folders("WBS_IMPORT_SOURCES"), folders("WBS_IMPORT_STORES"));
+        let watch = allowed.as_ref().map_err(String::clone).and_then(Watch::from_environment);
+        Desk::new(allowed, hooks, RESERVE_BYTES).with_watch(watch, &wbs_log::log_path().with_file_name("import-watch.json"))
     }
 
     fn allowed(&self) -> Result<&Allowed, String> {
@@ -199,6 +213,38 @@ impl Desk {
         Ok(json!({"job": number}))
     }
 
+    /// Puts files in the queue, as the watch folder does. Gives the number of the job. The worker checks each path when it opens it.
+    pub(crate) fn add_files(&self, store: &Path, files: Vec<PathBuf>) -> Result<u64, String> {
+        self.allowed()?.store(store)?;
+        let number = lock(&self.queue).add(store.to_path_buf(), Work::Files(files))?;
+        self.wake.notify_all();
+        Ok(number)
+    }
+
+    /// Gives what became of each file of a job that ended: by its source, the outcome and the error. None: the job waits or runs.
+    /// A job that the status has forgotten ended long ago, and has no files any more.
+    pub(crate) fn ended(&self, number: u64) -> Option<HashMap<String, (String, String)>> {
+        let mut queue = lock(&self.queue);
+        match queue.job(number) {
+            Some(job) if matches!(job.phase, Phase::Waiting | Phase::Running) => None,
+            Some(job) => Some(job.outcomes()),
+            None => Some(HashMap::new()),
+        }
+    }
+
+    /// Looks into the watch folder now. The thread of the watch calls it every few seconds.
+    pub fn look_at_watch(&self, now: std::time::Instant) {
+        let Ok(allowed) = self.allowed() else { return };
+        if let Ok(Some(watcher)) = lock(&self.watch).as_mut() {
+            watcher.look(self, allowed, now);
+        }
+    }
+
+    /// Tells whether a folder is watched.
+    pub fn has_watch(&self) -> bool {
+        matches!(*lock(&self.watch), Ok(Some(_)))
+    }
+
     fn ask_upload(&self, fields: &Map<String, Value>) -> Result<Value, String> {
         let folder = PathBuf::from(text(fields, "store")?);
         let bytes = fields.get("bytes").and_then(Value::as_u64).ok_or("bytes: the size of the file")?;
@@ -269,7 +315,11 @@ impl Desk {
         let stores: Vec<Value> = stores.iter().map(|folder| json!({"store": path_text(folder), "open": open.contains_key(folder), "assets": open.get(folder).map(|store| store.count())})).collect();
         let uploads = lock(&self.uploads).len();
         let jobs: Vec<Value> = lock(&self.queue).jobs.iter().rev().map(Job::json).collect();
-        json!({"error": trouble, "sources": sources.iter().map(|folder| path_text(folder)).collect::<Vec<_>>(), "stores": stores, "uploads": uploads, "jobs": jobs})
+        let watch = match &*lock(&self.watch) {
+            Ok(watcher) => json!(watcher.as_ref().map(Watcher::status)),
+            Err(reason) => json!({"error": reason}),
+        };
+        json!({"error": trouble, "sources": sources.iter().map(|folder| path_text(folder)).collect::<Vec<_>>(), "stores": stores, "uploads": uploads, "watch": watch, "jobs": jobs})
     }
 
     /// Finds assets in the open stores.

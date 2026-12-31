@@ -44,6 +44,15 @@ fn file_part(query: &str) -> Reply {
     }
 }
 
+/// Looks into the watch folder for ever. It reads names, lengths and times only: the thread of the imports does the work.
+fn watch_for_ever() {
+    wbs_ingest::lower_this_thread();
+    loop {
+        std::thread::sleep(crate::watch::BETWEEN_LOOKS);
+        desk().look_at_watch(std::time::Instant::now());
+    }
+}
+
 impl Plugin for ImportPlugin {
     wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
@@ -52,6 +61,9 @@ impl Plugin for ImportPlugin {
 
     fn start(&self) {
         wbs_plugin::spawn_named("import-copy", || desk().work());
+        if desk().has_watch() {
+            wbs_plugin::spawn_named("import-watch", watch_for_ever);
+        }
     }
 
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {

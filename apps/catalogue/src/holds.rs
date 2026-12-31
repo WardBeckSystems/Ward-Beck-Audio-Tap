@@ -23,7 +23,8 @@ const PROGRAM: &str = "catalogue";
 /// What the codes of the ledger start with. The UUID (Universally Unique Identifier) of the hold comes after it.
 const PLACED: &str = "hold-placed-";
 const LIFTED: &str = "hold-lifted-";
-/// The names of the persons who may lift a hold, with commas between them. Without it nobody may.
+/// The names of the persons who may lift a hold, with commas between them. Without it the name is free, and the caller alone
+/// decides: a privileged action on this computer with the token.
 const LIFTED_BY: &str = "WBS_HOLD_LIFTED_BY";
 /// The word for a file that does not say which asset it is, as wbs-hold-gate sends it.
 const UNKNOWN: &str = "unknown";
@@ -131,18 +132,20 @@ pub fn may_go(assets: &str, source: Option<String>, path: Option<String>) -> Res
     Ok(json!({"answers": assets.iter().map(answer).collect::<Result<Vec<Value>>>()?}))
 }
 
+/// Gives the names of the owner's list. Empty: the owner made none.
+fn named() -> Vec<String> {
+    std::env::var(LIFTED_BY).unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty()).map(String::from).collect()
+}
+
 /// Tells whether this person may lift a hold. A name is what somebody typed, and everybody can read the names in the history: the
-/// Tap has no users. So the caller has to be one whose role has the tier of the rights too (roles.rs, #161).
+/// Tap has no users. So the caller decides: it has to be one whose role has the tier of the rights (roles.rs, #161), which is
+/// this computer with the token as delivered. An owner who made a list of names narrows it to them.
 fn check_may_lift(by: &str, why: &str) -> Result<()> {
     if !crate::roles::authority(Some(why))?.may_edit(Tier::Rights) {
         return Err(Error::Refused("the role of this caller may not lift a hold: it has no rights tier".into()));
     }
-    let names = std::env::var(LIFTED_BY).unwrap_or_default();
-    let mut names = names.split(',').map(str::trim).filter(|name| !name.is_empty()).peekable();
-    if names.peek().is_none() {
-        return Err(Error::Refused(format!("nobody may lift a hold until the owner says who: start the Tap with {LIFTED_BY}")));
-    }
-    if names.any(|name| name == by.trim()) { Ok(()) } else { Err(Error::Refused(format!("this person may not lift a hold ({LIFTED_BY})"))) }
+    let names = named();
+    if names.is_empty() || names.iter().any(|name| name == by.trim()) { Ok(()) } else { Err(Error::Refused(format!("this person may not lift a hold ({LIFTED_BY})"))) }
 }
 
 /// Changes the state of an asset. Gives its life, and why the ledger did not take it, when it did not.
@@ -194,16 +197,18 @@ pub fn lift(store: &Store, hold: &str, declaration: &Declaration) -> Result<Valu
 }
 
 /// Gives the active holds and the files of the held assets that are not where they were: `{active, lost, ledger_unreadable, may_be_lifted,
-/// files}`. `may_be_lifted` is false while the owner has named nobody.
+/// lifted_by, files}`. `may_be_lifted` is false while no caller can have the rights tier: the Tap has no token and the owner
+/// gave no roles. `lifted_by` is the owner's list of names, empty when every name is taken.
 pub fn holds() -> Result<Value> {
-    let may_be_lifted = std::env::var(LIFTED_BY).is_ok_and(|names| names.split(',').any(|name| !name.trim().is_empty()));
+    let roles = crate::roles::status();
+    let may_be_lifted = roles["has_token"] == json!(true) || roles["from"] == json!("file");
     let store = if file().exists() { Some(store()?) } else { None };
     let lost: Vec<Value> = lost(store.as_deref())?.into_iter().map(|(hold, asset)| json!({"hold": hold, "asset": asset})).collect();
     let (active, files) = match &store {
         Some(store) => (store.active_holds()?, store.held_files()?),
         None => (json!([]), json!({"assets": 0, "without_file": [], "files": [], "complete": true})),
     };
-    Ok(json!({"active": active, "lost": lost, "ledger_unreadable": open_in_ledger()?.unreadable, "may_be_lifted": may_be_lifted, "files": files}))
+    Ok(json!({"active": active, "lost": lost, "ledger_unreadable": open_in_ledger()?.unreadable, "may_be_lifted": may_be_lifted, "lifted_by": named(), "files": files}))
 }
 
 /// Tells what became of one place: in the log always, in the ledger when the file is not there.

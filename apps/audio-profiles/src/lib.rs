@@ -4,7 +4,7 @@
 //! the queue, the thread and the routes. A recording is only read.
 //!
 //! ```text
-//! GET  /api/audio-profiles               {state, paused, waiting, running, failed, old, unfinished, measured, unread, error,
+//! GET  /api/audio-profiles               {state, paused, waiting, running, failed, old, unfinished, measured, to_tell, unread, error,
 //!                                        automatic_since}: numbers, and no paths. state: idle, waiting, measuring or paused
 //! GET  /api/audio-profiles?list=1        {running, waiting: [{path, uuid, asked}], failed: [{path, uuid, reason, at}], unread},
 //!                                        at most 1000 of each
@@ -17,9 +17,12 @@
 //!
 //! - `queue.rs`: what waits, what failed and what is known, in a file that a restart reads. `keeper.rs`: the looks into the
 //!   folders and the measurements. `pause.rs`: when they wait. `plugin.rs`: the thread and the host.
+//! - `finished.rs`: each recording that a look found finished is also registered in the asset catalogue, and its proxies are
+//!   queued (docs/PAM-DESIGN.md, section 8). `to_tell` in the status counts those that wait for it.
 //!
 //! 400: a wrong request. 404: a recording that is in no known folder.
 
+mod finished;
 mod keeper;
 mod pause;
 mod plugin;

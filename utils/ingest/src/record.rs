@@ -90,6 +90,9 @@ pub struct Record {
     /// Why it is in the quarantine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<String>,
+    /// What the gate checks found and did not reject: the file is in the store, and a person should know this of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// How it came out of the quarantine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub overrides: Vec<Override>,

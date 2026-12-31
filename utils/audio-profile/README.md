@@ -75,6 +75,11 @@ add one of your own, save `wbs-audio-profile --print-targets` in a file, edit it
 names a reading, the range that passes, and the range that is a warning; `null` is no limit on that side. With no target
 named, nothing is judged. A reading that was not measured is a warning, and a damaged file fails.
 
+**The values of ATSC A/85 are not confirmed.** They were written without the document at hand (-24 LKFS within 2 dB, true
+peak at most -2 dBTP), and on 2026-12-31 the documents of ATSC could not be read from here: the site refuses a program. Its
+page names a newer edition, A/85:2026-07, beside A/85:2013. Compare the target with the edition that your delivery asks
+for before you rely on it.
+
 ## Where it differs from other meters
 
 - The momentary and short-term maxima move by 10 ms and not by 100 ms, as tests 10 and 13 of Tech 3341 need. So they can

@@ -166,6 +166,64 @@ fn a_finished_recording_is_measured_one_time_and_not_changed() {
     assert_eq!((work(&tap), &status(&tap)["measured"]), (1, &json!(2)));
 }
 
+/// Sets the time of the last change of a recording and of its sidecar: when it was finished.
+fn finished_at(path: &Path, time: SystemTime) {
+    for file in [path.to_path_buf(), PathBuf::from(format!("{}.json", path.display()))] {
+        std::fs::File::options().append(true).open(file).unwrap().set_modified(time).unwrap();
+    }
+}
+
+/// The host learns here that a file is closed. The catalogue and the proxies are told of it one time, the oldest first, and again
+/// when a part could not take it.
+#[test]
+fn the_catalogue_and_the_proxies_are_told_of_each_finished_recording() {
+    use crate::finished::Told;
+    let place = Place::new("told");
+    let mut tap = place.start(long_ago());
+    let told = std::sync::Mutex::new(Vec::<String>::new());
+    let name = |recording: &crate::queue::Recording| recording.path.file_name().unwrap().to_string_lossy().into_owned();
+    let take_all = |tap: &(Keeper, ChangedList)| {
+        tap.0.tell_finished(&|recording| {
+            told.lock().unwrap().push(name(recording));
+            Told::Done
+        });
+        std::mem::take(&mut *told.lock().unwrap())
+    };
+    // A take that is still recorded is told to nobody.
+    let growing = place.take("growing.wav");
+    std::fs::write(&growing, [header(0), tone(1, 0.1)].concat()).unwrap();
+    write_sidecar(&growing, asset(30), None);
+    place.look(&mut tap);
+    assert_eq!((take_all(&tap), &status(&tap)["to_tell"]), (vec![], &json!(0)));
+    // Two finished ones, the older first, whatever their names.
+    let now = SystemTime::now();
+    for (file, number, seconds_ago) in [("b older.wav", 31, 100), ("a newer.wav", 32, 50)] {
+        finish(&place.take(file), asset(number), &tone(1, 0.1));
+        finished_at(&place.take(file), now - Duration::from_secs(seconds_ago));
+    }
+    place.look(&mut tap);
+    assert_eq!(status(&tap)["to_tell"], json!(2));
+    // The catalogue cannot answer now: nothing is lost, and the order stays.
+    tap.0.tell_finished(&|_| Told::Later);
+    assert_eq!(status(&tap)["to_tell"], json!(2));
+    assert_eq!(take_all(&tap), ["b older.wav", "a newer.wav"]);
+    assert_eq!((take_all(&tap), &status(&tap)["to_tell"]), (vec![], &json!(0)), "one time");
+    // The take is finished now.
+    finish(&growing, asset(30), &tone(1, 0.1));
+    place.look(&mut tap);
+    assert_eq!(take_all(&tap), ["growing.wav"]);
+    // After a restart only the newest one is told again, which changes nothing in the catalogue.
+    let mut tap = place.start(later());
+    place.look(&mut tap);
+    assert_eq!(take_all(&tap), ["growing.wav"]);
+    // A Tap whose first start is later than the recordings tells of none: they are old, and a person registers them.
+    let other = Place::new("told-old");
+    finish(&other.take("old.wav"), asset(33), &tone(1, 0.1));
+    let mut tap = other.start(later());
+    other.look(&mut tap);
+    assert_eq!((take_all(&tap), &status(&tap)["old"]), (vec![], &json!(1)));
+}
+
 #[test]
 fn a_restart_goes_on_with_what_waited() {
     let place = Place::new("restart");
