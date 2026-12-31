@@ -7,7 +7,7 @@
 
 use crate::rtsp::rtsp_listening;
 use crate::store::save;
-use crate::{aes67_rtsp_port, event, nmos, quiet, rtsp_port, sdp, state, Wild, Wrapped, RAVENNA};
+use crate::{aes67_rtsp_port, event, nmos, quiet, rtsp_port, sdp, state, Wild, Wrapped, BONJOUR_MAXIMUM_SERVICES, RAVENNA};
 use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -69,6 +69,33 @@ pub fn instance_of(fullname: &str) -> String {
     instance.replace("\\032", " ").replace("\\.", ".")
 }
 
+/// What `keep` did with a service.
+#[derive(Debug, PartialEq)]
+enum Kept {
+    New,
+    Known,
+    /// The list has BONJOUR_MAXIMUM_SERVICES of this protocol.
+    Full,
+}
+
+/// Puts a service that Bonjour resolved into the wild list, or brings the one of that key up to date.
+///
+/// Why: a service that is known keeps its SDP and the time it was first seen, and the list has a limit.
+fn keep(wild: &mut Vec<Wild>, found: Wild) -> Kept {
+    if let Some(known) = wild.iter_mut().find(|known| known.key == found.key) {
+        known.last_seen = found.last_seen;
+        known.origin_ip = found.origin_ip;
+        known.port = found.port;
+        known.rtsp = found.rtsp;
+        return Kept::Known;
+    }
+    if wild.iter().filter(|known| known.protocol == found.protocol).count() >= BONJOUR_MAXIMUM_SERVICES {
+        return Kept::Full;
+    }
+    wild.push(found);
+    Kept::New
+}
+
 /// Browses one service type until shutdown and keeps the wild list in step: found, updated, gone. A RAVENNA session
 /// gets its SDP (Session Description Protocol) by RTSP DESCRIBE in its own thread.
 ///
@@ -119,14 +146,14 @@ pub(crate) fn browser(service_type: &'static str, protocol: &'static str) {
                 let now = now_seconds();
                 {
                     let mut st = state();
-                    if let Some(wild_entry) = st.wild.iter_mut().find(|wild_entry| wild_entry.key == key) {
-                        wild_entry.last_seen = now;
-                        wild_entry.origin_ip = ip.clone();
-                        wild_entry.port = Some(port);
-                        wild_entry.rtsp = rtsp.clone();
-                    } else {
-                        st.wild.push(Wild { key: key.clone(), protocol, name: name.clone(), origin_ip: ip.clone(), port: Some(port), sdp: None, rtsp: rtsp.clone(), first_seen: now, last_seen: now, error: None });
-                        event(&mut st, format!("{} found: {name} ({ip}:{port})", protocol.to_uppercase()));
+                    match keep(&mut st.wild, Wild { key: key.clone(), protocol, name: name.clone(), origin_ip: ip.clone(), port: Some(port), sdp: None, rtsp: rtsp.clone(), first_seen: now, last_seen: now, error: None }) {
+                        Kept::New => event(&mut st, format!("{} found: {name} ({ip}:{port})", protocol.to_uppercase())),
+                        Kept::Known => {}
+                        Kept::Full => {
+                            drop(st);
+                            wbs_log::log_limited(wbs_log::Level::Warn, "Discovery", &format!("bonjour-full-{protocol}"), Duration::from_secs(300), &format!("{BONJOUR_MAXIMUM_SERVICES} {} services are listed already: {name} ({ip}:{port}) is not", protocol.to_uppercase()));
+                            continue;
+                        }
                     }
                 }
                 // Get a RAVENNA session's SDP by RTSP DESCRIBE, outside the lock.
@@ -208,5 +235,24 @@ pub(crate) fn bonjour_unregister(wrapped: &mut Wrapped) {
         if let Ok(unregistered) = daemon.unregister(&full) {
             let _ = unregistered.recv_timeout(Duration::from_millis(500));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that announces services without end fills its own protocol only, and the ones known stay up to date.
+    #[test]
+    fn the_services_of_a_protocol_have_a_maximum() {
+        let service = |protocol: &'static str, number: usize, port: u16| Wild { key: format!("{protocol}:{number}"), protocol, name: number.to_string(), origin_ip: "192.0.2.1".into(), port: Some(port), sdp: None, rtsp: None, first_seen: 1.0, last_seen: 1.0, error: None };
+        let mut wild = Vec::new();
+        for number in 0..BONJOUR_MAXIMUM_SERVICES + 20 {
+            keep(&mut wild, service("ravenna", number, 554));
+        }
+        assert_eq!(wild.len(), BONJOUR_MAXIMUM_SERVICES);
+        assert_eq!(keep(&mut wild, service("ravenna", 3, 555)), Kept::Known);
+        assert_eq!(wild[3].port, Some(555));
+        assert_eq!(keep(&mut wild, service("nmos", 0, 80)), Kept::New);
     }
 }

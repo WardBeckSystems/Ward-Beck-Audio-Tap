@@ -108,6 +108,9 @@ const SAP_TIMEOUT: f64 = 300.0;
 /// announce sessions, and each one has a `.sdp` file.
 const SAP_MAXIMUM_SESSIONS: usize = 1024;
 const SAP_MAXIMUM_SESSIONS_PER_ORIGIN: usize = 512;
+/// The maximum number of the services of one protocol that Bonjour finds and the wild list keeps. Why: any host on the
+/// network can announce services, and Bonjour gives no other limit.
+const BONJOUR_MAXIMUM_SERVICES: usize = 1024;
 /// The SAP packets that one sender can send at one time, and then each second (as the AoIP listener).
 const SAP_SOURCE_BURST: u32 = 512;
 const SAP_SOURCE_PER_SECOND: u32 = 64;
