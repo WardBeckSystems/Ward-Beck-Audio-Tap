@@ -96,7 +96,8 @@ impl Meters {
         let frames = planar.iter().map(Vec::len).min().unwrap_or(0);
         for frame in 0..frames {
             for (channel, samples) in self.channels.iter_mut().zip(planar) {
-                let sample = samples[frame];
+                // One sample that is not finite stays in the filters, and the loudness then stays without a number.
+                let sample = if samples[frame].is_finite() { samples[frame] } else { 0.0 };
                 self.peak = self.peak.max(sample.abs());
                 self.true_peak = self.true_peak.max(true_peak_step(&mut channel.history, sample));
                 let shelved = channel.shelf.step(f64::from(sample), [1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]);
@@ -178,5 +179,17 @@ mod tests {
         let (peak, true_peak) = meters.take_peaks();
         assert!((peak + 20.0).abs() < 0.05 && (true_peak + 20.0).abs() < 0.2, "{peak} {true_peak}");
         assert_eq!(meters.take_peaks(), (FLOOR, FLOOR));
+    }
+
+    /// Samples that are not finite count as silence, and the meters go on.
+    #[test]
+    fn samples_that_are_not_finite_do_not_stop_the_meters() {
+        let mut meters = Meters::new(1);
+        meters.push(&[vec![f32::NAN, f32::INFINITY, f32::NEG_INFINITY]]);
+        meters.push(&[(0..48_000 * 4).map(|number| if number % 96 < 48 { 0.1 } else { -0.1 }).collect()]);
+        for value in [meters.momentary(), meters.short_term(), meters.integrated()] {
+            assert!(value.is_finite() && value > -30.0, "{value}");
+        }
+        assert!(meters.take_peaks().0 < -19.0);
     }
 }
