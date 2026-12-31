@@ -1,8 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The tempo detector: mono audio in, tempo and beat phase out.
 //!
-//! Why a separate file: the detector is the DSP (Digital Signal Processing) job, with no flows and no threads. The watches in lib.rs and the
-//! example bpm_file use it.
+//! Why a separate file: the detector is the DSP (Digital Signal Processing) job, with no flows and no threads. The watches of
+//! apps/bpm and its example bpm_file use it for a flow, and tempo.rs for a file.
 
 use std::collections::VecDeque;
 

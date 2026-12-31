@@ -33,7 +33,7 @@ pub struct Found {
 }
 
 /// Gives the words as a query of the index. Why the quotes: each word is then only text, and never an operator.
-fn query_of(words: &str) -> Option<String> {
+pub(crate) fn query_of(words: &str) -> Option<String> {
     // A word with no letter or digit has nothing to look for, and the index refuses it.
     let quoted: Vec<String> = words.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).map(|word| format!("\"{}\"*", word.replace('"', "\"\""))).collect();
     (!quoted.is_empty()).then(|| quoted.join(" "))
