@@ -3,7 +3,7 @@
 //! both its chains. It holds no account and no call state, so a recall never drops a call and never touches a password.
 
 use serde_json::{json, Value};
-use wbs_insert_dsp::Chains;
+use wbs_insert_dsp::InsertChains;
 
 /// The preset keys of one line.
 pub const KEYS: [&str; 4] = ["A", "B", "C", "D"];
@@ -25,17 +25,17 @@ pub fn place(key: &Value) -> Result<usize, String> {
 }
 
 /// One slot's chain as saved; an empty chain is an empty list.
-fn chain_of(chains: &Chains, slot: &str) -> Value {
+fn chain_of(chains: &InsertChains, slot: &str) -> Value {
     chains.save().get(slot).cloned().unwrap_or_else(|| json!([]))
 }
 
 impl Preset {
-    pub fn take(label: &str, send: &[String], chains: &Chains, index: usize) -> Preset {
+    pub fn take(label: &str, send: &[String], chains: &InsertChains, index: usize) -> Preset {
         Preset { label: label.to_string(), send: send.to_vec(), caller_chain: chain_of(chains, &crate::caller_slot(index)), send_chain: chain_of(chains, &crate::send_slot(index)) }
     }
 
     /// Puts the preset's two chains on line `index`.
-    pub fn put_chains(&self, chains: &mut Chains, index: usize) {
+    pub fn put_chains(&self, chains: &mut InsertChains, index: usize) {
         let mut saved = serde_json::Map::new();
         saved.insert(crate::caller_slot(index), self.caller_chain.clone());
         saved.insert(crate::send_slot(index), self.send_chain.clone());

@@ -37,7 +37,7 @@ pub use plugin::plug;
 
 use serde_json::{json, Map, Value};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use wbs_insert_dsp::{Chains, Insert};
+use wbs_insert_dsp::{InsertChains, InsertSlot};
 use wbs_telephone::Command;
 
 /// The lines of the module.
@@ -111,7 +111,7 @@ pub struct LineState {
 /// The one state.
 pub struct State {
     pub lines: [LineState; LINES],
-    pub chains: Chains,
+    pub chains: InsertChains,
 }
 
 pub fn caller_slot(index: usize) -> String {
@@ -125,17 +125,17 @@ pub fn send_slot(index: usize) -> String {
 impl Default for State {
     fn default() -> State {
         let slots: Vec<String> = (0..LINES).flat_map(|index| [caller_slot(index), send_slot(index)]).collect();
-        let mut chains = Chains::new(&slots.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut chains = InsertChains::new(&slots.iter().map(String::as_str).collect::<Vec<_>>());
         for index in 0..LINES {
             // gain, high-pass, noise reduction, leveler, limiter
-            let mut high_pass = Insert::new("M464V");
+            let mut high_pass = InsertSlot::new("M464V");
             if let Some(insert) = &mut high_pass {
                 if let Some(settings) = json!({"type": "hp", "family": "bw", "slope": 12, "hz": 120.0}).as_object() {
                     let _ = insert.dsp.set(settings);
                 }
             }
-            chains.chains.insert(caller_slot(index), [Insert::new("M425"), high_pass, Insert::new("M466S"), Insert::new("M406L"), Insert::new("M466L")].into_iter().flatten().collect());
-            chains.chains.insert(send_slot(index), [Insert::new("AEC-1"), Insert::new("M466L")].into_iter().flatten().collect());
+            chains.chains.insert(caller_slot(index), [InsertSlot::new("M425"), high_pass, InsertSlot::new("M466S"), InsertSlot::new("M406L"), InsertSlot::new("M466L")].into_iter().flatten().collect());
+            chains.chains.insert(send_slot(index), [InsertSlot::new("AEC-1"), InsertSlot::new("M466L")].into_iter().flatten().collect());
         }
         State { lines: Default::default(), chains }
     }

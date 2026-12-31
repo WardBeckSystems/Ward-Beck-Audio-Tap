@@ -5414,6 +5414,7 @@ name = "wbs-midi"
 version = "26.12.30"
 dependencies = [
  "alsa",
+ "libc",
  "midir",
  "serde_json",
  "wbs-common",
