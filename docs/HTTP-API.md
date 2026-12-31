@@ -48,6 +48,17 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Find a recording `/api/sprockets/asset`
+
+A SPROCKETS recording is named by its UUID (Universally Unique Identifier), which stays when the file is renamed or
+moved (WBSps.ca-Site-building-tools #139). The rows of `files` in `GET /api/sprockets` have it as `uuid`, with
+`audio_sha256`, the SHA-256 (Secure Hash Algorithm, 256 bits) of the audio data, once the file is closed.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/sprockets/asset?uuid=<uuid>` | GET | `{uuid, files: [{path, audio_sha256}], searched}`: each file with this UUID in the folders of the BIN; copies are all given |
+| `/api/sprockets/asset?uuid=<uuid>&check=1` | GET | Also reads the audio (seconds for a long file): `check: {state, audio_sha256}`, `state` being `unchanged`, `changed`, `not sealed` or `unreadable` |
+
 ### Command journal `/api/journal`
 
 While SPROCKETS records, the Tap writes the accepted `POST` commands of the console, the router, the intercom and the
@@ -59,8 +70,8 @@ object on each line: `header`, `keyframe` (the answers, at the start, of `GET` o
 later with `/api/params` (only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit` and
 `value`; a take that stops before it is read has none), `event` (one for
 each `POST`, and one for each `GET /api/racks/<id>?<settings>`, written as the `POST /api/racks` that does the same, so
-a press and its release are two; those that came before the journal opened stand before the `keyframe`) and
-`end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
+a press and its release are two; those that came before the journal opened stand before the `keyframe`),
+`audio` (one for each audio file of the take: `uuid`, its identifier, and `file`, its name then) and `end`. Each line has `utc`, `time_reference` (samples at 48 kHz since UTC (Coordinated Universal Time) midnight, as in
 the Broadcast WAVE files) and `tai` (TAI (International Atomic Time) seconds). The value of a field named like a
 password, a token or a secret is not written, nor are the `digits` of `/api/telephone`; a dialled number (`dial`) is
 written.
