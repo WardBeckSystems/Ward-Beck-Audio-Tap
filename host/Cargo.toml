@@ -182,6 +182,11 @@ signal-hook = { workspace = true, features = ["extended-siginfo"] }
 
 # the stand-in IS-05 (NMOS (Networked Media Open Specifications) connection management) node of tests/changeover_follow.rs
 [dev-dependencies]
+# recording_player.rs: the files of SPROCKETS through the players, and a pass of the audio thread that allocates nothing
+wbs-recording-player.workspace = true
+uuid = "1"
+wbs-pass-proof = { path = "../SUB MODULE - core/utils/pass-proof" }
+sha2 = "0.10"
 tiny_http.workspace = true
 
 [features]

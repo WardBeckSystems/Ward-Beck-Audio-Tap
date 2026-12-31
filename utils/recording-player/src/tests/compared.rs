@@ -116,14 +116,10 @@ fn a_switch_goes_from_one_sound_to_the_other_at_one_place() {
     assert!(sounding(&rig.take(PLAYERS)).is_empty());
 }
 
-/// Two exports of one take have the time of day of their own first samples.
+/// Two parts of one take have the time of day of their own first samples.
 #[test]
 fn two_files_are_aligned_by_their_timecode() {
-    let (_, take) = record(2, 200_000);
-    let export = |first: u64| -> Uuid {
-        let made = wbs_sprockets::derive(json!({"uuid": take.to_string(), "make": "export", "first_sample": first}).as_object().unwrap()).unwrap();
-        made["uuid"].as_str().unwrap().parse().unwrap()
-    };
+    let export = |first: u64| record_at(1_000_000 + first, 2, &bytes_of((first..200_000).flat_map(|position| [whole(0, position), whole(1, position)]))).1;
     let mut rig = Rig::new();
     rig.load(1, &Request::recording(export(1_000)));
     rig.load(2, &Request::recording(export(31_234)));

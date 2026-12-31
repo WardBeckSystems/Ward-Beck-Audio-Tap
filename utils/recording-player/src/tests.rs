@@ -1,5 +1,8 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The players against real files of the SPROCKETS writer, with a stand-in for the flows and a clock that the test moves.
+//! The players against files in the form of SPROCKETS, with a stand-in for the flows and a clock that the test moves.
+//!
+//! A library does not depend on a plugin, so the files are made here. The files of SPROCKETS itself are played in
+//! host/tests/recording_player.rs.
 
 mod allocation;
 mod clips;
@@ -11,25 +14,19 @@ mod trouble;
 
 use crate::reading::{Reading, Step};
 use crate::{AudioSide, Bank, Output, PlayerStatus, Refused, Request, Settings, MOST_BLOCK};
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
-/// The bin of SPROCKETS in this test program: the default folder of a home that is a new folder.
+/// The folder of the recordings of this test program. It is new.
 fn bin() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let home = std::env::temp_dir().join(format!("wbs-recording-player-{}", std::process::id()));
-        // Before the first use of SPROCKETS: it must never look at the recordings of the user.
-        for name in ["HOME", "USERPROFILE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
-            std::env::set_var(name, &home);
-        }
-        std::env::set_var("USER", "nobody-of-this-test");
-        let bin = home.join("Recordings").join("WBS Sprockets");
+        let bin = std::env::temp_dir().join(format!("wbs-recording-player-{}", std::process::id()));
         std::fs::create_dir_all(&bin).unwrap();
         bin
     })
@@ -54,31 +51,64 @@ fn bytes_of(samples: impl Iterator<Item = i32>) -> Vec<u8> {
     samples.flat_map(|sample| { let [first, second, third, _] = sample.to_le_bytes(); [first, second, third] }).collect()
 }
 
-/// Writes a finished file with the header of SPROCKETS, and gives its path and its identifier.
-fn write_take(folder: &Path, name: &str, track_count: usize, audio: &[u8]) -> (PathBuf, Uuid) {
+/// Gives the files that have `identifier` in them.
+fn find(identifier: Uuid) -> Vec<PathBuf> {
+    let text = format!("<FILE_UID>{identifier}<");
+    let has_it = |path: &PathBuf| {
+        let mut start = Vec::new();
+        std::fs::File::open(path).unwrap().take(4_096).read_to_end(&mut start).unwrap();
+        start.windows(text.len()).any(|part| part == text.as_bytes())
+    };
+    std::fs::read_dir(bin()).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.is_file()).filter(has_it).collect()
+}
+
+/// Gives the header of SPROCKETS: the empty place for the sizes of a long file, bext with the time of day, the format, iXML
+/// with the identifier and the checksum, and the start of the audio.
+fn header_of(track_count: usize, samples_of_day: u64, identifier: Uuid, audio: &[u8]) -> Vec<u8> {
+    let mut header = b"RIFF".to_vec();
+    let mut chunk = |name: &[u8; 4], content: &[u8]| {
+        header.extend(name);
+        header.extend((content.len() as u32).to_le_bytes());
+        header.extend(content);
+        header.resize(header.len().next_multiple_of(2), 0);
+    };
+    let checksum: String = Sha256::digest(audio).iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut broadcast = vec![0; 602];
+    broadcast[338..346].copy_from_slice(&samples_of_day.to_le_bytes());
+    let frame_size = track_count as u32 * 3;
+    // PCM (Pulse-Code Modulation) of 24 bits.
+    let format = [&1u16.to_le_bytes()[..], &(track_count as u16).to_le_bytes(), &48_000u32.to_le_bytes(), &(48_000 * frame_size).to_le_bytes(), &(frame_size as u16).to_le_bytes(), &24u16.to_le_bytes()].concat();
+    let text = format!("<BWFXML><FILE_UID>{identifier}</FILE_UID><WARD_BECK><AUDIO_SHA256>{checksum}</AUDIO_SHA256></WARD_BECK></BWFXML>");
+    chunk(b"JUNK", &[0; 28]);
+    chunk(b"bext", &broadcast);
+    chunk(b"fmt ", &format);
+    chunk(b"iXML", text.as_bytes());
+    // The form of the file stands before its chunks.
+    header.splice(4..4, *b"\0\0\0\0WAVE");
+    header.extend(b"data");
+    header.extend((audio.len() as u32).to_le_bytes());
+    let size = (header.len() + audio.len().next_multiple_of(2) - 8) as u32;
+    header[4..8].copy_from_slice(&size.to_le_bytes());
+    header
+}
+
+/// Makes a finished recording with `audio` that starts at `samples_of_day`. Gives its path and its identifier.
+fn record_at(samples_of_day: u64, track_count: usize, audio: &[u8]) -> (PathBuf, Uuid) {
     static NUMBER: AtomicU64 = AtomicU64::new(1);
     let identifier = Uuid::from_u128(0x1111_0000_0000_7000_8000_0000_0000_0000 + u128::from(NUMBER.fetch_add(1, Ordering::Relaxed)));
-    let tracks: Vec<String> = (1..=track_count).map(|track| format!("TRACK {track}")).collect();
-    let header = wbs_sprockets::broadcast_wave_header(&tracks, 48_000 * 3600, "2026-12-31", "01:00:00:00", "100", &identifier);
-    let mut file = header.bytes.clone();
-    let mut put = |place: u64, bytes: &[u8]| file[place as usize..place as usize + bytes.len()].copy_from_slice(bytes);
-    let checksum: String = Sha256::digest(audio).iter().map(|byte| format!("{byte:02x}")).collect();
-    put(4, &((header.bytes.len() + audio.len() + audio.len() % 2 - 8) as u32).to_le_bytes());
-    put(header.size_at, &(audio.len() as u32).to_le_bytes());
-    put(header.checksum_at, checksum.as_bytes());
+    let mut file = header_of(track_count, samples_of_day, identifier, audio);
     file.extend_from_slice(audio);
-    file.resize(file.len() + audio.len() % 2, 0);
-    let path = folder.join(format!("{}.wav", new_name(name)));
+    file.resize(file.len().next_multiple_of(2), 0);
+    let path = bin().join(format!("{}.wav", new_name("take")));
     std::fs::write(&path, file).unwrap();
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions).unwrap();
     (path, identifier)
 }
 
-/// Lets the writer of SPROCKETS make a finished recording with `audio`. Gives its path and its identifier.
 fn record_audio(track_count: usize, audio: &[u8]) -> (PathBuf, Uuid) {
-    let (source, identifier) = write_take(bin(), "source", track_count, audio);
-    let made = wbs_sprockets::derive(json!({"uuid": identifier.to_string(), "make": "export"}).as_object().unwrap()).unwrap();
-    std::fs::remove_file(source).unwrap();
-    (made["path"].as_str().unwrap().into(), made["uuid"].as_str().unwrap().parse().unwrap())
+    record_at(48_000 * 3600, track_count, audio)
 }
 
 /// A recording of `frame_count` frames in which each sample is another number.
@@ -129,8 +159,7 @@ struct Rig {
 const PLAYERS: usize = 3;
 
 fn settings(clock: fn() -> u64) -> Settings {
-    let folders = [bin().to_path_buf()];
-    Settings { player_count: PLAYERS, channel_count: 2, clock, locate: Box::new(move |identifier| Ok(wbs_sprockets::find(identifier, &folders))), profiles: bin().join("profiles") }
+    Settings { player_count: PLAYERS, channel_count: 2, clock, locate: Box::new(|identifier| Ok(find(identifier))), profiles: bin().join("profiles") }
 }
 
 impl Rig {

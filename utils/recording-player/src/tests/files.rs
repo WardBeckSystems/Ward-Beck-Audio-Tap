@@ -93,8 +93,8 @@ fn audio_that_was_changed_before_the_load_is_found_when_it_is_asked() {
 fn a_flac_copy_is_refused_and_the_recording_is_played() {
     let mut rig = Rig::new();
     let (_, identifier) = record(2, 5_000);
-    let made = wbs_sprockets::derive(json!({"uuid": identifier.to_string(), "make": "flac"}).as_object().unwrap()).unwrap();
-    let copy: Uuid = made["files"][0]["uuid"].as_str().unwrap().parse().unwrap();
+    let copy = Uuid::from_u128(0xF1AC);
+    std::fs::write(bin().join("copy.flac"), format!("fLaC<FILE_UID>{copy}<")).unwrap();
     assert!(refused(&rig, &Request::recording(copy)).contains("FLAC"));
     rig.load(1, &Request::recording(identifier));
 }
@@ -130,42 +130,6 @@ fn a_recording_above_4_gigabytes_is_played_from_any_sample() {
     rig.run(50_000);
     assert_same(sounding(&rig.take(0)), &stereo(8_000..48_000));
     std::fs::remove_file(path).unwrap();
-}
-
-/// The same with a file that the SPROCKETS writer made itself. It writes 4.5 gigabytes, so it runs only when it is asked:
-/// `cargo test -p wbs-recording-player --release -- --ignored`.
-#[test]
-#[ignore = "it writes 4.5 gigabytes"]
-fn a_long_file_of_the_sprockets_writer_is_played() {
-    let mut rig = Rig::new();
-    let (source, identifier) = write_take(bin(), "long source", 2, &[0; 60]);
-    let frame_count = 750_000_000u64;
-    let audio = make_long(&source, frame_count);
-    change(&source, audio + (frame_count - 48_000) * 6, &bytes_of((0..48_000).flat_map(|position| [whole(0, position), whole(1, position)])));
-    // The checksum of the long audio, so that SPROCKETS takes it as finished and unchanged.
-    let long = wbs_sprockets::read_identity(&source).unwrap();
-    let checksum = wbs_sprockets::audio_checksum(&source, &long).unwrap();
-    let place = place_in_start(&source, b"<AUDIO_SHA256>") + 14;
-    change(&source, place, checksum.as_bytes());
-    let made = wbs_sprockets::derive(json!({"uuid": identifier.to_string(), "make": "export"}).as_object().unwrap()).unwrap();
-    std::fs::remove_file(source).unwrap();
-    let path = PathBuf::from(made["path"].as_str().unwrap());
-    let mut form = [0; 4];
-    std::io::Read::read_exact(&mut std::fs::File::open(&path).unwrap(), &mut form).unwrap();
-    assert_eq!(&form, b"RF64");
-    rig.load(1, &Request { check_audio: true, ..Request::recording(made["uuid"].as_str().unwrap().parse().unwrap()) });
-    rig.bank.seek(&[(1, frame_count - 40_000)]).unwrap();
-    rig.bank.play(&[1]).unwrap();
-    rig.run(50_000);
-    assert_same(sounding(&rig.take(0)), &stereo(8_000..48_000));
-    std::fs::remove_file(path).unwrap();
-}
-
-/// As `place_of`, without the whole file in memory.
-fn place_in_start(path: &Path, text: &[u8]) -> u64 {
-    let mut start = vec![0; 100_000];
-    std::io::Read::read_exact(&mut std::fs::File::open(path).unwrap(), &mut start).unwrap();
-    start.windows(text.len()).position(|part| part == text).unwrap() as u64
 }
 
 #[test]

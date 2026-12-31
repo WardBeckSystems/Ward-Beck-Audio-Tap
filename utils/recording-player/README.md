@@ -44,5 +44,6 @@ gain of the whole.
 
 ## Tests
 
-`cargo test -p wbs-recording-player` makes its files with the SPROCKETS writer in a new temporary folder. One test writes a
-file of 4.5 gigabytes, so it runs only when it is asked, with `--release -- --ignored`.
+`cargo test -p wbs-recording-player` makes its files in a new temporary folder, in the form of SPROCKETS: a library does not
+depend on a plugin. `cargo test -p ward-beck-audio-tap --test recording_player` plays files that the SPROCKETS writer made,
+through the route and to real flows. There one test writes 4.5 gigabytes, so it runs only with `-- --ignored`.
