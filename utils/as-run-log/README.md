@@ -30,6 +30,9 @@ The recording is its UUID (Universally Unique Identifier) when the file has one.
 read at 20 megabytes in a second at most. A file that changed since the player loaded it is only named, with the reason. The name is
 that in the library of the player, never a whole path; a file name can hold the name of a person, and it stays on this computer.
 
+A file that moved keeps its identity. When a player found it outside its library, the log has its name without the folders and its
+UUID. When it is not found, the log has its address `urn:uuid:…` as the name, and the same UUID.
+
 An item that loops is one airing. Stopped after it was played to its end at least once, it is `completed`, with the reason.
 
 ## Beside a planned log

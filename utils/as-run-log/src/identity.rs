@@ -3,16 +3,25 @@
 //!
 //! A file that changed since the player loaded it is not identified: its UUID or checksum could be that of another
 //! sound than the one that was on air. A file is opened for reading only.
+//!
+//! A player that follows its files (`wbs_asset_address`) can name one in two more ways. A file that was found outside the
+//! library has its whole path; it counts only when it has a UUID, and the log keeps its name without the folders. A file that
+//! is not found has its address, which is the UUID.
 
 use crate::entry::Identity;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
+use uuid::Uuid;
 use wbs_as_run::{Note, Stamp};
+use wbs_asset_address::{identity_of, Address};
 use wbs_asset_ledger::Wave;
 
 const CHANGED: &str = "the file changed after the player loaded it";
+const NOT_IN_THE_LIBRARY: &str = "the name is not that of a file in the library";
+/// The name of a file outside the library whose path is longer than a note holds: the end, with the name, is cut off.
+const NAME_IS_CUT: &str = "a file outside the library";
 /// The size of one read of a file that is no WAVE file.
 const READ_SIZE: usize = 1 << 20;
 
@@ -46,11 +55,34 @@ fn reason_of(error: &std::io::Error) -> String {
     }
 }
 
+/// Gives the name of the file of `note` as the log keeps it: never a whole path.
+pub(crate) fn name_of(note: &Note) -> &str {
+    let item = note.item.as_str();
+    if !Path::new(item).is_absolute() {
+        return item;
+    }
+    Path::new(item).file_name().and_then(|name| name.to_str()).filter(|_| !note.item.is_cut()).unwrap_or(NAME_IS_CUT)
+}
+
+fn uuid_of(address: &Address) -> Option<Uuid> {
+    address.uuid().parse().ok()
+}
+
+fn known(asset: Uuid) -> Look {
+    Look::Known(Identity { asset: Some(asset), ..Identity::default() })
+}
+
 /// Looks at the file of `note` in the library `folder`.
 pub(crate) fn look(note: &Note, folder: Option<PathBuf>) -> Look {
+    if let Some(asset) = Address::parse(note.item.as_str()).as_ref().and_then(uuid_of) {
+        return known(asset);
+    }
     let item = Path::new(note.item.as_str());
-    let is_inside = !note.item.is_cut() && item.components().count() > 0 && item.components().all(|part| matches!(part, Component::Normal(_)));
-    let Some(path) = folder.filter(|_| is_inside).map(|folder| folder.join(item)) else { return Look::Known(Identity::unknown("the name is not that of a file in the library")) };
+    let is_outside = item.is_absolute();
+    let is_inside = item.components().count() > 0 && item.components().all(|part| matches!(part, Component::Normal(_)));
+    let Some(path) = folder.filter(|_| (is_inside || is_outside) && !note.item.is_cut()).map(|folder| folder.join(item)) else {
+        return Look::Known(Identity::unknown(NOT_IN_THE_LIBRARY));
+    };
     let stamp = match stamp_of(&path) {
         Ok(stamp) => stamp,
         Err(error) => return Look::Known(Identity::unknown(reason_of(&error))),
@@ -63,9 +95,12 @@ pub(crate) fn look(note: &Note, folder: Option<PathBuf>) -> Look {
     if is_changed {
         return Look::Known(Identity::unknown(CHANGED));
     }
-    match Wave::open(&path) {
-        Ok(Wave { asset: Some(asset), .. }) if !asset.is_nil() => Look::Known(Identity { asset: Some(asset), ..Identity::default() }),
-        _ => Look::NeedsChecksum(KnownFile { path, stamp }),
+    // By the same rule as the players, so that a file has one identity before and after it moved.
+    let asset = identity_of(&path).as_ref().and_then(|identity| uuid_of(&identity.address)).or_else(|| Wave::open(&path).ok()?.asset);
+    match asset.filter(|asset| !asset.is_nil()) {
+        Some(asset) => known(asset),
+        None if is_outside => Look::Known(Identity::unknown(NOT_IN_THE_LIBRARY)),
+        None => Look::NeedsChecksum(KnownFile { path, stamp }),
     }
 }
 

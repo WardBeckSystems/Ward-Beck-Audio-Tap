@@ -12,6 +12,7 @@ use wbs_as_run_log::{day_of, write_until, BroadcastDay, LocalTime, Pace};
 use wbs_asset_ledger::Chain;
 
 const ASSET: &str = "019b7212-0000-7000-8000-00000000000a";
+const MOVED: &str = "019b7212-0000-7000-8000-00000000000b";
 
 /// Writes a small WAVE file with `audio`, and with a UUID when there is one.
 fn write_wave(path: &Path, audio: &[u8], asset: Option<&str>) {
@@ -65,6 +66,14 @@ fn what_the_players_tell_is_in_the_chain() {
     write_wave(&library.join("plain.wav"), &[2; 960], None);
     std::fs::write(library.join("film.mp4"), b"no wave").unwrap();
     write_wave(&library.join("changed.wav"), &[3; 960], Some(ASSET));
+    // Outside the library: a recording that moved, and a file that no player can have found by its address.
+    let elsewhere = own.join("other drive");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    write_wave(&elsewhere.join("moved.wav"), &[4; 960], Some(MOVED));
+    write_wave(&elsewhere.join("nameless.wav"), &[5; 960], None);
+    let outside = |name: &str| elsewhere.join(name).to_str().unwrap().to_string();
+    let (moved, nameless, address) = (outside("moved.wav"), outside("nameless.wav"), format!("urn:uuid:{MOVED}"));
+    let too_long = outside(&"a folder/".repeat(200));
 
     wbs_as_run::open("carts", library);
     let receiver = wbs_as_run::attach().unwrap();
@@ -90,7 +99,7 @@ fn what_the_players_tell_is_in_the_chain() {
         assert_eq!(found[0]["not_identified"], "no such file in the library");
 
         let start = time_now();
-        for (item, stamp) in [("spots/known.wav", None), ("plain.wav", None), ("film.mp4", None), ("changed.wav", Some((1, None))), ("../plain.wav", None)] {
+        for (item, stamp) in [("spots/known.wav", None), ("plain.wav", None), ("film.mp4", None), ("changed.wav", Some((1, None))), ("../plain.wav", None), (&moved, None), (&address, None), (&nameless, None), (&too_long, None)] {
             airing.start(item, stamp, Some(480), start);
             airing.play(480, start);
             airing.finish(Event::Ended);
@@ -101,6 +110,10 @@ fn what_the_players_tell_is_in_the_chain() {
         assert_eq!((&ends[0]["item"], &ends[0]["asset"], &ends[0]["played_samples"], &ends[0]["played_through"]), (&json!("spots/known.wav"), &json!(ASSET), &json!(480), &json!(true)));
         assert_eq!(ends[3]["not_identified"], "the file changed after the player loaded it");
         assert_eq!(ends[4]["not_identified"], "the name is not that of a file in the library");
+        assert_eq!((&ends[5]["item"], &ends[5]["asset"]), (&json!("moved.wav"), &json!(MOVED)), "found again outside the library");
+        assert_eq!((&ends[6]["item"], &ends[6]["asset"]), (&json!(address), &json!(MOVED)), "not found, and still known");
+        assert_eq!((&ends[7]["item"], &ends[7]["not_identified"]), (&json!("nameless.wav"), &json!("the name is not that of a file in the library")));
+        assert_eq!((&ends[8]["item"], &ends[8]["item_is_cut"]), (&json!("a file outside the library"), &json!(true)));
         assert!(!json!(found).to_string().contains(own.to_str().unwrap()), "no whole path");
 
         // Still on air when the program stops: the player tells its end when it is asked.
@@ -118,7 +131,7 @@ fn what_the_players_tell_is_in_the_chain() {
     let today = LocalTime::of(time_now()).unwrap().text()[..10].to_string();
     // The test can run over midnight: then a part is in the day before.
     let day = day_of(&chain, &BroadcastDay::new(&today, None).unwrap()).unwrap();
-    if day.airings.len() == CAPACITY / 2 + 7 {
+    if day.airings.len() == CAPACITY / 2 + 11 {
         let of = |item: &str| day.airings.iter().find(|airing| airing.item == item).unwrap();
         assert_eq!(of("plain.wav").identity.audio_sha256.as_deref(), Some(hash(&[2; 960]).as_str()), "the checksum came after the end");
         assert_eq!(of("film.mp4").identity.file_sha256.as_deref(), Some(hash(b"no wave").as_str()));

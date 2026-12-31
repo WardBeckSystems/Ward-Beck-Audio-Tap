@@ -133,7 +133,7 @@ impl Entry {
             airing: Some(airing),
             player: Some(note.player.into()),
             output: Some(note.output.as_str().into()),
-            item: Some(note.item.as_str().into()),
+            item: Some(crate::identity::name_of(note).into()),
             item_is_cut: note.item.is_cut(),
             identity,
             // For a failure: when it was to be played.

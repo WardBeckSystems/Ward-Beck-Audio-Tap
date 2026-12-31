@@ -4848,6 +4848,7 @@ dependencies = [
  "time",
  "uuid",
  "wbs-as-run",
+ "wbs-asset-address",
  "wbs-asset-catalogue",
  "wbs-asset-ledger",
  "wbs-broadcast-log",

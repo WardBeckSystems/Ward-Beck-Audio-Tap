@@ -16,6 +16,8 @@ sha2 = "0.10"
 time = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 wbs-as-run.workspace = true
+# a file that moved is still the same recording: its address
+wbs-asset-address.workspace = true
 wbs-asset-catalogue.workspace = true
 wbs-asset-ledger.workspace = true
 wbs-broadcast-log.workspace = true
