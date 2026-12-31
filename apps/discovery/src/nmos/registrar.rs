@@ -61,6 +61,14 @@ pub(super) fn browse_registries(service_type: &'static str) {
     }
 }
 
+/// Tells if a registry was heard that did not fail yet.
+///
+/// Why: when all of them failed, the list starts again from its top. Without a wait, the registrar then asked registries
+/// that are off as fast as it could, for as long as they were announced.
+fn another_is_left(heard: &HashMap<String, Registry>, failed: &HashMap<String, Instant>) -> bool {
+    heard.values().any(|registry| !failed.contains_key(&registry.url))
+}
+
 /// Registers the node with the best registry heard, keeps the registry in step and sends the heartbeats. With no
 /// registry, it advertises the node peer to peer.
 ///
@@ -225,7 +233,8 @@ pub(super) fn registrar() {
             failed.insert(url.clone(), Instant::now());
             current = None;
             *REGISTERED.lock().unwrap() = None;
-            retry_now = true; // Try the next registry at once.
+            // Try the next registry at once, when there is one. Else wait: this one fails again.
+            retry_now = another_is_left(&registries().lock().unwrap(), &failed);
         }
     }
 }
@@ -255,5 +264,22 @@ pub fn advertise(on: bool, mdns: &mut Option<String>) {
                 let _ = unregistered.recv_timeout(Duration::from_millis(500));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The registrar goes on at once only while a registry is left that did not fail.
+    #[test]
+    fn the_registrar_waits_when_every_registry_failed() {
+        let registry = |url: &str| (url.to_string(), Registry { url: url.into(), priority: 0 });
+        let heard: HashMap<String, Registry> = [registry("http://a"), registry("http://b")].into();
+        let mut failed: HashMap<String, Instant> = [("http://a".to_string(), Instant::now())].into();
+        assert!(another_is_left(&heard, &failed));
+        failed.insert("http://b".into(), Instant::now());
+        assert!(!another_is_left(&heard, &failed));
+        assert!(!another_is_left(&HashMap::new(), &failed));
     }
 }
