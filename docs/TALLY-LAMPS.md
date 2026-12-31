@@ -8,6 +8,34 @@ firmware is ours: any lamp, or gateway to radio lamps, that follows this page wi
 Up to 32 lamps. Each follows a TALLY MASTER lamp (both lights the same) or a TSL (Television Systems Limited tally
 protocol) display (its left and right lamps). An IS-07 tally can give the record state.
 
+## The ON AIR light of a venue
+
+A lamp can follow a venue: `POST /api/tally/lamps {"lamp": 4, "follow": "venue arena"}`. It is then the ON AIR light of
+that venue (XTM #450). The Tap makes the state of a venue from the shows in it (`/api/shows`, XTM #399). With two shows
+in one venue, the strictest state counts.
+
+| State of the venue | Light | MQTT `state` | sACN channel 7 |
+|---|---|---|---|
+| `on_air` | red | `programme` | 128 |
+| `rehearse` | amber (255, 160, 0) | `rehearse` | 96 |
+| `off_air` | dark | `off` | 0 |
+
+- The light is lit for the whole time that a show of the venue is ON AIR. Microphones, faders, cameras and TEST ALL do
+  not change it. The record tally is not used for it.
+- In REHEARSE no message says red or `programme`. A device that reads only the state never shows red in rehearsal.
+  A gateway that does not know `rehearse` or the code 96 must treat them as not on air.
+- When the Tap gets no state of the venue, the light keeps its last state. Before the first state after a start, it is
+  dark and `GET /api/tally/lamps` gives `"known": false` for it.
+- **Fail state.** Venue lamps have their own setting: `POST /api/tally/lamps {"venue_fail_safe": "programme" | "off"}`.
+  It starts as `programme`. The MQTT state message then says `"fail_safe": "programme"` only while the venue is ON AIR:
+  a Tap that is lost during a show leaves the light red, and a Tap that is lost in rehearsal or off air never makes it
+  red. An sACN lamp uses the fail state that is set in the device.
+- `GET /api/tally/lamps` lists each venue that has a lamp:
+  `"venues": [{"name": "arena", "state": "on_air", "lamps": [4, 5], "unproven": [5]}]`. A lamp is unproven when it
+  never sent a health report, or when its reports stopped.
+- Anything can follow a venue without a lamp entry in the Tap: the IS-07 node serves the tallies
+  `venue/<name>/on_air` (boolean, true only ON AIR) and `venue/<name>/state` by WebSocket and MQTT.
+
 ## sACN
 
 One data universe (default 1), multicast or unicast. Lamp `n` uses 8 channels from `(n - 1) × 8 + 1`. A lamp given its
@@ -17,7 +45,7 @@ own universe uses channels 1 to 8 of it.
 |---|---|
 | 1, 2, 3 | left light: red, green, blue (already dimmed) |
 | 4, 5, 6 | right light: red, green, blue (already dimmed) |
-| 7 | state: 0 off, 64 preview, 128 programme, 192 record |
+| 7 | state: 0 off, 64 preview, 96 rehearse (only the ON AIR light of a venue), 128 programme, 192 record |
 | 8 | brightness, 0 to 255 |
 
 Programme is red, preview green, rehearsal programme amber (255, 160, 0), record blue. IDENTIFY blinks both lights
@@ -39,7 +67,8 @@ and password can be set. There is no TLS (Transport Layer Security): keep the br
 | `<prefix>/<n>/health` | lamp | `{"battery_volts": 3.9, "signal_decibel_milliwatts": -70, "firmware": "1.0", "address": "aa:bb:cc:dd:ee:ff"}` (each part optional), not retained |
 
 **Fail-safe.** A lamp subscribes to both topics. While `<prefix>/tap` is `offline`, or when it has lost the broker, it
-shows the `fail_safe` state of its last state message: `off` or `programme`.
+shows the `fail_safe` state of its last state message: `off` or `programme`. The camera lamps share one setting
+(`fail_safe`); the ON AIR lights of the venues have their own (`venue_fail_safe`, above).
 
 ## Health
 

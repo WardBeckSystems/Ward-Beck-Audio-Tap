@@ -10,14 +10,21 @@
 //! ("display 0.5": its left and right lamps go to the device's two lights). `record_from`, an IS-07 tally, gives the
 //! record state while the lamp is not on programme.
 //!
+//! A lamp can also follow a venue ("venue arena"): it is the ON AIR light of that venue (XTM issue 450). It reads the
+//! tally `venue/<name>/state`, which the shows plugin makes from the shows of the venue. It is red for the whole time
+//! that a show of the venue is ON AIR, amber in REHEARSE and never red then, and dark OFF AIR. Microphones, faders,
+//! cameras and TEST ALL do not change it. `record_from` is ignored for it.
+//!
 //! API (Application Programming Interface):
 //! ```text
 //! GET  /api/tally/lamps {sacn: {on, universe, priority, destination, error}, mqtt: {on, host, port, username,
-//!                        password_set, prefix, connected, error}, fail_safe, stale_seconds, low_volts,
+//!                        password_set, prefix, connected, error}, fail_safe, venue_fail_safe, stale_seconds, low_volts,
 //!                        lamps: [{number, name, follow, brightness, universe, record_from, state, left, right,
 //!                        identify, heard_seconds (-1: never), battery_volts, signal_decibel_milliwatts, firmware, address, stale,
-//!                        low_battery}]}
-//! POST /api/tally/lamps {sacn: {…}} | {mqtt: {…, password?}} | {fail_safe: "off"|"programme"} | {stale_seconds} |
+//!                        low_battery, known}],
+//!                        venues: [{name, state, lamps: [number], unproven: [number]}]}
+//! POST /api/tally/lamps {sacn: {…}} | {mqtt: {…, password?}} | {fail_safe: "off"|"programme"} |
+//!                       {venue_fail_safe: "off"|"programme"} | {stale_seconds} |
 //!                       {low_volts} | {lamp, name?, follow? ("": removed), brightness?, universe?, record_from?} |
 //!                       {identify: lamp} | {health: lamp, battery_volts?, signal_decibel_milliwatts?, firmware?, address?}
 //! ```
@@ -85,6 +92,8 @@ enum State {
     Preview,
     Programme,
     Record,
+    /// Only a venue lamp: the show of its venue is in REHEARSE.
+    Rehearse,
 }
 
 impl State {
@@ -94,6 +103,7 @@ impl State {
             State::Preview => "preview",
             State::Programme => "programme",
             State::Record => "record",
+            State::Rehearse => "rehearse",
         }
     }
 
@@ -104,6 +114,7 @@ impl State {
             State::Preview => 64,
             State::Programme => 128,
             State::Record => 192,
+            State::Rehearse => 96,
         }
     }
 }
@@ -120,6 +131,11 @@ struct Lamps {
     sacn: Sacn,
     broker: Broker,
     fail_safe: String,
+    /// The fail state of the venue lamps, apart from the camera lamps: "programme" keeps an ON AIR light red when
+    /// the Tap is lost during a show.
+    venue_fail_safe: String,
+    /// The venue lamps whose venue state was read at least once since the start.
+    venue_known: HashMap<usize, bool>,
     stale_seconds: u64,
     low_volts: f64,
     devices: BTreeMap<usize, Device>,
@@ -139,6 +155,8 @@ impl Lamps {
             sacn: Sacn { on: false, universe: 1, priority: 100, destination: "multicast".into(), identifier: wbs_sacn::Cid::random().to_string() },
             broker: Broker { on: false, host: String::new(), port: 1883, username: String::new(), password: String::new(), prefix: "wbs/tally".into() },
             fail_safe: "off".into(),
+            venue_fail_safe: "programme".into(),
+            venue_known: HashMap::new(),
             stale_seconds: 30,
             low_volts: 3.4,
             devices: BTreeMap::new(),
@@ -193,6 +211,7 @@ fn saved(lamps: &Lamps) -> Value {
         json!({"sacn": {"on": sacn.on, "universe": sacn.universe, "priority": sacn.priority, "destination": sacn.destination}, "identifier": sacn.identifier}),
         json!({"mqtt": {"on": broker.on, "host": broker.host, "port": broker.port, "username": broker.username, "password": broker.password, "prefix": broker.prefix}}),
         json!({"fail_safe": lamps.fail_safe}),
+        json!({"venue_fail_safe": lamps.venue_fail_safe}),
         json!({"stale_seconds": lamps.stale_seconds}),
         json!({"low_volts": lamps.low_volts}),
     ];
@@ -215,10 +234,61 @@ fn short_text(value: &Value, what: &str) -> Result<String, String> {
     value.as_str().filter(|text| text.len() <= 128 && !text.chars().any(char::is_control)).map(str::to_string).ok_or_else(|| format!("{what} must be text of at most 128 characters"))
 }
 
-/// Tells if `follow` names a TALLY MASTER lamp or a TSL display.
+/// Gives the venue that `follow` names ("venue arena"), if it names one: a word of small letters.
+///
+/// Why: the list of venues belongs to the shows plugin, and no plugin depends on another. A venue that the shows
+/// plugin does not have gives no tally, so its lamp stays dark and says that it is not known.
+fn venue_of(follow: &str) -> Option<&str> {
+    follow.strip_prefix("venue ").filter(|name| !name.is_empty() && name.len() <= 40 && name.chars().all(|letter| letter.is_ascii_lowercase()))
+}
+
+/// Tells if `follow` names a TALLY MASTER lamp, a TSL display or a venue.
 fn follows(follow: &str) -> bool {
     follow.strip_prefix("lamp ").is_some_and(|number| number.parse::<usize>().is_ok_and(|number| (1..=crate::LAMPS).contains(&number)))
         || follow.strip_prefix("display ").is_some_and(|key| key_of(key).is_some())
+        || venue_of(follow).is_some()
+}
+
+/// Gives what a venue lamp shows from the state of its venue: red ON AIR, amber in REHEARSE, dark OFF AIR.
+/// None: the word is not a state, so the lamp keeps its last light.
+///
+/// Why: REHEARSE has a state of its own here. A device that reads only the state must never show red in rehearsal.
+fn venue_light(state: &str) -> Option<Light> {
+    let both = |state: State, colour: Colour| Light { state, left: red_green_blue(colour), right: red_green_blue(colour) };
+    match state {
+        "on_air" => Some(both(State::Programme, Colour::Red)),
+        "rehearse" => Some(both(State::Rehearse, Colour::Amber)),
+        "off_air" => Some(Light::default()),
+        _ => None,
+    }
+}
+
+/// Makes, changes or removes one lamp device (an empty `follow` removes it).
+///
+/// Why a function of its own: `apply` only picks the part of the settings that a POST names.
+fn apply_lamp(lamps: &mut Lamps, number: usize, body: &Map<String, Value>) -> Result<(), String> {
+    let mut device = lamps.devices.get(&number).cloned().unwrap_or(Device { name: format!("LAMP {number}"), follow: String::new(), brightness: 100, universe: 0, record_from: String::new() });
+    if let Some(name) = body.get("name") { device.name = short_text(name, "name")?; }
+    if let Some(follow) = body.get("follow") { device.follow = short_text(follow, "follow")?; }
+    if let Some(brightness) = body.get("brightness") { device.brightness = whole(brightness, "brightness", 0, 100)? as u8; }
+    if let Some(universe) = body.get("universe") { device.universe = whole(universe, "universe", 0, u64::from(wbs_sacn::UNIVERSE_MAXIMUM))? as u16; }
+    if let Some(record_from) = body.get("record_from") { device.record_from = short_text(record_from, "record_from")?; }
+    if device.follow.is_empty() {
+        lamps.devices.remove(&number);
+        lamps.lights.remove(&number);
+        lamps.health.remove(&number);
+        lamps.venue_known.remove(&number);
+    } else if follows(&device.follow) {
+        // a lamp that follows something new starts dark and not known, not with the light of what it followed
+        if lamps.devices.get(&number).is_some_and(|before| before.follow != device.follow) {
+            lamps.lights.remove(&number);
+            lamps.venue_known.remove(&number);
+        }
+        lamps.devices.insert(number, device);
+    } else {
+        return Err("follow is \"lamp 1\" … \"lamp 16\", \"display screen.index\" or \"venue name\"".into());
+    }
+    Ok(())
 }
 
 fn apply(lamps: &mut Lamps, body: &Map<String, Value>, now: Instant) -> Result<(), String> {
@@ -249,27 +319,14 @@ fn apply(lamps: &mut Lamps, body: &Map<String, Value>, now: Instant) -> Result<(
         }
     } else if let Some(fail_safe) = body.get("fail_safe") {
         lamps.fail_safe = fail_safe.as_str().filter(|state| ["off", "programme"].contains(state)).ok_or("fail_safe is off or programme")?.to_string();
+    } else if let Some(fail_safe) = body.get("venue_fail_safe") {
+        lamps.venue_fail_safe = fail_safe.as_str().filter(|state| ["off", "programme"].contains(state)).ok_or("venue_fail_safe is off or programme")?.to_string();
     } else if let Some(seconds) = body.get("stale_seconds") {
         lamps.stale_seconds = whole(seconds, "stale_seconds", 2, 3600)?;
     } else if let Some(volts) = body.get("low_volts") {
         lamps.low_volts = volts.as_f64().filter(|volts| (0.0..=60.0).contains(volts)).ok_or("low_volts is 0 … 60")?;
     } else if let Some(number) = body.get("lamp") {
-        let number = whole(number, "lamp", 1, DEVICES as u64)? as usize;
-        let mut device = lamps.devices.get(&number).cloned().unwrap_or(Device { name: format!("LAMP {number}"), follow: String::new(), brightness: 100, universe: 0, record_from: String::new() });
-        if let Some(name) = body.get("name") { device.name = short_text(name, "name")?; }
-        if let Some(follow) = body.get("follow") { device.follow = short_text(follow, "follow")?; }
-        if let Some(brightness) = body.get("brightness") { device.brightness = whole(brightness, "brightness", 0, 100)? as u8; }
-        if let Some(universe) = body.get("universe") { device.universe = whole(universe, "universe", 0, u64::from(wbs_sacn::UNIVERSE_MAXIMUM))? as u16; }
-        if let Some(record_from) = body.get("record_from") { device.record_from = short_text(record_from, "record_from")?; }
-        if device.follow.is_empty() {
-            lamps.devices.remove(&number);
-            lamps.lights.remove(&number);
-            lamps.health.remove(&number);
-        } else if follows(&device.follow) {
-            lamps.devices.insert(number, device);
-        } else {
-            return Err("follow is \"lamp 1\" … \"lamp 16\" or \"display screen.index\"".into());
-        }
+        apply_lamp(lamps, whole(number, "lamp", 1, DEVICES as u64)? as usize, body)?;
     } else if let Some(number) = body.get("identify") {
         let number = whole(number, "identify", 1, DEVICES as u64)? as usize;
         lamps.identify.insert(number, now + IDENTIFY_TIME);
@@ -277,7 +334,7 @@ fn apply(lamps: &mut Lamps, body: &Map<String, Value>, now: Instant) -> Result<(
         let number = whole(number, "health", 1, DEVICES as u64)? as usize;
         take_health(lamps, number, body, now)?;
     } else {
-        return Err("give sacn, mqtt, fail_safe, stale_seconds, low_volts, lamp, identify or health".into());
+        return Err("give sacn, mqtt, fail_safe, venue_fail_safe, stale_seconds, low_volts, lamp, identify or health".into());
     }
     Ok(())
 }
@@ -334,11 +391,54 @@ fn hexadecimal(colour: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", colour[0], colour[1], colour[2])
 }
 
+/// Gives the fail state that a lamp is told: what it shows when the Tap or the broker is lost.
+///
+/// Why: a venue lamp has its own setting, so that the camera lamps keep theirs. It is told `programme` only while its
+/// venue is ON AIR: a Tap that is lost during a show leaves the light red, and a Tap that is lost in rehearsal or
+/// off air never makes it red.
+fn fail_state<'lamps>(lamps: &'lamps Lamps, device: &Device, light: Light) -> &'lamps str {
+    if venue_of(&device.follow).is_none() {
+        return &lamps.fail_safe;
+    }
+    if lamps.venue_fail_safe == "programme" && light.state == State::Programme { "programme" } else { "off" }
+}
+
 /// The retained MQTT state of a lamp.
 fn state_message(lamps: &Lamps, number: usize, now: Instant) -> Option<String> {
     let device = lamps.devices.get(&number)?;
     let light = lamps.lights.get(&number).copied().unwrap_or_default();
-    Some(json!({"state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "brightness": device.brightness, "identify": lamps.identifying(number, now), "fail_safe": lamps.fail_safe}).to_string())
+    Some(json!({"state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "brightness": device.brightness, "identify": lamps.identifying(number, now), "fail_safe": fail_state(lamps, device, light)}).to_string())
+}
+
+/// True when nothing proves that lamp `number` is there: it never reported, or its reports stopped.
+fn unproven(lamps: &Lamps, number: usize, now: Instant) -> bool {
+    lamps.health.get(&number).and_then(|health| health.heard).is_none() || lamps.stale(number, now)
+}
+
+/// Gives the venues that have a lamp: the state that their lamps show, the lamps, and those that are not proven.
+///
+/// Why: the face says for each venue whether its ON AIR light is lit, and whether a lamp confirmed it.
+fn venues_of(lamps: &Lamps, now: Instant) -> Vec<Value> {
+    let mut venues: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (number, device) in &lamps.devices {
+        if let Some(name) = venue_of(&device.follow) {
+            venues.entry(name).or_default().push(*number);
+        }
+    }
+    venues
+        .into_iter()
+        .map(|(name, numbers)| {
+            let known = numbers.iter().any(|number| lamps.venue_known.get(number).copied().unwrap_or(false));
+            let state = match numbers.first().and_then(|number| lamps.lights.get(number)).map(|light| light.state) {
+                _ if !known => "",
+                Some(State::Programme) => "on_air",
+                Some(State::Rehearse) => "rehearse",
+                _ => "off_air",
+            };
+            let unproven: Vec<usize> = numbers.iter().copied().filter(|number| unproven(lamps, *number, now)).collect();
+            json!({"name": name, "state": state, "lamps": numbers, "unproven": unproven})
+        })
+        .collect()
 }
 
 /// GET /api/tally/lamps.
@@ -353,13 +453,15 @@ fn reply(lamps: &Lamps, now: Instant) -> Value {
         json!({"number": number, "name": device.name, "follow": device.follow, "brightness": device.brightness, "universe": device.universe, "record_from": device.record_from,
             "state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "identify": lamps.identifying(*number, now),
             "heard_seconds": health.heard.map_or(-1, |heard| now.saturating_duration_since(heard).as_secs() as i64), "battery_volts": health.battery_volts, "signal_decibel_milliwatts": health.signal_decibel_milliwatts,
-            "firmware": health.firmware, "address": health.address, "stale": lamps.stale(*number, now), "low_battery": lamps.low_battery(*number)})
+            "firmware": health.firmware, "address": health.address, "stale": lamps.stale(*number, now), "low_battery": lamps.low_battery(*number),
+            "known": venue_of(&device.follow).is_none() || lamps.venue_known.get(number).copied().unwrap_or(false)})
     }).collect();
     let (sacn, broker) = (&lamps.sacn, &lamps.broker);
     json!({
         "sacn": {"on": sacn.on, "universe": sacn.universe, "priority": sacn.priority, "destination": sacn.destination, "error": lamps.sacn_error},
         "mqtt": {"on": broker.on, "host": broker.host, "port": broker.port, "username": broker.username, "password_set": !broker.password.is_empty(), "prefix": broker.prefix, "connected": lamps.connected, "error": lamps.mqtt_error},
-        "fail_safe": lamps.fail_safe, "stale_seconds": lamps.stale_seconds, "low_volts": lamps.low_volts, "lamps": list,
+        "fail_safe": lamps.fail_safe, "venue_fail_safe": lamps.venue_fail_safe, "stale_seconds": lamps.stale_seconds, "low_volts": lamps.low_volts, "lamps": list,
+        "venues": venues_of(lamps, now),
     })
 }
 
@@ -396,7 +498,13 @@ pub fn tick(output: &mut Output) {
     // read without the lock: the master and the displays have their own, and the store can be in another process
     let master = if follows.iter().any(|(_, device)| device.follow.starts_with("lamp ")) { crate::status() } else { Value::Null };
     let control = if follows.iter().any(|(_, device)| device.follow.starts_with("display ")) { crate::control::status() } else { Value::Null };
-    let lights: Vec<(usize, Light)> = follows.iter().map(|(number, device)| {
+    // one read of the venue states for each round
+    let venues = if follows.iter().any(|(_, device)| venue_of(&device.follow).is_some()) { wbs_tally::values_under("venue/") } else { HashMap::new() };
+    let lights: Vec<(usize, Option<Light>)> = follows.iter().map(|(number, device)| {
+        if let Some(name) = venue_of(&device.follow) {
+            // no answer from the store: the lamp keeps its last light
+            return (*number, venues.get(&format!("venue/{name}/state")).and_then(Value::as_str).and_then(venue_light));
+        }
         let colour = |name: &Value| match name.as_str() { Some("red") => Colour::Red, Some("green") => Colour::Green, Some("amber") => Colour::Amber, _ => Colour::Off };
         let (left, right) = if let Some(lamp) = device.follow.strip_prefix("lamp ").and_then(|lamp| lamp.parse::<usize>().ok()) {
             let shown = colour(&master["lamps"][lamp - 1]["colour"]);
@@ -406,14 +514,19 @@ pub fn tick(output: &mut Output) {
             (colour(&shown["left"]), colour(&shown["right"]))
         };
         let record = !device.record_from.is_empty() && wbs_tally::value(&device.record_from) == Some(Value::Bool(true));
-        (*number, light_of(left, right, record))
+        (*number, Some(light_of(left, right, record)))
     }).collect();
     let mut tallies = Vec::new();
     {
         let mut lamps = lock();
         for (number, light) in lights {
-            if lamps.devices.contains_key(&number) {
+            let Some(device) = lamps.devices.get(&number) else { continue };
+            let venue = venue_of(&device.follow).is_some();
+            if let Some(light) = light {
                 lamps.lights.insert(number, light);
+                if venue {
+                    lamps.venue_known.insert(number, true);
+                }
             }
         }
         let numbers: Vec<usize> = lamps.devices.keys().copied().collect();
@@ -653,6 +766,7 @@ mod tests {
     /// lamp follows programme and preview from the tally map both ways.
     #[test]
     fn a_stand_in_lamp_follows_the_map() {
+        let _alone = alone();
         let lamp = UdpSocket::bind("127.0.0.1:0").unwrap();
         lamp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let broker = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -729,4 +843,162 @@ mod tests {
     }
 
     const MINIMUM: Duration = Duration::from_millis(30);
+
+    /// Holds the one lamp table of the crate for one test. Why: two tests that change the broker's settings at the
+    /// same time end each other's session.
+    fn alone() -> MutexGuard<'static, ()> {
+        static ALONE: Mutex<()> = Mutex::new(());
+        ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn venue_state(name: &str, state: &str) {
+        wbs_tally::set(&format!("venue/{name}/state"), "t", "SHOWS", json!(state), "tap");
+    }
+
+    /// Reads the next MQTT packet of a connection.
+    fn next_packet(connection: &mut TcpStream, received: &mut Vec<u8>) -> (u8, Vec<u8>) {
+        loop {
+            if let Some(found) = mqtt::take(received).unwrap() {
+                return found;
+            }
+            let mut chunk = [0u8; 1024];
+            let length = connection.read(&mut chunk).unwrap();
+            assert!(length > 0);
+            received.extend_from_slice(&chunk[..length]);
+        }
+    }
+
+    /// The rules of a venue lamp with no socket: the light of each state, the follow text, the fail state.
+    #[test]
+    fn a_venue_lamp_and_its_fail_state() {
+        assert_eq!(venue_light("on_air").unwrap(), Light { state: State::Programme, left: [255, 0, 0], right: [255, 0, 0] });
+        let rehearse = venue_light("rehearse").unwrap();
+        assert_eq!((rehearse.state.name(), rehearse.state.code(), rehearse.left), ("rehearse", 96, [255, 160, 0]));
+        assert_eq!(venue_light("off_air").unwrap(), Light::default());
+        assert!(venue_light("").is_none(), "no state: the lamp keeps its light");
+        assert_eq!(channels(rehearse, 100, None), [255, 160, 0, 255, 160, 0, 96, 255]);
+        assert!(follows("venue arena") && !follows("venue ") && !follows("venue Arena 2") && !follows("venue a/b"));
+        let mut lamps = Lamps::new();
+        assert_eq!(lamps.venue_fail_safe, "programme", "a Tap lost during a show leaves the light red");
+        set(&mut lamps, json!({"lamp": 4, "follow": "venue arena"}));
+        set(&mut lamps, json!({"lamp": 5, "follow": "lamp 1"}));
+        set(&mut lamps, json!({"fail_safe": "programme"}));
+        let now = Instant::now();
+        let fail_of = |lamps: &Lamps, number: usize| serde_json::from_str::<Value>(&state_message(lamps, number, now).unwrap()).unwrap()["fail_safe"].as_str().unwrap().to_string();
+        // nothing heard since the start: dark, not known, and no red when the Tap is lost
+        assert_eq!(fail_of(&lamps, 4), "off");
+        assert_eq!(reply(&lamps, now)["lamps"][0]["known"], false);
+        assert_eq!(reply(&lamps, now)["venues"], json!([{"name": "arena", "state": "", "lamps": [4], "unproven": [4]}]));
+        for (state, fail) in [("on_air", "programme"), ("rehearse", "off"), ("off_air", "off")] {
+            lamps.lights.insert(4, venue_light(state).unwrap());
+            lamps.venue_known.insert(4, true);
+            assert_eq!(fail_of(&lamps, 4), fail, "{state}");
+            let message = state_message(&lamps, 4, now).unwrap();
+            assert!(state != "rehearse" || (!message.contains("#ff0000") && !message.contains("programme")), "nothing in rehearsal says red or programme: {message}");
+            assert_eq!(reply(&lamps, now)["venues"][0]["state"], state);
+        }
+        assert_eq!(fail_of(&lamps, 5), "programme", "a camera lamp keeps the setting of the camera lamps");
+        lamps.lights.insert(4, venue_light("on_air").unwrap());
+        set(&mut lamps, json!({"venue_fail_safe": "off"}));
+        assert_eq!(fail_of(&lamps, 4), "off");
+        // a lamp that reports is proven; a lamp that follows something new starts dark
+        set(&mut lamps, json!({"health": 4, "battery_volts": 3.9}));
+        assert_eq!(reply(&lamps, now)["venues"][0]["unproven"], json!([]));
+        set(&mut lamps, json!({"lamp": 4, "follow": "venue studio"}));
+        assert!(!lamps.lights.contains_key(&4) && !lamps.venue_known.contains_key(&4));
+        let mut again = Lamps::new();
+        for body in saved(&lamps).as_array().unwrap() {
+            set(&mut again, body.clone());
+        }
+        assert_eq!((again.venue_fail_safe.as_str(), again.devices[&4].follow.as_str()), ("off", "venue studio"));
+    }
+
+    /// A stand-in ON AIR light: a socket that reads the sACN and a broker that reads the MQTT. It goes red, amber and
+    /// dark with the state of its venue. A microphone or a camera changes nothing: only the venue state is read.
+    /// With no answer from the store the light keeps its last state.
+    #[test]
+    fn a_stand_in_on_air_light_follows_its_venue() {
+        let _alone = alone();
+        let light = UdpSocket::bind("127.0.0.1:0").unwrap();
+        light.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut output = Output::default();
+        let sender = wbs_sacn::Sender::new(wbs_sacn::Cid::random(), "test", wbs_sacn::Destination::Unicast("127.0.0.1".parse().unwrap())).unwrap().with_port(light.local_addr().unwrap().port());
+        // lamp 9, with a universe of its own: channels 1 to 8 of it
+        let mut lamps = Lamps::new();
+        set(&mut lamps, json!({"lamp": 9, "follow": "venue concerthall", "universe": 7, "record_from": "vmix/src/1/program"}));
+        lamps.sacn.on = true;
+        lamps.sacn.destination = "127.0.0.1".into();
+        output.sender = Some((sender, lamps.sacn.clone()));
+        let shown = |lamps: &mut Lamps, output: &mut Output, state: Option<&str>| {
+            if let Some(light) = state.and_then(venue_light) {
+                lamps.lights.insert(9, light);
+            }
+            // each send is a new moment, so that the sender does not hold unchanged data back
+            std::thread::sleep(MINIMUM);
+            send_sacn(lamps, output, Instant::now());
+            let mut buffer = [0u8; 1024];
+            let length = light.recv(&mut buffer).unwrap();
+            buffer[126..length][..8].to_vec()
+        };
+        assert_eq!(shown(&mut lamps, &mut output, Some("on_air")), [255, 0, 0, 255, 0, 0, 128, 255]);
+        assert_eq!(shown(&mut lamps, &mut output, Some("rehearse")), [255, 160, 0, 255, 160, 0, 96, 255], "amber, and the state code of rehearsal");
+        assert_eq!(shown(&mut lamps, &mut output, Some("off_air")), [0, 0, 0, 0, 0, 0, 0, 255]);
+
+        // the whole round, with the store: the shared lamp table of the crate
+        venue_state("concerthall", "on_air");
+        wbs_tally::set("vmix/src/1/program", "t", "t", json!(false), "tap");
+        post(json!({"lamp": 9, "follow": "venue concerthall", "record_from": "vmix/src/1/preview"}).as_object().unwrap()).unwrap();
+        post(json!({"lamp": 10, "follow": "venue openfield"}).as_object().unwrap()).unwrap();
+        let mut round = Output::default();
+        tick(&mut round);
+        let lamp = |number: u64| status()["lamps"].as_array().unwrap().iter().find(|lamp| lamp["number"] == number).cloned().unwrap();
+        assert_eq!((lamp(9)["state"].as_str(), lamp(9)["known"].as_bool()), (Some("programme"), Some(true)));
+        assert_eq!((lamp(10)["state"].as_str(), lamp(10)["known"].as_bool()), (Some("off"), Some(false)), "nothing heard of this venue: dark and not known");
+        assert_eq!(wbs_tally::value("tally/device/9/state"), Some(json!("programme")));
+        venue_state("concerthall", "rehearse");
+        tick(&mut round);
+        assert_eq!(lamp(9)["state"], "rehearse");
+        assert_eq!(lamp(9)["left"], "#ffa000");
+        venue_state("concerthall", "off_air");
+        wbs_tally::set("vmix/src/1/preview", "t", "t", json!(true), "tap");
+        tick(&mut round);
+        assert_eq!(lamp(9)["state"], "off", "the record tally is ignored for a venue lamp");
+        venue_state("concerthall", "on_air");
+        tick(&mut round);
+        // a word that is no state (the store has not answered properly): the light keeps its last state
+        venue_state("concerthall", "?");
+        tick(&mut round);
+        assert_eq!(lamp(9)["state"], "programme");
+        let venues = status()["venues"].clone();
+        assert_eq!(venues[0], json!({"name": "concerthall", "state": "on_air", "lamps": [9], "unproven": [9]}));
+
+        // MQTT: the retained state says programme and the fail state programme only while ON AIR
+        let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+        let settings = Broker { on: true, host: "127.0.0.1".into(), port: broker.local_addr().unwrap().port(), username: String::new(), password: String::new(), prefix: "wbs/venue-test".into() };
+        let generation = lock().broker_generation;
+        let session_settings = settings.clone();
+        let client = std::thread::spawn(move || session(&session_settings, generation));
+        let (mut connection, _) = broker.accept().unwrap();
+        connection.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut received = Vec::new();
+        assert_eq!(next_packet(&mut connection, &mut received).0, 0x10);
+        connection.write_all(&[0x20, 2, 0, 0]).unwrap();
+        let mut state_of_nine = |connection: &mut TcpStream| loop {
+            let (_, body) = next_packet(connection, &mut received);
+            if let Some(("wbs/venue-test/9/state", payload)) = mqtt::published(&body) {
+                return serde_json::from_slice::<Value>(payload).unwrap();
+            }
+        };
+        let message = state_of_nine(&mut connection);
+        assert_eq!((message["state"].as_str(), message["left"].as_str(), message["fail_safe"].as_str()), (Some("programme"), Some("#ff0000"), Some("programme")));
+        venue_state("concerthall", "rehearse");
+        tick(&mut round);
+        let message = state_of_nine(&mut connection);
+        assert_eq!((message["state"].as_str(), message["fail_safe"].as_str()), (Some("rehearse"), Some("off")));
+        assert!(!message.to_string().contains("#ff0000") && !message.to_string().contains("programme"), "no message in rehearsal says red or programme");
+        lock().broker_generation += 1;
+        client.join().unwrap().unwrap();
+        post(json!({"lamp": 9, "follow": ""}).as_object().unwrap()).unwrap();
+        post(json!({"lamp": 10, "follow": ""}).as_object().unwrap()).unwrap();
+    }
 }
