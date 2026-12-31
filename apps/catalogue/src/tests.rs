@@ -28,6 +28,14 @@ fn act(body: Value) -> (u16, Value) {
     (status, serde_json::from_str(&body).unwrap())
 }
 
+/// Adds a person who did not agree to be named. The page shows the name, and the document does not have it.
+fn check_people() {
+    let person = json!({"kind": "creator", "party": {"who": "person", "names": [{"text": "Testa Undeclared"}]}});
+    let (status, asset) = act(json!({"action": "add", "uuid": ASSET, "data_type": "people", "value": person}));
+    assert_eq!((status, &asset["entries"]["people"][0]["value"], &asset["entries"]["people"][0]["may_leave"]), (200, &person, &json!(false)));
+    assert!(!send("GET", "/api/catalogue/ebucore", &format!("uuid={ASSET}")).1.contains("Testa"));
+}
+
 /// One test, because every part of it works on the one database of the program.
 #[test]
 fn the_routes_register_edit_search_and_export() {
@@ -54,6 +62,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get("").1["assets"], 1);
     assert_eq!(get("assets=0").1["assets"][0]["uuid"], ASSET);
     assert_eq!(get("queue=1").1, json!({"queue": []}));
+    check_people();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),
@@ -71,5 +80,5 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get("uuid=x").0, 400);
     assert!(wbs_plugin::quiet_post("/api/catalogue", "{}"), "the body does not go into the log");
     let log = std::fs::read_to_string(wbs_log::log_path()).unwrap_or_default();
-    assert!(!log.contains("Nuit") && !log.contains("A. Person"), "{log}");
+    assert!(!log.contains("Nuit") && !log.contains("A. Person") && !log.contains("Testa"), "{log}");
 }

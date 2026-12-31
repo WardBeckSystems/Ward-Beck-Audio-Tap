@@ -19,6 +19,7 @@ data_types! {
     // #172 identifier
     identifiers::Identifier,
     // #173 creator, contributor, publisher
+    people::Person,
     // #174 subject, topic, theme
     // #175 description
     // #176 date

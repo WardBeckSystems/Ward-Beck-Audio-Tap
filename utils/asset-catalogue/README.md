@@ -74,6 +74,9 @@ Special cases:
   `core.child_named("ebucore:format").push(element)`, and `find` to look there. Name `format` in `ELEMENTS` of each.
 - **Personal data** (#173): keep whether it is declared, and give that from `may_leave`. A value that may not leave stays
   out of every document and every file.
+- **A person or an organisation inside a value** (who wrote a tag): use `Party` of `src/types/people.rs`, with `Party::save`,
+  `load` and `add_attributor`. It leaves out a person who did not agree to be named, and the value itself still leaves.
+- **What an import cannot keep**: `xml::tell_others` tells the names of the lost parts, and never their values.
 - **A link to another value** (a publication and its rights): keep the identifier of EBUCore (`rightsID`) as text. A foreign
   key to the table of another type would make the order of the types matter.
 - **A change to a released type** is `migrations/<name>/2.sql`, added to `MIGRATIONS`. A file that has run is never

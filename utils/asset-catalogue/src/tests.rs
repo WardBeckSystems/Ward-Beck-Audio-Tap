@@ -95,3 +95,8 @@ pub(crate) fn check_schema(folder: &Folder, document: &str) {
 pub(crate) fn operator() -> Edit {
     Edit::by_operator()
 }
+
+/// Gives the values of one data type of an asset, as the store gives it.
+pub(crate) fn values_of(asset: &Value, data_type: &str) -> Vec<Value> {
+    asset["entries"][data_type].as_array().unwrap().iter().map(|entry| entry["value"].clone()).collect()
+}
