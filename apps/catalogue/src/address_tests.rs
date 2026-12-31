@@ -8,7 +8,7 @@
 
 use crate::tests::write_wave;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use wbs_asset_address::References;
 
 const STING: &str = "019b7212-0000-7000-8000-0000000001a1";
@@ -37,7 +37,7 @@ fn assets_of(entries: &[(&str, Option<&str>)]) -> Value {
     json!(entries.iter().map(|(path, uuid)| uuid.map_or(Value::Null, |uuid| json!({"track": path, "address": address(uuid)}))).collect::<Vec<_>>())
 }
 
-fn open(folder: &PathBuf, entries: &[(&str, Option<&str>)]) -> (References, Vec<String>) {
+fn open(folder: &Path, entries: &[(&str, Option<&str>)]) -> (References, Vec<String>) {
     let paths: Vec<String> = entries.iter().map(|(path, _)| path.to_string()).collect();
     let mut references = References::default();
     let tracks = references.load(folder, &paths, &assets_of(entries), FILES.into_iter());
