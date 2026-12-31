@@ -143,6 +143,7 @@ fn command_name(body: Option<&ClearBody>) -> String {
     match body.map(|body| &body.command) {
         None => "encrypted".into(),
         Some(SpliceCommand::SpliceNull) => "splice_null".into(),
+        Some(SpliceCommand::SpliceSchedule(schedule)) => format!("splice_schedule of {}", schedule.events.len()),
         Some(SpliceCommand::SpliceInsert(_)) => "splice_insert".into(),
         Some(SpliceCommand::TimeSignal { .. }) => "time_signal".into(),
         Some(SpliceCommand::BandwidthReservation) => "bandwidth_reservation".into(),

@@ -1,12 +1,14 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The splice commands of SCTE (Society of Cable Telecommunications Engineers) 35: splice_null, splice_insert and time_signal. A command of another type is kept as bytes.
+//! The splice commands of SCTE (Society of Cable Telecommunications Engineers) 35: splice_null, splice_schedule (schedule.rs), splice_insert and time_signal. A command of another type is kept as bytes.
 //!
 //! A presentation time (pts_time) is as sent; [`crate::SpliceInformationSection::effective_time`] gives the time to splice at.
 
 use crate::bits::{Reader, Writer};
+use crate::schedule::SpliceSchedule;
 use crate::{DecodeError, Direction, EncodeError};
 
 const SPLICE_NULL: u8 = 0x00;
+const SPLICE_SCHEDULE: u8 = 0x04;
 const SPLICE_INSERT: u8 = 0x05;
 const TIME_SIGNAL: u8 = 0x06;
 const BANDWIDTH_RESERVATION: u8 = 0x07;
@@ -16,12 +18,14 @@ const BANDWIDTH_RESERVATION: u8 = 0x07;
 pub enum SpliceCommand {
     /// Nothing: a heartbeat, or a carrier of descriptors.
     SpliceNull,
+    /// The breaks that will come, each with its time of day.
+    SpliceSchedule(SpliceSchedule),
     SpliceInsert(SpliceInsert),
     /// A time that the descriptors beside it are about. `None`: now.
     TimeSignal { presentation_time: Option<u64> },
     /// Holds a place in the multiplex.
     BandwidthReservation,
-    /// A command that this crate does not read (splice_schedule 0x04, private_command 0xFF, or a new one).
+    /// A command that this crate does not read (private_command 0xFF, or a new one).
     Other { command_type: u8, bytes: Vec<u8> },
 }
 
@@ -83,6 +87,7 @@ impl SpliceCommand {
     pub fn command_type(&self) -> u8 {
         match self {
             SpliceCommand::SpliceNull => SPLICE_NULL,
+            SpliceCommand::SpliceSchedule(_) => SPLICE_SCHEDULE,
             SpliceCommand::SpliceInsert(_) => SPLICE_INSERT,
             SpliceCommand::TimeSignal { .. } => TIME_SIGNAL,
             SpliceCommand::BandwidthReservation => BANDWIDTH_RESERVATION,
@@ -110,6 +115,7 @@ impl SpliceCommand {
     fn read_fields(command_type: u8, reader: &mut Reader) -> Result<Option<Self>, DecodeError> {
         Ok(Some(match command_type {
             SPLICE_NULL => SpliceCommand::SpliceNull,
+            SPLICE_SCHEDULE => SpliceCommand::SpliceSchedule(SpliceSchedule::read(reader)?),
             SPLICE_INSERT => SpliceCommand::SpliceInsert(SpliceInsert::read(reader)?),
             TIME_SIGNAL => SpliceCommand::TimeSignal { presentation_time: read_time(reader)? },
             BANDWIDTH_RESERVATION => SpliceCommand::BandwidthReservation,
@@ -122,9 +128,10 @@ impl SpliceCommand {
         let mut writer = Writer::default();
         match self {
             SpliceCommand::SpliceNull | SpliceCommand::BandwidthReservation => {}
+            SpliceCommand::SpliceSchedule(schedule) => schedule.write(&mut writer)?,
             SpliceCommand::SpliceInsert(insert) => insert.write(&mut writer)?,
             SpliceCommand::TimeSignal { presentation_time } => write_time(&mut writer, *presentation_time)?,
-            SpliceCommand::Other { command_type: SPLICE_NULL | SPLICE_INSERT | TIME_SIGNAL | BANDWIDTH_RESERVATION, .. } => {
+            SpliceCommand::Other { command_type: SPLICE_NULL | SPLICE_SCHEDULE | SPLICE_INSERT | TIME_SIGNAL | BANDWIDTH_RESERVATION, .. } => {
                 return Err(EncodeError::KnownType(self.command_type()));
             }
             SpliceCommand::Other { bytes, .. } => writer.bytes(bytes),
@@ -177,10 +184,8 @@ impl SpliceInsertDetails {
         writer.flag(self.event_identifier_compliance_flag)?;
         writer.reserved(3)?;
         self.point.write(writer)?;
-        if let Some(BreakDuration { auto_return, duration }) = self.break_duration {
-            writer.flag(auto_return)?;
-            writer.reserved(6)?;
-            writer.bits("duration", duration, 33)?;
+        if let Some(break_duration) = self.break_duration {
+            break_duration.write(writer)?;
         }
         writer.bits("unique_program_id", self.unique_program_identifier.into(), 16)?;
         writer.bits("avail_num", self.available_number.into(), 8)?;
@@ -226,7 +231,13 @@ impl SplicePoint {
 }
 
 impl BreakDuration {
-    fn read(reader: &mut Reader) -> Result<Self, DecodeError> {
+    pub(crate) fn write(&self, writer: &mut Writer) -> Result<(), EncodeError> {
+        writer.flag(self.auto_return)?;
+        writer.reserved(6)?;
+        writer.bits("duration", self.duration, 33)
+    }
+
+    pub(crate) fn read(reader: &mut Reader) -> Result<Self, DecodeError> {
         let auto_return = reader.flag("auto_return")?;
         reader.bits("reserved", 6)?;
         Ok(BreakDuration { auto_return, duration: reader.bits("duration", 33)? })
