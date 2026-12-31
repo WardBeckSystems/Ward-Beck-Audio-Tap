@@ -677,6 +677,7 @@ their files in the comment of their `lib.rs`). Each application in `apps/` and e
 ## Reference documents
 
 - [SBOM.md](SBOM.md): Software Bill of Materials (SBOM) — Ward-Beck-Audio-Tap
+- [docs/AUDIO-FILE-WRITERS.md](docs/AUDIO-FILE-WRITERS.md): Every writer of audio files, and the rule that a finished recording is not written to
 - [docs/ELASTIC-DSP.md](docs/ELASTIC-DSP.md): Elastic DSP: the console and the intercom grow with the show, never a dropout
 - [docs/GPU.md](docs/GPU.md): GPU compute for the Tap's DSP (experimental)
 - [docs/PROCESSES.md](docs/PROCESSES.md): One process for each job

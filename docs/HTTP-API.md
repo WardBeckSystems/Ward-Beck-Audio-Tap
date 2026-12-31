@@ -48,6 +48,21 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### Make a new file from a recording: `POST /api/sprockets/asset`
+
+A finished SPROCKETS recording is read-only on the disk, and nothing in the Tap writes to it again (WBSps.ca-Site-building-tools
+#138, [AUDIO-FILE-WRITERS.md](AUDIO-FILE-WRITERS.md)). A change of audio is a new file beside it, which names its source by
+the UUID (Universally Unique Identifier).
+
+| Body | Makes |
+|---|---|
+| `{"uuid", "make": "export", "first_sample"?, "end_sample"?, "gain_db"?, "fade_in_samples"?, "fade_out_samples"?}` | `<name> export.wav`: a part of the recording with a gain and fades. Refused when the source is not finished or has changed |
+| `{"uuid", "make": "repair"}` | `<name> repair.wav`: all the audio of a take that was cut short, with a correct header. Refused while the file is still written |
+
+The answer is `{uuid, path, audio_sha256, read_only, not_read_only, clipped_samples, derived_from: {uuid, audio_sha256, file, recipe}}`.
+In `GET /api/sprockets`, each row of `files` has `read_only`: `null` until the file is closed, `false` when its disk does
+not keep file permissions (`error` then gives the reason).
+
 ### Find a recording `/api/sprockets/asset`
 
 A SPROCKETS recording is named by its UUID (Universally Unique Identifier), which stays when the file is renamed or
@@ -56,7 +71,7 @@ moved (WBSps.ca-Site-building-tools #139). The rows of `files` in `GET /api/spro
 
 | Route | Method | Gives |
 |---|---|---|
-| `/api/sprockets/asset?uuid=<uuid>` | GET | `{uuid, files: [{path, audio_sha256}], searched}`: each file with this UUID in the folders of the BIN; copies are all given |
+| `/api/sprockets/asset?uuid=<uuid>` | GET | `{uuid, files: [{path, audio_sha256, read_only, derived_from}], searched}`: each file with this UUID in the folders of the BIN; copies are all given |
 | `/api/sprockets/asset?uuid=<uuid>&check=1` | GET | Also reads the audio (seconds for a long file): `check: {state, audio_sha256}`, `state` being `unchanged`, `changed`, `not sealed` or `unreadable` |
 
 ### Command journal `/api/journal`
