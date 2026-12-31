@@ -120,13 +120,16 @@ impl Pass<'_, '_> {
         self.state.write(&self.scrubber.state_file)
     }
 
-    fn work(&mut self, listing: Listing) -> Result<()> {
+    fn work(&mut self, mut listing: Listing) -> Result<()> {
         // What was gone in an earlier pass was told then.
         let number = self.run.number;
         self.state.files.retain(|_, file| !file.gone || file.run == number);
-        self.run.unread = self.unread_that_matters(listing.unread);
+        self.run.unread = self.unread_that_matters(std::mem::take(&mut listing.unread));
         self.keep()?;
-        self.no_longer_listed(&listing.files)?;
+        self.no_longer_listed(&listing)?;
+        if (self.stop)() {
+            return Ok(());
+        }
         let mut files = listing.files;
         // The longest ago first; never read is 0. The order of the paths decides between equal ones.
         files.sort_by_cached_key(|known| (self.audio_read_at(known), known.path.clone()));
@@ -155,16 +158,28 @@ impl Pass<'_, '_> {
     }
 
     /// Tells the files that the list had and does not have now: moved, deleted on purpose, or missing.
-    fn no_longer_listed(&mut self, files: &[KnownFile]) -> Result<()> {
+    ///
+    /// A file outside the folders of the list is not missing: somebody chose other folders. It is only told when it moved.
+    fn no_longer_listed(&mut self, listing: &Listing) -> Result<()> {
+        let files = &listing.files;
+        let is_elsewhere = |path: &Path| !listing.folders.iter().any(|folder| path.starts_with(folder));
         let listed: BTreeSet<&Path> = files.iter().map(|known| known.path.as_path()).collect();
         // A disk that is not there takes all its files with it. That is told once, as unread, and not for each file.
         let out_of_reach = |path: &Path| self.run.unread.iter().any(|unread| path.starts_with(&unread.path));
         let gone: Vec<(PathBuf, FileState)> = self.state.files.iter().filter(|(path, file)| !file.gone && !listed.contains(path.as_path()) && !out_of_reach(path)).map(|(path, file)| (path.clone(), file.clone())).collect();
         let mut new_places: Vec<&KnownFile> = files.iter().filter(|known| known.asset.is_some() && !self.state.files.contains_key(&known.path)).collect();
         for (path, file) in gone {
+            if (self.stop)() {
+                return Ok(());
+            }
+            let elsewhere = is_elsewhere(&path);
+            if elsewhere && !matches!(path.try_exists(), Ok(false)) {
+                continue;
+            }
             let new_place = new_places.iter().position(|known| known.asset == file.asset).map(|position| new_places.remove(position));
             match (file.asset, new_place) {
                 (Some(asset), Some(known)) => self.moved(asset, &path, &known.path, file)?,
+                (_, None) if elsewhere => {}
                 (Some(asset), None) if self.scrubber.ledger.is_deleted(asset)? => {
                     self.run.deleted += 1;
                     self.state.files.remove(&path);

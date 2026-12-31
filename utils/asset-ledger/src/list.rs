@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 /// The most folders inside each other that are looked into, as in SPROCKETS.
 const MOST_DEPTH: usize = 8;
+/// The largest sidecar that is read. Why: a damaged one must not fill the memory.
+const MOST_SIDECAR: u64 = 16 << 20;
 
 /// A file that should be there.
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +39,8 @@ pub struct Unread {
 pub struct Listing {
     pub files: Vec<KnownFile>,
     pub unread: Vec<Unread>,
+    /// Where it looked. It says nothing of a file in another place.
+    pub folders: Vec<PathBuf>,
 }
 
 /// Gives the files that the scrubber reads. It must only read, and it must tell what it could not read.
@@ -67,7 +72,11 @@ fn is_wave(path: &Path) -> bool {
 
 /// Reads a sidecar.
 fn read_sidecar(sidecar: &Path, audio: PathBuf) -> Result<KnownFile, String> {
-    let text = std::fs::read_to_string(sidecar).map_err(|error| error.to_string())?;
+    let mut text = String::new();
+    std::fs::File::open(sidecar).and_then(|file| file.take(MOST_SIDECAR + 1).read_to_string(&mut text)).map_err(|error| error.to_string())?;
+    if text.len() as u64 > MOST_SIDECAR {
+        return Err("a damaged sidecar: it is too large".into());
+    }
     let content: Value = serde_json::from_str(&text).map_err(|error| format!("a damaged sidecar: {error}"))?;
     let text = |key: &str| content["asset"][key].as_str();
     let asset = text("uuid").map(|text| Uuid::parse_str(text).map_err(|_| "a damaged sidecar: uuid".to_string())).transpose()?;
@@ -128,6 +137,6 @@ impl FileList for SidecarList {
         for folder in &self.folders {
             walked.folder(folder, MOST_DEPTH);
         }
-        Listing { files: walked.files.into_values().collect(), unread: walked.unread }
+        Listing { files: walked.files.into_values().collect(), unread: walked.unread, folders: self.folders.clone() }
     }
 }

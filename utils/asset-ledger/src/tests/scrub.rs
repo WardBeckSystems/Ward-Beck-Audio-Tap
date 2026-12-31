@@ -158,6 +158,40 @@ fn a_disk_that_is_away_is_told_once_and_not_for_each_file() {
     assert_eq!(bench.recorded(), ["unchanged"]);
 }
 
+/// The ledger keeps an entry for ever: other folders in the settings do not make thousands of recordings missing.
+#[test]
+fn a_file_outside_the_folders_of_now_is_not_missing() {
+    let bench = Bench::new("other-folders");
+    for (number, name) in ["stays.wav", "moves.wav"].into_iter().enumerate() {
+        record_take(&bench.take(name), asset(number as u128), &[number as u8; 9]);
+    }
+    bench.pass(false);
+    let other = bench.folder.path("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::rename(bench.take("moves.wav"), other.join("moves.wav")).unwrap();
+    std::fs::rename(sidecar_of(&bench.take("moves.wav")), sidecar_of(&other.join("moves.wav"))).unwrap();
+    bench.scrubber().run(&SidecarList { folders: vec![other] }, false, NEVER).unwrap();
+    assert_eq!(bench.recorded(), ["unchanged", "moved", "unchanged", "unchanged"]);
+    // Back in the first folders, the file that stayed is still known.
+    std::fs::remove_file(bench.take("stays.wav")).unwrap();
+    std::fs::remove_file(sidecar_of(&bench.take("stays.wav"))).unwrap();
+    bench.pass(false);
+    assert_eq!(bench.recorded()[0], "missing");
+}
+
+#[test]
+fn a_file_of_nothing_but_chunks_is_refused() {
+    let folder = Folder::new("chunks");
+    let with_chunks = |count: usize| {
+        let mut bytes = wave_bytes(Some(asset(1)), None, b"abcdef");
+        bytes.extend(b"JUNK\0\0\0\0".repeat(count));
+        std::fs::write(folder.path("chunks.wav"), &bytes).unwrap();
+        Wave::open(&folder.path("chunks.wav"))
+    };
+    assert!(with_chunks(1000).is_ok());
+    assert!(with_chunks(1025).is_err_and(|error| error.to_string().contains("too many chunks")));
+}
+
 #[test]
 fn what_cannot_be_read_is_told() {
     let bench = Bench::new("unreadable");

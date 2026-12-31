@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 /// The longest iXML chunk that is read. Why: a damaged size must not fill the memory.
 const MOST_XML: u64 = 16 << 20;
+/// The most chunks of a file. Why: a file of nothing but empty chunks would hold the scrubber for hours.
+const MOST_CHUNKS: usize = 1024;
 /// The size of one read of the audio.
 pub(crate) const READ_SIZE: usize = 1 << 20;
 
@@ -96,8 +98,12 @@ impl Wave {
         if form.len() < 12 || ![&b"RIFF"[..], b"RF64", b"BW64"].contains(&&form[..4]) || &form[8..] != b"WAVE" {
             return Err(refuse("not a WAVE file"));
         }
-        let (mut chunks, mut position) = (Chunks::default(), 12);
+        let (mut chunks, mut position, mut count) = (Chunks::default(), 12, 0);
         while let Some((name, size)) = chunk_header(&mut reader)? {
+            count += 1;
+            if count > MOST_CHUNKS {
+                return Err(refuse("too many chunks for a recording"));
+            }
             let start = position + 8;
             let length = chunks.read_one(&mut reader, &name, size, start, file_bytes)?;
             position = start + length + length % 2;
