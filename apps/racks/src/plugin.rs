@@ -162,6 +162,6 @@ mod shape_tests {
                 assert_eq!(of(&crate::out_flow_id(model)), Some(("RACKS", domain)), "{model}");
             }
         }
-        assert_eq!(of(&crate::worker::way_flow_id("M418.2", 3)), Some(("CROSSOVER", Domain::Monitoring)));
+        assert_eq!(of(&crate::clerk::way_flow_id("M418.2", 3)), Some(("CROSSOVER", Domain::Monitoring)));
     }
 }

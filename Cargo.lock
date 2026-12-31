@@ -6162,6 +6162,7 @@ dependencies = [
  "wbs-log",
  "wbs-mxl",
  "wbs-mxl-app",
+ "wbs-pass-proof",
  "wbs-plugin",
  "wbs-plugin-build",
  "wbs-rackio",

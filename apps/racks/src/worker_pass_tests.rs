@@ -2,12 +2,14 @@
 //! The tests of the passes of a rack module's thread (worker.rs), sample by sample.
 
 use super::{Waiting, Worker};
+use crate::clerk::{Link, RackClerk, PLACES};
 use crate::{out_flow_id, Module, Shared};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wbs_mxl::{engine, MxlFlow};
 use wbs_rackio::block_loop::BlockWorker;
+use wbs_rackio::opener::Opener;
 use wbs_rackio::{lock, Reader, RING_SECONDS};
 
 /// Gives a registered flow that has its ring and keeps its own place.
@@ -28,6 +30,20 @@ fn entry_of(id: &str, source: &str) -> (Shared, Waiting) {
     (module, entry)
 }
 
+/// Gives the worker of `entry` with no opener thread, and its clerk.
+fn worker_of(entry: Waiting, done: &AtomicBool) -> (Worker<'_>, RackClerk) {
+    let link = Arc::new(Link::default());
+    let clerk = RackClerk::new(&entry.id, &entry.module, &entry.stop, &link);
+    (Worker::new(entry, done, Opener::new(PLACES), link, Instant::now), clerk)
+}
+
+/// Lets the opener thread's work be done, and the worker take the answer.
+fn settle(worker: &mut Worker, clerk: &mut RackClerk) {
+    worker.rewire();
+    worker.opener.desk().look(Instant::now(), clerk);
+    worker.rewire();
+}
+
 /// A module that is out passes its source sample for sample; a stopped module ends with no further block.
 #[test]
 fn a_pass_writes_the_samples_of_the_source() {
@@ -36,8 +52,8 @@ fn a_pass_writes_the_samples_of_the_source() {
     lock(&module).insert.on = false;
     let stop = entry.stop.clone();
     let done = AtomicBool::new(false);
-    let mut worker = Worker::new(entry, &done);
-    worker.rewire();
+    let (mut worker, mut clerk) = worker_of(entry, &done);
+    settle(&mut worker, &mut clerk);
     let out = lock(&module).out.clone().expect("the output is made when the source is opened");
     out.birth();
     out.set_clock_locked(false);
@@ -67,8 +83,9 @@ fn a_source_that_is_gone_ends_the_thread() {
     let (module, entry) = entry_of("M425.8", "wbs-racks-test-not-there");
     let stop = entry.stop.clone();
     let done = AtomicBool::new(false);
-    let mut worker = Worker::new(entry, &done);
-    assert_eq!(worker.pass(), Duration::ZERO);
+    let (mut worker, mut clerk) = worker_of(entry, &done);
+    settle(&mut worker, &mut clerk);
+    assert_eq!(worker.mix_block(), Duration::ZERO);
     assert!(done.load(Ordering::Acquire));
     assert_eq!(lock(&module).error, "wbs-racks-test-not-there: not found");
     stop.store(true, Ordering::Release); // it leaves the watch

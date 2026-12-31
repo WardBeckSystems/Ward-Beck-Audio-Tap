@@ -49,6 +49,7 @@
 //! A rack id is the XTM's: the model, then .2, .3 … for more copies of one model (M466, M466.2 …).
 //! The Tap keeps the settings in racks.json beside the log.
 
+mod clerk;
 mod gang;
 mod params;
 mod path;
@@ -180,13 +181,13 @@ impl Module {
             source_label: String::new(),
             key: String::new(),
             key_label: String::new(),
-            key_peak: Vec::new(),
+            key_peak: Vec::with_capacity(MAXIMUM_CHANNELS),
             key_decibels: 0.0,
             channels: 0,
             rate: 0,
             out: None,
-            in_peak: Vec::new(),
-            out_peak: Vec::new(),
+            in_peak: Vec::with_capacity(MAXIMUM_CHANNELS),
+            out_peak: Vec::with_capacity(MAXIMUM_CHANNELS),
             error: String::new(),
             stop: None,
             video: video::Setting::default(),
@@ -289,7 +290,7 @@ fn device(id: &str, module: &Module) -> wbs_plugin::Device {
         on: module.insert.on && module.out.is_some(),
         // (a crossover writes one flow for each way, and no other: worker.rs)
         writes: match module.insert.dsp.ways() {
-            n if n > 1 => (1..=n).map(|way| worker::way_flow_id(id, way)).collect(),
+            n if n > 1 => (1..=n).map(|way| clerk::way_flow_id(id, way)).collect(),
             _ => vec![module.out.as_ref().map(|flow| flow.flow_id.clone()).unwrap_or_else(|| out_flow_id(id))],
         },
         reads: [&module.source, &module.key].into_iter().filter(|flow| !flow.is_empty()).cloned().collect(),
