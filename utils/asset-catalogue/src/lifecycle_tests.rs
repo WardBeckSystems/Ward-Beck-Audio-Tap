@@ -65,7 +65,7 @@ fn the_history_has_who_when_and_why_and_stays() {
 fn a_hold_leaves_the_state_as_it_is_and_no_held_asset_becomes_a_purge_candidate() {
     let folder = Folder::new("state-and-hold");
     let store = folder.store();
-    (store.register_asset(TAKE).unwrap(), store.register_asset(EXPORT).unwrap());
+    [TAKE, EXPORT].iter().for_each(|asset| drop(store.register_asset(asset).unwrap()));
     store.add(EXPORT, "relations", &json!({"relation": "isDerivedFrom", "target": {"asset": TAKE}}), &operator()).unwrap();
     store.set_state(TAKE, State::Archived, &declared("kept")).unwrap();
     store.set_state(EXPORT, State::PurgeCandidate, &declared("a copy")).unwrap();

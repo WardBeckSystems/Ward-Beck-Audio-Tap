@@ -10,6 +10,8 @@
 //! GET  /api/proxies/picture?uuid=…      the waveform picture (PNG (Portable Network Graphics))
 //! GET  /api/proxies/listening?uuid=…[&from=…][&seconds=…]     the Ogg Opus file, or a part of it, from a second on
 //! POST /api/proxies {"make": uuid} | {"path": …} | {"make": uuid, "path": …} | {"cancel": uuid} | {"clear": true}
+//! GET  /api/proxies?expire=1[&days=…][&bytes=…]     a dry run: what would go, and what has to stay with the reason
+//! POST /api/proxies {"expire": {"days"?: …, "bytes"?: …}}      the same, and it goes. A legal hold, a reader and a job keep it
 //! ```
 //! An answer of 202 has the state: the work is not done yet. 404: no such recording. 409: the state, with the reason.
 //!
@@ -17,10 +19,12 @@
 //! alone is looked for with `GET /api/sprockets/asset`; without that route only the recordings that came with a path are known.
 
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 use uuid::Uuid;
-use wbs_audio_proxies::{Answer, Proxies, Settings};
+use wbs_audio_proxies::{days_of, Answer, Proxies, Rule, Settings};
 use wbs_plugin::reply::{json_error, loads_object, query_value, Reply};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
@@ -32,10 +36,32 @@ fn ask_sprockets(identifier: Uuid) -> Vec<PathBuf> {
     answer["files"].as_array().into_iter().flatten().filter_map(|file| file["path"].as_str().map(PathBuf::from)).collect()
 }
 
+/// Asks the asset catalogue which recordings are under a legal hold.
+fn ask_holds(identifiers: &[Uuid]) -> HashMap<Uuid, Result<(), String>> {
+    let texts: Vec<String> = identifiers.iter().map(Uuid::to_string).collect();
+    let mut answers = wbs_hold_gate::which_may_go(&texts);
+    identifiers.iter().zip(&texts).filter_map(|(identifier, text)| Some((*identifier, answers.remove(text)?))).collect()
+}
+
+/// How often the old ones go, when the owner has set after how many days.
+const BETWEEN_EXPIRIES: Duration = Duration::from_secs(6 * 3600);
+
+/// Lets the old ones go, for ever. It runs only when `WBS_PROXY_EXPIRE_DAYS` is set.
+fn expire_for_ever() {
+    loop {
+        std::thread::sleep(BETWEEN_EXPIRIES);
+        let Some(answer) = proxies().expire_by_itself() else { return };
+        let count = |list: &str| answer[list].as_array().map_or(0, Vec::len);
+        if count("goes") + count("stays") > 0 {
+            wbs_log::information("proxies", &format!("{} recordings went out of the cache ({} bytes), {} have to stay", count("goes"), answer["bytes"], count("stays")));
+        }
+    }
+}
+
 /// Gives the proxies of this Tap.
 fn proxies() -> &'static Proxies {
     static PROXIES: OnceLock<Proxies> = OnceLock::new();
-    PROXIES.get_or_init(|| Proxies::new(Settings::from_environment(), Box::new(ask_sprockets)))
+    PROXIES.get_or_init(|| Proxies::new(Settings::from_environment(), Box::new(ask_sprockets), Box::new(ask_holds)))
 }
 
 /// Gives the UUID in `text`.
@@ -76,7 +102,16 @@ fn or_wrong(result: Result<Reply, String>) -> RouteResult {
     Ok(result.unwrap_or_else(|reason| json_error(400, &reason)))
 }
 
+/// Reads how much has to go. Nothing given: the period of the owner, when there is one.
+fn rule(days: Option<u64>, bytes: Option<u64>) -> Rule {
+    let days = days.or_else(|| Settings::from_environment().expire_days.filter(|_| bytes.is_none()));
+    Rule { unused_for: days.map(days_of), most_bytes: bytes }
+}
+
 fn state(query: &str) -> Result<Reply, String> {
+    if query_value(query, "expire").is_some() {
+        return Ok(json_reply(&proxies().expire(rule(number(query, "days")?, number(query, "bytes")?), true)?));
+    }
     if query_value(query, "uuid").is_none() {
         return Ok(json_reply(&proxies().status()));
     }
@@ -97,6 +132,13 @@ fn listening(query: &str) -> Result<Reply, String> {
     Ok(reply(answer, |bytes| file_reply("audio/ogg", bytes)))
 }
 
+/// Reads `{"days"?, "bytes"?}`. A wrong name is refused: a rule that was not understood must not delete.
+fn asked_rule(wanted: &Value) -> Result<Rule, String> {
+    let wanted = wanted.as_object().filter(|wanted| wanted.keys().all(|name| ["days", "bytes"].contains(&name.as_str()))).ok_or("expire has days, bytes or both")?;
+    let whole = |name: &str| wanted.get(name).map(|value| value.as_u64().ok_or_else(|| format!("{name} is a whole number"))).transpose();
+    Ok(rule(whole("days")?, whole("bytes")?))
+}
+
 /// Does what a POST asks for.
 fn act(request: &Map<String, Value>) -> Result<Reply, String> {
     let text = |name: &str| request.get(name).map(|value| value.as_str().ok_or_else(|| format!("{name} is a text"))).transpose();
@@ -104,8 +146,13 @@ fn act(request: &Map<String, Value>) -> Result<Reply, String> {
         return Ok(json_reply(&json!({"cancelled": proxies().cancel(identifier(uuid)?)})));
     }
     if request.get("clear") == Some(&Value::Bool(true)) {
-        proxies().clear();
-        return Ok(json_reply(&proxies().status()));
+        let stays = proxies().clear();
+        let mut status = proxies().status();
+        status["stays"] = json!(stays);
+        return Ok(json_reply(&status));
+    }
+    if let Some(wanted) = request.get("expire") {
+        return Ok(json_reply(&proxies().expire(asked_rule(wanted)?, false)?));
     }
     let answer = proxies().make(text("make")?.map(identifier).transpose()?, text("path")?.map(Path::new));
     Ok(reply(answer, |state| json_reply(&state)))
@@ -118,6 +165,12 @@ impl Plugin for ProxiesPlugin {
     wbs_plugin::endpoints!();
     fn name(&self) -> &'static str {
         "proxies"
+    }
+
+    fn start(&self) {
+        if Settings::from_environment().expire_days.is_some() {
+            wbs_common::spawn_named("proxies-expiry", expire_for_ever);
+        }
     }
 
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
@@ -138,7 +191,7 @@ impl Plugin for ProxiesPlugin {
     }
 }
 
-/// Plugs the proxies into the host. Nothing runs until somebody asks for a proxy.
+/// Plugs the proxies into the host. Nothing runs until somebody asks for a proxy, or the owner sets when the old ones go.
 pub fn plug() {
     wbs_plugin::register(&ProxiesPlugin);
 }

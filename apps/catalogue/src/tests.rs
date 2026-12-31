@@ -4,7 +4,7 @@
 use super::*;
 use wbs_plugin::reply::Reply;
 
-const ASSET: &str = "019b7212-0000-7000-8000-00000000000a";
+pub(crate) const ASSET: &str = "019b7212-0000-7000-8000-00000000000a";
 
 /// Sends a request to the plugin. Gives the status and the body.
 fn send(method: &str, path: &str, text: &str) -> (u16, String) {
@@ -18,12 +18,12 @@ fn send(method: &str, path: &str, text: &str) -> (u16, String) {
     }
 }
 
-fn get(query: &str) -> (u16, Value) {
+pub(crate) fn get(query: &str) -> (u16, Value) {
     let (status, body) = send("GET", "/api/catalogue", query);
     (status, serde_json::from_str(&body).unwrap())
 }
 
-fn act(body: Value) -> (u16, Value) {
+pub(crate) fn act(body: Value) -> (u16, Value) {
     let (status, body) = send("POST", "/api/catalogue", &body.to_string());
     (status, serde_json::from_str(&body).unwrap())
 }
@@ -125,7 +125,7 @@ fn what_a_bad_recording_affects(source: &str) {
 const MOVED: &str = "019b7212-0000-7000-8000-00000000000f";
 
 /// Writes a WAVE file of no audio with this UUID (Universally Unique Identifier).
-fn write_wave(path: &Path, uuid: &str) {
+pub(crate) fn write_wave(path: &Path, uuid: &str) {
     let ixml = format!("<BWFXML><FILE_UID>{uuid}</FILE_UID></BWFXML>  ");
     let ixml = &ixml[..ixml.len() / 2 * 2];
     std::fs::write(path, [&b"RIFF"[..], &(ixml.len() as u32 + 20).to_le_bytes(), b"WAVEiXML", &(ixml.len() as u32).to_le_bytes(), ixml.as_bytes(), b"data\0\0\0\0"].concat()).unwrap();
@@ -200,6 +200,7 @@ fn the_routes_register_edit_search_and_export() {
     assert_eq!(get("queue=1").1, json!({"queue": []}));
     check_broadcast_day();
     check_people();
+    crate::holds::tests::states_holds_and_the_question_before_a_deletion();
     for (body, status, reason) in [
         (json!({"action": "dance"}), 400, "unknown variant"),
         (json!({"action": "add", "uuid": ASSET}), 400, "missing field"),

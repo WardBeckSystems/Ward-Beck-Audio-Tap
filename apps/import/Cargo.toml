@@ -12,6 +12,7 @@ serde_json.workspace = true
 uuid = { version = "1", features = ["v7", "serde"] }
 wbs-asset-checks.workspace = true
 wbs-common.workspace = true
+wbs-hold-gate.workspace = true
 wbs-ingest.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true

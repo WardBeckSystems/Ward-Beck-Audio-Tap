@@ -17,8 +17,11 @@ M429 CODEC LINK already use.
 
 ## Rules
 
-- **A cache.** All of it can be deleted at any time and is made again when it is asked for. The size limit deletes what
-  was not used for the longest time. It leaves free space on its disk.
+- **A cache.** All of it can be deleted at any time and is made again when it is asked for. It has a size limit, and leaves
+  free space on its disk.
+- **What goes out of it** (`src/expiry.rs`): what was not used for the longest time, by age or by size, when somebody asks for it, with a
+  dry run first. By itself nothing goes until `WBS_PROXY_EXPIRE_DAYS` is set: a full cache then takes no new proxies.
+- **What stays**: what is under a legal hold, what is read and what is being made. When nobody can tell whether there is a hold, it stays.
 - **Never a stale one.** Key: the UUID of the recording and the SHA-256 of its audio. The UUID, the stored checksum, the
   length and the time of the last change of the source are compared at each question, and the audio itself while a proxy
   is made. A program that changes a sample and then sets the old time back is not noticed.

@@ -182,7 +182,7 @@ fn a_gate_stops_a_file_and_a_follower_hears_of_each() {
     let place = Place::new();
     let store = place.store();
     let heard = Arc::new(Mutex::new(Vec::new()));
-    let hooks = Hooks { gates: vec![Box::new(NoMono)], followers: vec![Box::new(Listener(heard.clone()))] };
+    let hooks = Hooks { guard: None, gates: vec![Box::new(NoMono)], followers: vec![Box::new(Listener(heard.clone()))] };
     place.import_with(&store, &place.put("one.wav", &plain(1)), &hooks).unwrap();
     place.import_with(&store, &place.put("two.wav", &riff(&[format(2), chunk(b"data", &audio(1, 300))])), &hooks).unwrap();
     place.import_with(&store, &place.card().join("two.wav"), &hooks).unwrap();

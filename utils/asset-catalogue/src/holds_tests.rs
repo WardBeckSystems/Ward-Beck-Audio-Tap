@@ -8,7 +8,7 @@ pub(crate) fn declared(why: &str) -> Declaration {
     Declaration { by: "A. Person".into(), why: why.into() }
 }
 
-/// Gives the UUID of a test asset.
+/// Gives the UUID (Universally Unique Identifier) of a test asset.
 fn numbered(number: usize) -> String {
     format!("019b7212-0000-7000-8000-0000000001{number:02}")
 }

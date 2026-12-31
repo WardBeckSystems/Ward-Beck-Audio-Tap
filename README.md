@@ -16,6 +16,7 @@ It allows Linux users to route desktop audio, YouTube, Spotify, DAWs, and media 
 
 | Date | Feature | Where |
 |---|---|---|
+| 2026-12-31 | **States and legal holds** of recordings: nothing under a hold is deleted, moved or replaced by the Tap. Old proxies expire, with a dry run. | [HTTP API](docs/HTTP-API.md#states-and-legal-holds) |
 | 2026-12-30 | **Proxies of recordings**: peak files, a waveform picture and a small Opus file to listen to. | [HTTP API](docs/HTTP-API.md#proxies-of-recordings-apiproxies) |
 | 2026-12-24 | **Domain shapes** LAB TEST BENCH, CAPTIONING, SYNCHRONIZATION and CLOCKS. | [docs/PLUGIN-CONTRACT.md](docs/PLUGIN-CONTRACT.md) |
 | 2026-12-24 | **D4N** (the A566 automatic mixer) writes eight gain pilot tones, `wbs-a566-pilot1` … `8`. | `modules/A566.WBSps.ca` |

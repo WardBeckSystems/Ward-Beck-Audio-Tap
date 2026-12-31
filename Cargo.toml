@@ -141,6 +141,8 @@ wbs-asset-catalogue = { path = "utils/asset-catalogue" }
 # what happened to each recording, in a hash-chained record, and the scrubber that finds changed audio
 # (WBSps.ca-Site-building-tools#154)
 wbs-asset-ledger = { path = "utils/asset-ledger" }
+# the question before a file is deleted, moved or replaced: is it under a legal hold? (WBSps.ca-Site-building-tools#153)
+wbs-hold-gate = { path = "utils/hold-gate" }
 wbs-plugin-build = { path = "SUB MODULE - core/utils/plugin-build" }
 # the golden-file tests of the engines (dev-dependency only)
 wbs-golden = { path = "SUB MODULE - core/utils/golden" }

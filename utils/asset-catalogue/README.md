@@ -38,6 +38,20 @@ lineage graph (`src/lineage.rs`):
   it, copies in other formats, and the whole that it is a part of. A walk goes to each asset once, so it ends in a loop
   too, and to 200000 assets at most. `apps/catalogue` joins it with the quarantine of IMPORT and the last check of the ledger.
 
+## States and legal holds
+
+[HTTP-API.md](../../docs/HTTP-API.md#states-and-legal-holds) has the rules. Here is how they are kept:
+
+- **Two data types**, `lifecycle` and `holds`, whose values are the history: who is the source of the entry, when is its time, why
+  is in the value. They are not in EBUCore, go into no document, and come from none. The database refuses to delete or change
+  them (triggers), and `check_beside` checks each change, so that no other way of adding a value goes around the rules.
+- **The question before a deletion** is `Store::why_held` (`src/holds.rs`). Another part of the Tap asks it with the crate
+  [`wbs-hold-gate`](../hold-gate/src/lib.rs), which takes no answer as a no. Its test `every_path.rs` lists every source file that
+  deletes or renames, and fails when there is a new one.
+- **The write-back** asks in the transaction of the rename: no hold can come between. For another process a hold that is
+  placed in the moment between the answer and the deletion comes too late.
+- **Virtual clips are not followed**: the catalogue does not have them. Place the hold on the recordings that they point into.
+
 ## Positions and people
 
 - **A position** (`src/timeline.rs`) is a number of samples from the start of the asset, with its sample rate, and, when it
@@ -79,6 +93,8 @@ file above 4 gigabytes, a file whose audio has changed, and a file with an `axml
 | `src/store.rs`, `search.rs` | The assets, the edits, the search |
 | `src/timeline.rs` | What some types share: a position on the timeline |
 | `src/lineage.rs` | The relations read from both ends, the ancestors and the descendants |
+| `src/lifecycle.rs`, `src/holds.rs` | The states, the purge list, the legal holds and what they cover |
+| `src/held_files.rs` | Are the files of the held assets still there |
 | `src/affected.rs` | Everything that has the audio of a bad source in it |
 | `src/ebucore.rs`, `xml.rs` | The EBUCore document |
 | `src/exchange.rs` | What the document has beside the data types: its provider and the checksum of the audio |

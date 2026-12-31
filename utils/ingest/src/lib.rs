@@ -46,7 +46,7 @@ pub use bext::Bext;
 pub use copy::{Control, Failure};
 pub use folders::Allowed;
 pub use headers::{Audio, ChunkPlace, Container, Finding, FindingKind, Format, Headers, NamedText};
-pub use hooks::{Follower, Gate, Hooks};
+pub use hooks::{Follower, Gate, Guard, Hooks};
 pub use index::Found;
 pub use ixml::{Ixml, Track};
 pub use markers::{Cue, Sampler, SamplerLoop};
