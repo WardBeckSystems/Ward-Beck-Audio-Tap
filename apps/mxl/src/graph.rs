@@ -238,10 +238,27 @@ pub(crate) fn idle_by_inputs(nodes: &mut [Value], edges: &[Value]) {
     }
 }
 
-/// Tells if the generator that writes `flow` is off (a Bit Spitter, the batch or the arpeggio that is stopped).
+/// Gives the index of the POD-33 reference tone that writes `flow` (0 to 3), or None for another flow.
+/// Why: `generator_off` asks the tone's own switch.
+fn reference_tone_index(flow: &str) -> Option<usize> {
+    match flow {
+        "wbs-flow-ref-tone" => Some(0),
+        "wbs-flow-ref-tone-2" => Some(1),
+        "wbs-flow-ref-tone-3" => Some(2),
+        "wbs-flow-ref-tone-4" => Some(3),
+        _ => None,
+    }
+}
+
+/// Tells if the generator that writes `flow` is off (a POD-33 tone, a Bit Spitter, the batch or the arpeggio that is
+/// stopped).
 ///
-/// Why: a stopped generator writes nothing by design. The map marks its flow idle, not stalled.
+/// Why: a stopped generator writes nothing by design. The map marks its flow idle, not stalled, and the flow does
+/// not carry tone (XTM (Ward-Beck XTM console) issue 403).
 fn generator_off(flow: &str) -> bool {
+    if let Some(tone_index) = reference_tone_index(flow) {
+        return !crate::reftones::is_on(tone_index);
+    }
     crate::spitters::devices().into_iter().chain(crate::batch::devices()).chain([crate::arpeggio::device()]).chain(crate::shepard::devices()).any(|device| !device.on && device.writes.iter().any(|written| written == flow))
         || (flow == crate::ot157::FLOW_ID && !crate::ot157::is_on())
 }
@@ -260,7 +277,8 @@ pub(crate) fn hop(flow: &str) -> Option<Hop> {
 fn hop_of(media_engine: &crate::MxlEngine, flow: &str) -> Option<Hop> {
     let generated = |name: &str, what: String| {
         let generated_hop = Hop::new().origin(format!("generator: {name}")).step(format!("Generated on the MXL clock (PTP / TAI): {what}"));
-        Some(if generator_off(flow) { generated_hop.idle() } else { generated_hop })
+        // A test generator that runs carries tone: TONE OFF closes the console channels that it reaches.
+        Some(if generator_off(flow) { generated_hop.idle() } else { generated_hop.carries("tone") })
     };
     match flow {
         "wbs-flow-master-stereo" => {
@@ -344,6 +362,21 @@ mod tests {
         let island_report = islands(&nodes, &edges);
         assert_eq!(island_report["islands"], 0, "{island_report}");
         assert!(edges.contains(&json!({"from": "origin:generator: POD-33 REF 3", "to": "wbs-flow-ref-tone-3"})));
+    }
+
+    /// Only a generator that runs carries tone (XTM issue 403): a stopped POD-33 tone is idle and has no mark.
+    #[test]
+    fn only_running_generators_carry_tone() {
+        let running = hop("wbs-flow-ref-tone-3").unwrap();
+        assert_eq!(running.carries, ["tone"]);
+        assert!(!running.idle);
+        assert_eq!(hop("wbs-flow-8ch-id").unwrap().carries, ["tone"]);
+        crate::reftones::set(3, None);
+        let stopped = hop("wbs-flow-ref-tone-4").unwrap();
+        crate::reftones::set(3, Some(json!({})));
+        assert!(stopped.carries.is_empty(), "a stopped tone has no mark");
+        assert!(stopped.idle, "a stopped tone is idle, not stalled");
+        assert!(hop("wbs-flow-master-stereo").unwrap().carries.is_empty(), "the edge bridge is no tone");
     }
 
     /// The islands come grouped by their id less its number, the biggest group first; an idle flow is not one.

@@ -95,6 +95,35 @@ Files beside the log: `shows.json` (the list; a part of the console file) and `s
 part of the console file). Both survive a restart. After a console file is loaded, a show with the same id keeps its
 state, and any other show is `off_air`.
 
+### Line-up tone `/api/faders/tone`
+
+The Faders engine finds line-up tone on the console and one key takes it off (XTM #403; the Faders README has the
+rules).
+
+| Path | Method | What |
+|---|---|---|
+| `/api/faders/tone` | GET | `{on_console, channels: [n], groups: [n], left: [text], looked}`: what TONE OFF would close now, the INTERCOM talks with tone that it leaves, and whether the first look is done |
+| `/api/faders` | POST | `{"tone_off": true}`: closes each channel (CH ON off) and each sub-group input that carries tone. Ask `/api/faders/tone` before the press for the list |
+
+`GET /api/graph` gives `"carries": ["tone"]` on the hop of a test generator that runs. Parameters: `faders/<n>/tone`,
+`faders/group/<n>/tone`, `faders/tone` (read only) and the action `faders/tone_off`.
+
+### Receipts of the tallies `/api/is07/receipts`
+
+The book of who took each tally (XTM #451; the NMOS-IS-07 README has the rules, [TALLY-LAMPS.md](TALLY-LAMPS.md) has
+the lamps).
+
+| Path | Method | What |
+|---|---|---|
+| `/api/is07/receipts[?path=<tally>]` | GET | `{wait_seconds, faults: [{receiver, label, count, path, since, lost}], tallies: [{path, value, at, state, receivers}]}`. `state` is `none`, `cannot`, `waiting`, `received` or `not_received` |
+| `/api/is07/receipts` | POST | `{"owner", "receivers": [{"name", "label", "can", "paths"}]}`: the receivers of one owner, the whole list |
+| `/api/is07/receipts` | POST | `{"receipt": {"path", "receiver", "value", "proof"}}` or `{"receipts": [...]}`: what a receiver confirms. `proof` is `sent`, `taken` or `shown` |
+| `/api/is07/receipts` | POST | `{"remove": "<receiver>"}`; `{"wait_seconds": 1 … 30}` |
+
+Each tally with a receiver that can confirm has the tally `<path>/received`. A missing receipt goes to
+`POST /api/health/report` as `{"source": "receipts", "holds_seconds": 10, "faults": [{key, level, condition, function,
+where, what, view}]}`; a Tap without that route ignores it.
+
 ### Node clocks, slips and drift `/api/aoip/clock`
 
 `GET` lists this node and each NMOS node that the Tap found, each with its PTP (Precision Time Protocol) lock state,
@@ -916,6 +945,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 | `/api/inputs` | GET | The inputs of every module: `{plugin: {input: {source, state, level_db}}}`. `state` is `null` (nothing connected), `connected`, `silent` or `active`. Each input is also three read-only parameters, `inputs/<plugin>/<input>/source`, `/state` and `/level_db`, which every control protocol serves first in the module's tree and the MIDI 2.0 profile lists first. A device lists an input place also while nothing is connected when its `extra` says `"input_places": <count>`. The IS-12 handle of such a parameter is made from its path, so it is the same in every process layout. `python3 host/tests/protocol-trees.py --tap <URL>` compares the tree of each protocol with the registry, name for name. |
 | `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. A parameter that `GET /api/params` gives with `"without_undo": true` (a listen key: SOLO, PFL, AFL, SOLO CLEAR, the mode of SOLO) is never in it. |
 | `/api/params/undo` | POST | `{"rev": n}`, `{"n": 1}` or `{"redo": true}`. Add `"arm": true` for an on-air parameter. |
+| `/api/two-presses` | GET | The table of what takes two presses while a show is ON AIR: `{"window_milliseconds": 3000, "rows": [{"row", "label", "state_of": "console" or "show"}]}`. A parameter of a row has `"two_presses": "<row>"` in `GET /api/params`. The table is for pages: the Tap acts on one message, also for a marked parameter. |
 | `/api/plugins` | GET | Plugins, routes, devices. `?plugin=name`. |
 | `/api/status` | GET | State and meters. `?fields=a,b` gives only those keys. |
 | `/api/version` | GET | Versions of the Tap and the site. |

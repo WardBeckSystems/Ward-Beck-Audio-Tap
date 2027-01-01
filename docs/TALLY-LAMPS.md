@@ -63,8 +63,8 @@ and password can be set. There is no TLS (Transport Layer Security): keep the br
 | Topic | From | Payload |
 |---|---|---|
 | `<prefix>/tap` | Tap | `online`; `offline` as the last will, and when MQTT is turned off |
-| `<prefix>/<n>/state` | Tap | `{"state": "programme", "left": "#ff0000", "right": "#ff0000", "brightness": 100, "identify": false, "fail_safe": "off"}`; empty when the lamp is taken away |
-| `<prefix>/<n>/health` | lamp | `{"battery_volts": 3.9, "signal_decibel_milliwatts": -70, "firmware": "1.0", "address": "aa:bb:cc:dd:ee:ff"}` (each part optional), not retained |
+| `<prefix>/<n>/state` | Tap | `{"state": "programme", "left": "#ff0000", "right": "#ff0000", "brightness": 100, "identify": false, "fail_safe": "off", "changed_at": "1798700037:200000000"}`; empty when the lamp is taken away |
+| `<prefix>/<n>/health` | lamp | `{"battery_volts": 3.9, "signal_decibel_milliwatts": -70, "firmware": "1.0", "address": "aa:bb:cc:dd:ee:ff", "shown": "programme", "shown_changed_at": "1798700037:200000000"}` (each part optional), not retained |
 
 **Fail-safe.** A lamp subscribes to both topics. While `<prefix>/tap` is `offline`, or when it has lost the broker, it
 shows the `fail_safe` state of its last state message: `off` or `programme`. The camera lamps share one setting
@@ -76,3 +76,28 @@ A lamp should report at least every 10 seconds, also when nothing changed. After
 battery under 3.4 volts is low. Both limits can be set. Each is an IS-07 tally: `tally/device/<n>/stale`,
 `tally/device/<n>/low_battery`, and `tally/device/<n>/state`. A lamp or gateway without MQTT posts the same report to
 the Tap: `POST /api/tally/lamps {"health": n, "battery_volts": 3.9}`.
+
+## Receipts
+
+A lamp can prove that it took a change: it says what it shows. The Tap then knows "shown", not only "sent".
+
+- The state message has `"changed_at"`: the time of the last change of the light, as text. It changes only when the
+  light changes.
+- The lamp answers at once in its health message: `"shown": "programme"` (the state that it shows now) and
+  `"shown_changed_at"` with the same text as `changed_at`. A lamp or gateway without MQTT posts the same:
+  `POST /api/tally/lamps {"health": n, "shown": "programme", "shown_changed_at": "…"}`.
+- Without `shown_changed_at`, only a report that comes after the change counts.
+- The first `shown` of a lamp makes it a lamp that confirms (`"confirms": true`, saved). Set it by hand for a lamp
+  that is dead from the start: `POST /api/tally/lamps {"lamp": n, "confirms": true}`. A lamp that does not confirm is
+  only "sent": it is never shown as received, and it holds nothing back.
+- Lamp `n` is the receiver `lamp-<n>`. It follows `tally/lamp/<lamp>/colour`, or `tsl/<screen>/<index>/left` and
+  `right`, or `venue/<name>/state`. For each of these tallies the IS-07 node serves two more tallies:
+  `<tally>/received/lamp-<n>` (this lamp took the last change) and `<tally>/received` (every lamp and screen that can
+  answer took it).
+- A lamp that does not answer within the wait (1 second; `POST /api/is07/receipts {"wait_seconds": 2}` sets 1 to 30)
+  is NOT RECEIVED. A lamp whose reports stopped (stale) is NOT RECEIVED at once. One dead lamp is one line in the
+  status list.
+- `GET /api/tally/lamps` gives for each lamp `"confirms"`, `"shown"` and `"receipt"`: `sent`, `waiting`, `shown` or
+  `not_received`. The same word is the tally `tally/device/<n>/receipt`.
+- `GET /api/is07/receipts` lists every followed tally with its receivers. `POST /api/is07/receipts
+  {"remove": "lamp-2"}` takes a receiver out of the list.

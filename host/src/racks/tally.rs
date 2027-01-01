@@ -59,11 +59,17 @@ fn values_under(prefix: &str) -> HashMap<String, Value> {
     remote_call("values_under", json!([prefix])).as_object().map(|values| values.clone().into_iter().collect()).unwrap_or_default()
 }
 
+/// `receipts::call` in the store's process: every call of the receipts of the tallies (XTM (Ward-Beck XTM console)
+/// issue 451). Why: wbs_tally::Remote; the book of the receipts is with the store.
+fn receipts(method: &str, arguments: &Value) -> Value {
+    remote_call("receipts", json!([method, arguments]))
+}
+
 /// Gives the remote calls to wbs_tally in each process that does not hold the store. Why: child.rs calls it before
 /// the plug-in.
 pub fn install(rack: &str) {
     if rack != super::plan::TALLY {
-        wbs_tally::provide_remote(wbs_tally::Remote { set, value, all, values_under });
+        wbs_tally::provide_remote(wbs_tally::Remote { set, value, all, values_under, receipts });
     }
 }
 
@@ -82,6 +88,7 @@ pub fn dispatch(method: &str, arguments: &Value) -> Value {
         "value" => wbs_tally::value(&text(0)).unwrap_or(Value::Null),
         "values_under" => Value::Object(wbs_tally::values_under(&text(0)).into_iter().collect()),
         "all" => Value::Array(wbs_tally::all().iter().map(wbs_tally::to_json).collect()),
+        "receipts" => wbs_tally::receipts::call(&text(0), &arguments[1]),
         _ => Value::Null,
     }
 }

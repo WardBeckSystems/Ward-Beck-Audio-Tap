@@ -79,6 +79,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("modules/SUB MODULE - NDI.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - NMOS-BCP-008.WBSps.ca/rust/src/dead.rs", NoRecording, "live signals in shared memory (MXL (Media eXchange Layer) flows and rings)"),
     ("modules/SUB MODULE - NMOS-IS-04.WBSps.ca/rust/src/toolkit.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("modules/SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/receipt_route.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/published.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - SNMP.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("modules/SUB MODULE - Stream-Deck.WBSps.ca/rust/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
