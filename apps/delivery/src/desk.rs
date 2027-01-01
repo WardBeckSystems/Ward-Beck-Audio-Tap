@@ -247,7 +247,11 @@ impl Desk {
         if let Ok(Delivered { manifest, .. }) = &result {
             note_delivery(manifest.uuid, manifest.files.iter().flat_map(|file| file.sources.iter().map(|source| source.uuid)).collect());
         }
-        let (state, value) = outcome_of(result);
+        let (state, mut value) = outcome_of(result);
+        // The review notes that lie in each file of a made package, as counts (review_notes.rs).
+        if state == "delivered" {
+            value["review_notes"] = crate::review_notes::of_delivery(&request, &crate::review_notes::in_catalogue);
+        }
         // No title: it can have a name in it.
         wbs_log::information("delivery", &format!("job {number}: {state} {}", value["uuid"].as_str().unwrap_or_default()));
         if let Some(job) = lock(&self.queue).jobs.iter_mut().find(|job| job.number == number) {

@@ -176,7 +176,10 @@ whose files are gone *(run of 2026-12-31)*.
 
 - Reading is open to everybody who may use the Tap. A privileged action needs the token on this computer.
 - **The face** asks only through `tapBase()`, reads only while it shows, and sends a POST only on a click. It asks for the
-  token at each privileged action and forgets it. It never holds the only copy of anything.
+  token at each privileged action and forgets it. It never holds the only copy of anything. It is `Asset-Catalogue/` in
+  the XTM (RECORDING, ASSETS): find, one asset, audition with MATCH and A/B, review notes, unregistered files, and the
+  state of the import, the ledger, the tiers and the legal hold. Its README says which routes have no view yet
+  *(run of 2026-12-31)*.
 
 ## 9. Order of building
 
