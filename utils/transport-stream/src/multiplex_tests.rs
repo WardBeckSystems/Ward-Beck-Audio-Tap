@@ -131,3 +131,17 @@ fn refuses_a_wrong_setup() {
     wrong(|setup| setup.programs[0].streams[0].language = Some("english".into()));
     wrong(|setup| setup.bits_per_second = 100_000);
 }
+
+/// Pictures that wait on a video stream have a limit in bytes, not only in number: the ninth picture of 8 mebibytes is
+/// refused, and a small one too while the eight wait.
+#[test]
+fn waiting_pictures_have_a_limit_in_bytes() {
+    let mut multiplexer = Multiplexer::new(&setup()).unwrap();
+    multiplexer.add_video(1, 0x110, 0x1b).unwrap();
+    let picture = vec![0u8; 8 * 1024 * 1024 - 64];
+    for number in 0..8u64 {
+        assert_eq!(multiplexer.push_video(0x110, 90_000 + number * 3600, 90_000 + number * 3600, &picture), Ok(()), "picture {number}");
+    }
+    assert_eq!(multiplexer.push_video(0x110, 200_000, 200_000, &picture), Err(PushError::Full));
+    assert_eq!(multiplexer.push_video(0x110, 200_000, 200_000, &[0u8; 1024]), Err(PushError::Full));
+}

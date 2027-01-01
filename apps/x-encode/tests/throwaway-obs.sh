@@ -2,7 +2,7 @@
 # Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 #
 # throwaway-obs.sh: a throwaway OBS (Open Broadcaster Software) Studio for the ignored tests of this crate
-# (tests::real_obs and tests::real_record::the_key_records_sound_and_picture_together).
+# (tests::real_obs) and of the host (host/tests/av_record_real.rs, the_key_records_sound_and_picture_together).
 #
 # It has a home folder, settings, a display and an obs-websocket port of its own. It reads and writes nothing of the
 # OBS of the user: the environment is emptied, and the home and the configuration folder are in the folder given.

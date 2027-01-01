@@ -37,6 +37,9 @@ const SEND_AHEAD: u64 = TICKS_PER_SECOND * 6 / 100;
 const VIDEO_SEND_AHEAD: u64 = TICKS_PER_SECOND * 7 / 10;
 /// The most units that wait on one stream.
 const MOST_WAITING_UNITS: usize = 512;
+/// The most bytes of pictures that wait on one video stream (64 mebibytes). Why: a picture has no limit of its own,
+/// and 512 large ones from an encoder that is faster than the output rate would hold very much memory.
+const MOST_WAITING_VIDEO_BYTES: usize = 64 * 1024 * 1024;
 /// The longest section of a programme table that the standard allows, in bytes.
 const LONGEST_SECTION: usize = 1024;
 
@@ -266,7 +269,8 @@ impl Multiplexer {
         if data.is_empty() {
             return Err(PushError::BadLength);
         }
-        if stream.queue.len() >= MOST_WAITING_UNITS {
+        let waiting_bytes: usize = stream.queue.iter().map(|waiting| waiting.bytes.len()).sum();
+        if stream.queue.len() >= MOST_WAITING_UNITS || waiting_bytes.saturating_add(data.len()) > MOST_WAITING_VIDEO_BYTES {
             return Err(PushError::Full);
         }
         // Stream identifier 0xe0: video stream 0. A length of 0: up to the next start, as video may.

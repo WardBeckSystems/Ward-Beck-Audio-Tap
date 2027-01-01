@@ -38,7 +38,7 @@ pub fn mix_into(inputs: &[Vec<Vec<f32>>], width: usize, frame_count: usize, mixe
     }
 }
 
-/// Gives the factor of a gain in decibels. Why: 0 dB (decibels) is exactly 1, so a destination at 0 dB is untouched.
+/// Gives the factor of a gain in decibels. Why: 0 decibels is exactly 1, so a destination at 0 decibels is untouched.
 pub fn factor_of(decibels: f64) -> f64 {
     10f64.powf(decibels / 20.0)
 }

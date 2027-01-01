@@ -761,7 +761,8 @@ in which the writer of the input counted a gap is refused at its end.
 | `{"do": "action", "module": "<name>", "action": "<id>", "options": {…}}` | Does one action. |
 
 Each reply has `number`, `error`, `imported`, `library` and `instances`. Passwords do not come back. The Tap does not
-log these requests. A request can take 120 s. This route downloads and runs plugin code.
+log these requests. A request can take 120 s. While one is being done, each other request gets `503` with the
+error `BUSY: THE PLUGIN MANAGER DOES ANOTHER REQUEST` at once: ask again later. This route downloads and runs plugin code.
 
 A plugin runs in its own Node process. It reads only its own folder, writes no file and starts no program. Its
 network is open, but for one place: it cannot connect to the Audio Tap that runs it (the Tap port and the panel

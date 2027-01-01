@@ -91,8 +91,11 @@ impl services::Aes67 for Aes67 {
         crate::groups().iter().map(|group| group.to_string()).collect()
     }
     /// Serves a control body. Why: other plugins switch their transmitters (for example the LTC (Linear Timecode) generators).
+    /// The answer is the short status: no SDP (Session Description Protocol) description and no signal path. Why: no plugin reads them here, and to make them
+    /// for every transmitter at each switch of a generator kept the table of the transmitters busy
+    /// (WardBeckSystems/WBSps.ca-Site-building-tools#64).
     fn control(&self, body: &serde_json::Map<String, serde_json::Value>) -> Result<serde_json::Value, String> {
-        crate::control(body)
+        crate::control_pick(body, &crate::control::Pick::short())
     }
 }
 

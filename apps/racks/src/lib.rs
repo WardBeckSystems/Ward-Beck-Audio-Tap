@@ -38,7 +38,8 @@
 //! - GET  /api/racks: each rack module (source, channels, settings, meters, input and output peaks).
 //! - GET  /api/racks/flows: the flows that a module can take (all MXL domains).
 //! - GET  /api/racks/<id>?on=true&<setting>=<v>…: the same as a POST, by URL (Uniform Resource Locator) (the SDP's a=x-wbs-control). It sets
-//!   what the query names and gives the module.
+//!   what the query names and gives the module. With no settings it only reads: it gives a module that is made (404
+//!   for one that is not) and makes none.
 //! - GET and POST /api/racks/gang: the GANGED DELAY's controller (gang.rs).
 //! - POST /api/racks {id, source: "<flow id>"|""}: receive a flow. Empty: stop, and the output flow goes away.
 //! - POST /api/racks {id, on: true|false}: switch the module IN or OUT (OUT: the flow passes with no change).
@@ -308,6 +309,18 @@ fn valid_id(id: &str) -> bool {
     MODULES.iter().any(|known| known.id == model) && copy_ok && console_ok && parts.next().is_none()
 }
 
+/// The most rack modules of one Tap. Why: each new id makes a module that stays until the Tap stops, so a caller must not
+/// be able to make them without end (WardBeckSystems/WBSps.ca-Site-building-tools#41). 64 consoles with the 228 inserts
+/// of a full console each are 14 592; nothing near that is in use.
+pub(crate) const MOST_MODULES: usize = 16_384;
+
+/// Gives the module `id` as GET /api/racks shows it, or None when it is not made. It makes nothing.
+///
+/// Why: a GET of a module address with no settings only reads (plugin.rs `by_url`).
+pub fn read(id: &str) -> Option<Value> {
+    existing(id).map(|module| json_of(id, &module))
+}
+
 /// Gives the module `id`, and makes it the first time. An invalid id gives an error.
 ///
 /// Why: a POST or racks.json can name a module that is not made yet.
@@ -318,6 +331,9 @@ fn module(id: &str) -> Result<Shared, String> {
     let mut locked = lock(state());
     if let Some(existing) = locked.get(id) {
         return Ok(existing.clone());
+    }
+    if locked.len() >= MOST_MODULES {
+        return Err(format!("no room for {id}: {MOST_MODULES} rack modules are made"));
     }
     let new = Module::new(id).ok_or("no such model")?;
     let settings = new.insert.dsp.settings();

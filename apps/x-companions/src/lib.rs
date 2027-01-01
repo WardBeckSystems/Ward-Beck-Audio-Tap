@@ -102,9 +102,20 @@ fn start() -> Result<Manager, String> {
     Ok(Manager { child, input, replies, number: 0 })
 }
 
-/// Does one request of the page and gives the manager's reply.
+/// The words of the refusal while another request is being done (503 on the route, plugin.rs).
+pub const BUSY: &str = "BUSY: THE PLUGIN MANAGER DOES ANOTHER REQUEST";
+
+/// Does one request of the page and gives the manager's reply. While another request is being done it gives `BUSY` at
+/// once.
+///
+/// Why not wait: the manager does one request at a time, and an import can take `LONGEST_REQUEST`; each page that
+/// polled then held a request thread of the Tap for that long (WardBeckSystems/WBSps.ca-Site-building-tools#41).
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
-    let mut slot = MANAGER_PROCESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut slot = match MANAGER_PROCESS.try_lock() {
+        Ok(slot) => slot,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return Err(BUSY.to_string()),
+    };
     if slot.as_mut().is_none_or(|manager| !matches!(manager.child.try_wait(), Ok(None))) {
         match start() {
             Ok(manager) => *slot = Some(manager),
@@ -139,5 +150,18 @@ mod tests {
         assert_eq!(ports[1..], [7881, 7882, 7883, 7884, 7885, 7886, 7887, 7888, 7891, 7892, 7893, 7894, 7895, 7896, 7897, 7898]);
         assert_eq!(refused_ports_text().split(',').count(), 17);
         assert!(GUARD.contains(REFUSED_PORTS) && MANAGER.contains(REFUSED_PORTS) && MANAGER.contains("guard.mjs"));
+    }
+
+    /// A second request does not wait for the first: it is told that the manager is busy, at once.
+    #[test]
+    fn a_second_request_is_told_busy() {
+        let first = MANAGER_PROCESS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let start = Instant::now();
+        let second = post(&Map::new());
+        assert_eq!(second, Err(BUSY.to_string()));
+        assert!(start.elapsed() < Duration::from_secs(5), "it waited {:?}", start.elapsed());
+        let route = wbs_plugin::Plugin::post(&plugin::CompanionsPlugin, "/api/companions", "{}");
+        assert!(matches!(route, Some(Ok(wbs_plugin::Reply::Json(503, _)))), "the route answers 503");
+        drop(first);
     }
 }

@@ -737,6 +737,9 @@ mod tests {
 }
 
 #[cfg(test)]
+mod lock_order_tests;
+
+#[cfg(test)]
 mod information_tests {
     use super::*;
     use crate::information::parse_mpris;
