@@ -61,6 +61,30 @@ struct Flowing {
 /// Why a named source is silent when its input is narrower than its first channel. A fixed text: the pass must not allocate.
 pub(crate) const TOO_FEW_CHANNELS: &str = "the input has too few channels for the first channel of this source";
 
+/// Writes why a named source is silent when its narrowest open input (`narrowest`) does not reach its first channel.
+/// An error that is there already stays. Why: the pass says it one time, and allocates nothing.
+fn note_too_few_channels(output: &Output, error: &mut String, narrowest: Option<usize>) {
+    let too_few = narrowest.is_some_and(|channels| channels <= output.first_channel);
+    if output.first_channel > 0 && error.is_empty() && too_few {
+        error.push_str(TOO_FEW_CHANNELS);
+    }
+}
+
+/// Makes a block start at the channel `first_channel` of its input (microphone 5 of an eight-channel box). The channels
+/// before it go to the end, silent. Why: a named source starts at a chosen channel; the Vecs change places, so nothing
+/// is allocated.
+fn start_at_first_channel(block: &mut [Vec<f32>], first_channel: usize) {
+    if first_channel == 0 {
+        return;
+    }
+    let shift = first_channel.min(block.len());
+    block.rotate_left(shift);
+    let kept_channels = block.len() - shift;
+    for channel in block.iter_mut().skip(kept_channels) {
+        channel.fill(0.0);
+    }
+}
+
 /// One open input of the router: its reader, and what its head did lately.
 /// Why: the head is read once per pass for all the destinations that take the input.
 struct Open {
@@ -314,9 +338,7 @@ impl Worker {
             }
             let open_inputs = || output.inputs.iter().filter_map(|flow_id| readers.get(flow_id));
             // A named source whose input is narrower than its first channel is silent, and says why.
-            if output.first_channel > 0 && flowing.error.is_empty() && open_inputs().any(|open| open.reader.channels() <= output.first_channel) {
-                flowing.error.push_str(TOO_FEW_CHANNELS);
-            }
+            note_too_few_channels(output, &mut flowing.error, open_inputs().map(|open| open.reader.channels()).min());
             // The discovery has not answered yet for a routed input: it is not open and not told as missing. Until then
             // the destination keeps its flow and its width. Why: a change of input would close an insert return, or make
             // an output narrow, and then make the flow again a few passes later.
@@ -332,12 +354,10 @@ impl Worker {
             // An insert return with no open input has no flow, so the insert passes dry. No flow is made while the
             // discovery has not answered for each input: the width is not known yet.
             // A declared source has its flow always, silent while it waits; a source that is not declared has none.
-            let without_flow = if named_source {
-                output.fixed_width == 0
-            } else if waiting {
-                flowing.flow.is_none()
-            } else {
-                is_return(index + 1) && open_inputs().next().is_none()
+            let without_flow = match (named_source, waiting) {
+                (true, _) => output.fixed_width == 0,
+                (false, true) => flowing.flow.is_none(),
+                (false, false) => is_return(index + 1) && open_inputs().next().is_none(),
             };
             if without_flow {
                 if let Some(flow) = flowing.flow.take() {
@@ -372,17 +392,7 @@ impl Worker {
                     flowing.blocks.push(Vec::new());
                 }
                 open.reader.read_into((flowing.next % open.reader.ring_length().max(1) as u64) as usize, frame_count, &mut flowing.blocks[block_count]);
-                if output.first_channel > 0 {
-                    // A named source starts at a chosen channel of its input (microphone 5 of an eight-channel box).
-                    // The channels before it go to the end, silent: the Vecs change places, nothing is allocated.
-                    let block = &mut flowing.blocks[block_count];
-                    let shift = output.first_channel.min(block.len());
-                    block.rotate_left(shift);
-                    let kept_channels = block.len() - shift;
-                    for channel in block.iter_mut().skip(kept_channels) {
-                        channel.fill(0.0);
-                    }
-                }
+                start_at_first_channel(&mut flowing.blocks[block_count], output.first_channel);
                 for channel in flowing.blocks[block_count].iter_mut() {
                     let length = channel.len();
                     channel[..heard_range.start.min(length)].fill(0.0);
