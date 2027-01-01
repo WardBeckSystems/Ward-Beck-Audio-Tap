@@ -7,10 +7,13 @@
 //! accepted it.
 //!
 //! This crate opens no file and plays nothing. The recording is named by its UUID (Universally Unique Identifier).
+//! `parts.rs` gives the markers as the asset catalogue keeps them.
 
+mod parts;
 mod record;
 mod written;
 
+pub use parts::{is_cue_marker, PART_NAMESPACE, PART_TYPE};
 pub use record::{CueMarkers, Marker, Markers, Setter, SetterKind};
 pub use written::Refusal;
 

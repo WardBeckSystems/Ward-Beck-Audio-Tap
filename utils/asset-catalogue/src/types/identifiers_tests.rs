@@ -98,3 +98,26 @@ fn a_person_as_attributor_is_told_and_not_kept() {
     assert_eq!(imported.not_read.len(), 2, "{imported:?}");
     assert!(imported.not_read[0].contains("attributor") && imported.not_read[1].contains("needs its scheme"));
 }
+
+/// A house number finds its assets only when all of it is the same (WardBeckSystems/WBSps.ca-Site-building-tools#166).
+#[test]
+fn an_identifier_finds_its_assets_only_when_all_of_it_is_the_same() {
+    let folder = Folder::new("identifiers-exact");
+    let store = folder.store();
+    let house = |value: &str| json!({"value": value, "scheme": {"label": "House number"}});
+    for (asset, values) in [(TAKE, vec![house("001234"), json!({"value": "77", "scheme": {"label": "ISRC"}})]), (EXPORT, vec![house("1234"), house("0012345"), house("77")])] {
+        store.register_asset(asset).unwrap();
+        for value in values {
+            store.add(asset, "identifiers", &value, &operator()).unwrap();
+        }
+    }
+    let assets = |value: &str, scheme: Option<&str>| store.assets_with_identifier(value, scheme).unwrap();
+    assert_eq!(assets("001234", None), [TAKE], "not the number without its zeros, and not a longer one");
+    assert_eq!(assets("1234", Some("house NUMBER")), [EXPORT]);
+    assert_eq!(assets("00123", None), Vec::<String>::new(), "the start of a number is not the number");
+    let mut both = vec![TAKE.to_string(), EXPORT.to_string()];
+    both.sort();
+    assert_eq!(assets("77", None), both, "two assets have it: the caller sees both");
+    assert_eq!(assets("77", Some("house number")), [EXPORT]);
+    assert!(store.assets_with_identifier("", None).is_err());
+}

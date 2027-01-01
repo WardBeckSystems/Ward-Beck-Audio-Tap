@@ -17,6 +17,7 @@ fn status() -> Reply {
     let mut status = json!(bank().status());
     for (number, player) in status["players"].as_array_mut().into_iter().flatten().enumerate() {
         player["flow"] = json!(format!("{FLOW}{}", number + 1));
+        player["loudness_warning"] = json!(crate::loudness::warning(player["match"]["loudness"].as_f64()));
     }
     status["compare_flow"] = json!(COMPARE_FLOW);
     json_reply(&status)

@@ -3,7 +3,8 @@
 
 [Issue 114](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap/issues/114). The owner's answer (2026-12-26): "yes there
 should be discovery per active port". It also says that the interpretation is to be written on the issue before building.
-That was not done: the interpretation is this page, written together with the code. **The owner has not approved it yet.**
+That was not done: the interpretation is this page, written together with the code. It was taken as built on
+2026-12-31 (WardBeckSystems/WBSps.ca-Site-building-tools#132), in a run without the owner: **the owner can still change it.**
 
 ## What "discoverable" means here
 
@@ -12,8 +13,9 @@ A caller of the Tap can ask which ports exist and which of them are open now, wi
 - **The one declaration** stays the port table, `core/linux/tap-ports.tsv`. The firewall rules, the binds and the manual
   already come from it.
 - **The question** is `GET /api/ports`. It changes no setting. It answers on the port of the API (Application
-  Programming Interface), 8467, to the callers that can already read it. Like the other `/api/` questions it counts as a
-  want (`wbs_common::demand`): it wakes an idle Tap, and a caller that asks again and again keeps it awake.
+  Programming Interface), 8467, to the callers that can already read it. Unlike the other `/api/` questions it is no
+  want (`wbs_common::demand`): it does not wake an idle Tap, and a caller that asks again and again does not keep it
+  awake. An idle Tap answers with the sockets that are open while it is idle.
 - **Active** means that a process of the Tap holds a socket for that row at the time of the question: a TCP
   (Transmission Control Protocol) socket that listens, or a UDP (User Datagram Protocol) socket with no peer.
 - **Nothing new goes on the network.** There is no new announcement and no new listener. The Local only profile is as

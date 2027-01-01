@@ -9,6 +9,7 @@
 //! proof).
 
 use crate::clerk::{output, ChangeoverClerk};
+use crate::groups::{faults_of_source, GroupMonitors, Spans};
 use crate::engine::{Gains, Monitor, ReturnMode, Rules, Side, Transition, CONDITIONS, CUT_SECONDS, NO_SOURCE};
 use crate::{lock, AutomaticTake, Configuration, State};
 use std::time::{Duration, Instant};
@@ -35,12 +36,14 @@ struct Settings {
     return_hold_seconds: f64,
     transition: Transition,
     transition_seconds: f64,
+    /// the groups of the map (groups.rs)
+    spans: Spans,
 }
 
 impl Settings {
     fn of(configuration: &Configuration) -> Settings {
         let Configuration { return_mode, return_hold_seconds, transition, transition_seconds, .. } = *configuration;
-        Settings { rules: configuration.rules.clone(), return_mode, return_hold_seconds, transition, transition_seconds }
+        Settings { rules: configuration.rules.clone(), return_mode, return_hold_seconds, transition, transition_seconds, spans: Spans::of(configuration.groups.as_ref()) }
     }
 }
 
@@ -54,6 +57,8 @@ struct Input {
     head: usize,
     moved: Instant,
     monitor: Monitor,
+    /// the detectors of each group of the map
+    groups: GroupMonitors,
     /// what the detectors read
     probed: Vec<Vec<f32>>,
     /// the peak of each channel in this pass
@@ -73,6 +78,7 @@ impl Input {
             head: 0,
             moved: now,
             monitor: Monitor::default(),
+            groups: GroupMonitors::default(),
             probed: (0..MAXIMUM_CHANNELS).map(|_| Vec::with_capacity(MAXIMUM_BLOCK)).collect(),
             peak: Vec::with_capacity(MAXIMUM_CHANNELS),
             block: Buffers::new(MAXIMUM_CHANNELS),
@@ -83,6 +89,7 @@ impl Input {
     /// Starts again for another flow. The detectors start as new.
     fn pick(&mut self, is_picked: bool, now: Instant) {
         (self.is_picked, self.moved, self.monitor) = (is_picked, now, Monitor::default());
+        self.groups = GroupMonitors::default();
         self.tail.clear();
     }
 
@@ -96,16 +103,19 @@ impl Input {
 
     /// Feeds the detectors with every sample since the last pass, or with the time passed when there is none.
     /// A source that `is_waiting` is about to come: that is no lost stream.
-    fn probe(&mut self, rules: &Rules, now: Instant, seconds: f64, is_waiting: bool) {
+    fn probe(&mut self, settings: &Settings, now: Instant, seconds: f64, is_waiting: bool) {
+        let rules = &settings.rules;
         self.peak.clear();
-        let was_fed = self.probe_new_frames(rules, now);
+        let was_fed = self.probe_new_frames(settings, now);
         if !was_fed && !is_waiting && (self.reader.is_none() || now.duration_since(self.moved) >= STALL) {
             self.monitor.idle(rules, seconds);
+            self.groups.idle(&settings.spans, rules, seconds);
         }
     }
 
     /// Feeds the detectors with the new frames. Gives false when there are none.
-    fn probe_new_frames(&mut self, rules: &Rules, now: Instant) -> bool {
+    fn probe_new_frames(&mut self, settings: &Settings, now: Instant) -> bool {
+        let rules = &settings.rules;
         let Some(open) = &self.reader else { return false };
         let Some(head) = open.head() else { return false };
         let (reader, length) = (open.reader(), open.reader().ring_length().max(1));
@@ -123,6 +133,7 @@ impl Input {
             wbs_mxl::facts_only(|| reader.read_into(self.probe_cursor, frame_count, &mut self.probed));
             let planar = &self.probed[..reader.channels()];
             self.monitor.feed(rules, planar, f64::from(RATE));
+            self.groups.feed(&settings.spans, rules, planar, f64::from(RATE));
             peaks(planar, &mut self.peak);
             self.probe_cursor = (self.probe_cursor + frame_count) % length;
             left -= frame_count;
@@ -195,6 +206,8 @@ pub struct Worker {
     shown: Option<Shown>,
     /// the width that the clerk was asked for
     wanted_width: usize,
+    /// the groups of the last pass: another map starts the detectors of the groups as new
+    spans: Spans,
     last: Instant,
 }
 
@@ -220,6 +233,7 @@ impl Worker {
             mixed: Buffers::new(MAXIMUM_CHANNELS),
             shown: None,
             wanted_width: 0,
+            spans: Spans::default(),
             last: now,
         }
     }
@@ -234,12 +248,16 @@ impl Worker {
         let seconds = now.duration_since(self.last).as_secs_f64();
         self.last = now;
         let settings = self.take_settings(now);
+        if settings.spans != self.spans {
+            self.spans = settings.spans;
+            self.inputs.iter_mut().for_each(|input| input.groups = GroupMonitors::default());
+        }
         self.take_readers(now);
         if self.inputs.iter().all(|input| !input.is_picked) && output().is_none() {
             return false;
         }
         for (place, input) in self.inputs.iter_mut().enumerate() {
-            input.probe(&settings.rules, now, seconds, self.opener.is_waiting(place, now));
+            input.probe(&settings, now, seconds, self.opener.is_waiting(place, now));
         }
         let side = self.decide(&settings, seconds, now);
         self.write(side, &settings, now);
@@ -283,7 +301,7 @@ impl Worker {
     fn decide(&mut self, settings: &Settings, seconds: f64, now: Instant) -> Side {
         let mut guard = lock();
         let state = &mut *guard;
-        let severity: [u8; 2] = std::array::from_fn(|place| judge(&self.inputs[place], place, state, &settings.rules));
+        let severity: [u8; 2] = std::array::from_fn(|place| judge(&self.inputs[place], place, state, settings));
         // PRIMARY with no flow: there is nothing to protect yet.
         let taken = if self.inputs[0].is_picked { state.selector.step(severity, seconds, settings.return_mode, settings.return_hold_seconds) } else { None };
         if let Some(side) = taken {
@@ -347,12 +365,16 @@ impl Worker {
 }
 
 /// Puts what the probes say of one source into the state. Gives its severity.
-fn judge(input: &Input, place: usize, state: &mut State, rules: &Rules) -> u8 {
+fn judge(input: &Input, place: usize, state: &mut State, settings: &Settings) -> u8 {
+    let rules = &settings.rules;
     let seen = &mut state.seen[place];
     seen.faults = Default::default();
+    seen.groups = Default::default();
     seen.severity = NO_SOURCE;
     if input.is_picked {
-        seen.faults = input.monitor.faults(rules);
+        seen.groups = input.groups.faults_of_each(&settings.spans, rules);
+        // With a map the groups of the main programme decide; with none the flow is judged as one.
+        seen.faults = faults_of_source(&settings.spans, &seen.groups).unwrap_or_else(|| input.monitor.faults(rules));
         for (fault, picture) in seen.faults.iter_mut().zip(state.pictures[place].faults) {
             *fault |= picture;
         }

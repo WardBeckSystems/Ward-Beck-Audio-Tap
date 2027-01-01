@@ -33,7 +33,7 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
   call `/api/profile`, `/api/site/update`, `/api/companions` or `/api/settings`, and its `POST` path has no query or
   spaces. Ember+, IS-12 and ST 2138 do not offer these four as commands, and a request that an application of the
-  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
+  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A Companion plugin cannot connect to the Tap that runs it. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
   it. A restore of a console file from another computer is confirmed on the Tap's computer too. The limit of this control: a page of this
   computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
@@ -222,13 +222,19 @@ players and the A/V player. It has no prices and makes no bills.
 | `/api/as-run?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
 | `/api/as-run?verify=1` | The check of the whole chain and of the notes, as for `/api/ledger` |
 | `/api/as-run?settings=1` | The settings below |
+| `/api/as-run?markers=<uuid>` | The cue markers that the asset catalogue keeps of a recording, as a record of [utils/cue-markers](../utils/cue-markers/README.md): `{markers: {schema, asset, sample_rate, markers} \| null}`. The name of a person is not kept: it reads `a person` |
 
 | POST body | Does |
 |---|---|
 | `{"action": "compare", "log": {…}, "outputs"?: […]}` | Puts a planned log ([utils/broadcast-log](../utils/broadcast-log)) beside what was played: `{log, rows, not_planned, unknown_lines, starts_that_go_back, lost_notes, …}`. `log` comes back with its `as_run` filled. Without `outputs`: those that the settings declare for its service. Nothing is kept |
 | `{"action": "compare_text", "text", "layout", "service", "date", "outputs"?}` | The same with a text log of a traffic or a music system. `layout`: `rivendell-standard` or `rivendell-counterpoint`. The text is UTF-8 |
+| `{"action": "resolve", "log": {…}}` | Finds the recording of each line that plays one, by its house number: it must be all of an identifier of exactly one asset (`/api/catalogue?identifier=`). Never by the title. `{log, lines_that_play, resolved, not_found, more_than_one, not_filled, unknown_lines, is_ready}`: the lists have the positions of the lines without a recording, which stay in `log`. `is_ready`: every line that plays has one asset, and every line was read. Nothing is kept: the caller keeps `log` |
+| `{"action": "resolve_text", "text", "layout", "service", "date"}` | The same with a text log, as `compare_text` |
+| `{"action": "hand_over_plan", "log": {…}}` | Gives each resolved line to the data type `planning` of its asset, once: `{added, there_already, not_taken: [{position, line_identifier, reason}]}`. `/api/catalogue?reconcile=<uuid>` then shows the plan of an asset beside what was published. A text that is read again gives the same plan: the same service at the same time of the same day is there already |
+| `{"action": "markers", "record": {…}}` | Keeps the cue markers of a recording in the catalogue, in place of those that it had: `{kept}` |
+| `{"action": "cart_log", "log": {…}, "player": 0, "from"?: 1, "count"?: 16, "play"?: true}` | Gives the lines from the position `from` to the cart rack as the log of one PL400 (`POST /api/carts {"log": …}`): the address of each recording, the markers that a person set or accepted (those of the line before those of the catalogue), and its transition. At most 16 items. It ends in front of a line that waits for a person (`stop`) and at a line without a recording. `{items, left_out, proposals_not_used, carts}` |
 | `{"action": "hand_over", "day": "2026-12-31"}` | Gives the finished airings of the declared outputs to the publication history of the asset catalogue, each one once: `{added, there_already, not_taken: [{airing, item, reason}], not_declared, lost_notes}` |
-| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none), `house_number_scheme` (null: a line finds its recording by an identifier of any scheme; a label such as `house number`: only by one of that scheme). A key that is not given stays |
 | `{"action": "note"}` | Adds the latest hash to the notes in `notes_folder` |
 
 No route adds an airing. 400: a wrong request. 409: another program holds the log. 503: the disk refuses.
@@ -286,10 +292,16 @@ two of them to `wbs-recording-compare` (WBSps.ca-Site-building-tools #155, #158,
 first_sample, last_sample, loop, late_samples, file_moved, error, match, …}], compare, compare_flow, stalls}`, with no paths.
 Positions are samples of the recording; the first is 0, and `last_sample` is heard. Each `POST` answers with the new state.
 
+`loudness_warning` of a player is a text when the loudness that it plays at (`match.loudness`: the stored one, with the gain
+of MATCH when that is on) is more than 2 decibels from -24 LKFS (Loudness, K-weighted, relative to Full Scale), else null. It
+warns only: nothing is refused and the sound is not changed. The target is the one of ATSC (Advanced Television Systems
+Committee) A/85; the station has not confirmed it. A recording that was not measured has no warning: `match.reason` says why.
+
 | POST body | Does |
 |---|---|
 | `{"action": "load", "player": 1, "uuid": …}` | Loads a finished recording. Optional: `first_sample`, `last_sample`, `tracks` (one or two, the first is 1), `check_audio` (true: reads the whole file and compares its checksum first) |
 | `{"action": "load", "player": 1, "clip": {…}, "clips"?: […]}` | Loads a virtual clip by its record ([utils/virtual-clips](../utils/virtual-clips/README.md)); `clips` are the records of those that are in it |
+| `{"action": "load_groups", "uuid": …, "groups": {…}}` | Loads each audio group of one recording into a player of its own, with the tracks of the group (WBSps.ca-Site-building-tools #168). `groups` is the record of the map ([utils/audio-groups](../utils/audio-groups/README.md)); nothing is guessed from the file. The first group goes to the player `first_player` (1), the next to the one after it. Optional: `only` (the numbers of the groups that are wanted, the first is 1), `check_audio`. A group that is silent on purpose (`MOS`) is left out. 400, and no player changes: a group is wider than a player (nothing is mixed down) or no player is left; name the others in `only`. `play` with those players then starts all groups on one sample |
 | `{"action": "play", "players": [1, 2]}` | Starts them on one sample of the clock |
 | `{"action": "stop", "players": [1]}` | Each keeps its place |
 | `{"action": "seek", "places": [{"player": 1, "sample": 48000}]}` | Those that played start again together at the new places |
@@ -339,6 +351,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?affected=<uuid>` | Everything that has the audio of the asset in it, the nearest first: `{count, complete, affected: [{uuid, steps, source, through: {asset, relation}, in_catalogue, files}]}`. It follows what was made from it (derivations, versions, copies in other formats) and the whole that it is a part of. `&limit=` (1000), `&offset=`; `complete` is false above 200000 assets |
 | `/api/catalogue?affected=1` | The same for every recording that is bad now: in the quarantine of IMPORT, or changed, missing or unreadable in the last check of the ledger. `sources: [{uuid, faults: [{fault, path, reasons, good_copies}]}]` says which; `without_identity` has those with no UUID, from which nothing is found. `not_known` names each part that could not be asked: only with an empty `not_known` is an empty list good news |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
+| `/api/catalogue?identifier=<value>` | The assets that have exactly this identifier (a house number, a recording code): `{assets: [uuid]}`. All of the value counts, with its zeros in front and its capitals; `&scheme=<label>` takes only identifiers of that scheme. None, one or several: the caller decides what several mean |
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
@@ -747,6 +760,10 @@ in which the writer of the input counted a gap is refused at its end.
 
 Each reply has `number`, `error`, `imported`, `library` and `instances`. Passwords do not come back. The Tap does not
 log these requests. A request can take 120 s. This route downloads and runs plugin code.
+
+A plugin runs in its own Node process. It reads only its own folder, writes no file and starts no program. Its
+network is open, but for one place: it cannot connect to the Audio Tap that runs it (the Tap port and the panel
+ports, on any address of this computer, and by any name). A Tap on another computer is reached by its IPv4 address.
 
 Files: `WBS_COMPANIONS_DIR` (default `~/.local/share/ward-beck-audio-tap/companions`). `WBS_NODE` picks the Node
 program.

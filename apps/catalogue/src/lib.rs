@@ -8,6 +8,8 @@
 //!                                        control protocol reads it
 //! GET  /api/catalogue?uuid=…             the asset with its files and values
 //! GET  /api/catalogue?search=words       {found: [{uuid, entry_id, data_type, language, text}]}; &language= &data_type= &limit=
+//! GET  /api/catalogue?identifier=<value>  {assets: [uuid]}: the assets that have exactly this identifier, such as a house
+//!                                        number; &scheme=<label>: only with this scheme
 //! GET  /api/catalogue?lineage=<uuid>     {relations, ancestors, descendants, complete}: the relations from both ends
 //! GET  /api/catalogue?address=<urn:uuid:…>  {address, uuid, state, files: [{path, from, tier?}], reason, away, absent, not_asked}: which file
 //!                                        has the address now, wherever it was moved to
@@ -271,6 +273,8 @@ fn read(query: &str) -> Result<Value> {
     } else if let Some(words) = query_value(query, "search") {
         let search = Search { words, language: query_value(query, "language"), data_type: query_value(query, "data_type"), limit: number(query, "limit", 0)? };
         Ok(json!({"found": store()?.search(&search)?}))
+    } else if let Some(value) = query_value(query, "identifier") {
+        Ok(json!({"assets": store()?.assets_with_identifier(&value, query_value(query, "scheme").as_deref())?}))
     } else if query_value(query, "assets").is_some() {
         Ok(json!({"assets": store()?.assets(number(query, "assets", 0)?, number(query, "limit", 50)?)?}))
     } else if let Some(uuid) = query_value(query, "reconcile") {

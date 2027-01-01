@@ -78,7 +78,7 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   `:latest` and `:site`. The site does not update itself yet (Ward-Beck-Audio-Tap#16).
 - **TEST MODE** ([INSTALL-PROFILES.md §2 item 11](INSTALL-PROFILES.md#2-install-profiles)): one switch, in any profile,
   over the test transmitters (the AES67 transmitters of the ref tones, the Bit Spitter set, the batch, the arpeggio, the Shepard tones,
-  the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
+  the OT157 oscillator, the two 8-channel generators, the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
   start or later; their settings stay, and a key that would start one shows the yellow dot alarm "TEST MODE" (the
   API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
   key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this
@@ -354,6 +354,29 @@ receiver from it.
 | `WBS_REAL_TALKTOME_KEY` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the API key of that TalkToMe server. |
 | `WBS_COMPANIONS_DIR` | `~/.local/share/ward-beck-audio-tap/companions` | The folder of the imported Companion plugins. |
 | `WBS_NODE` | newest Node of nvm, else `node` | The Node program that runs the Companion plugins. |
+| `WBS_COMPANIONS_REFUSED_PORTS` | the Tap port and the panel ports | Set by the Tap for the Node manager of the Companion plugins, not by a person: the ports of this Tap, which a plugin may not connect to ([HTTP-API.md](HTTP-API.md#companions-apicompanions)). |
+| `WBS_MIDI2_UMP` | off | `1`: the MIDI 2.0 node opens a UMP (Universal MIDI Packet) port of the sequencer, else and failing that a MIDI 1.0 port. Not tried on a live sequencer yet. |
+| `WBS_ADM_SAMPLES` | none | Tests only (`cargo test -p wbs-audio-definition-model -- --ignored`): the folder of the public Audio Definition Model files. |
+| `WBS_ADM_PYTHON` | none | Tests only (the same crate, `tests/second_reader.rs`): the Python that has the new EBU renderer. |
+| `WBS_ADM_OLD_PYTHON` | none | Tests only (the same test): the Python that has the released EBU renderer. |
+| `WBS_ADM_KEEP` | none | Tests only: a folder that keeps the files that the Audio Definition Model tests write, for another reader. |
+| `WBS_KEEP_CAPTURE` | none | Tests only (`apps/transport-stream-sender/tests/cues.rs`): a path that keeps the captured transport stream. |
+| `WBS_LONG_TAKE` | none | Tests only (`cargo test -p wbs-x-player -- --ignored`): a recording above 4 gigabytes to play to its end. |
+| `WBS_LONG_TAKE_FOLDER` | none | Tests only (SPROCKETS, `-- --ignored`): the folder for a take of 10 gigabytes. |
+| `WBS_PTP_LIVE_SECONDS` | 30 | Tests only (`cargo test -p wbs-aoip -- --ignored`, needs a PTPv2 grandmaster): how long the test listens. |
+| `WBS_PTP_LIVE_EXPECT_LOST` | off | Tests only (the same test): `1` when the grandmaster is stopped during the test, so that the node must lose its lock. |
+| `WBS_REAL_KEEP` | none | Tests only (`apps/x-encode`, the real recording tests): set it to keep the files that they record. |
+| `WBS_RECORD_FOLDER` | none | Tests only (COMS and NDI): a folder that keeps the sound that a test recorded. |
+| `WBS_RECORD_FILE` | none | Tests only: set by those tests themselves from `WBS_RECORD_FOLDER`. |
+| `WBS_WRITE_PICTURES` | none | Tests only (the OBS plugins, `core/src/render`): a folder that keeps the pictures that the reference tests draw. |
+| `WBS_PASS_PROOF_TRACE` | off | Tests only (`wbs-pass-proof`): set it to print what an audio pass allocated and opened. |
+| `WBS_COMS_TEST_FOLDER` | none | Tests only: set by a COMS test on its own child process. |
+| `WBS_FADERS_TEST_FOLDER` | none | Tests only: set by a FADERS test on its own child process. |
+| `WBS_IS07_PLUGIN_TEST_CHILD` | none | Tests only: set by an NMOS IS-07 test on its own child process. |
+| `WBS_MIDI_NO_PORT_TEST_CHILD` | none | Tests only: set by a MIDI test on its own child process. |
+| `WBS_NDI_RECORDING_TEST_CHILD` | none | Tests only: set by an NDI test on its own child process. |
+| `WBS_SPROCKETS_RECORDING_TEST_CHILD` | none | Tests only: set by a SPROCKETS test on its own child process. |
+| `WBS_TEST_SAVE_CONSOLES_FOR_EVER` | none | Tests only: set by the console file test on its own child process. |
 | `WBS_CONSOLE1_FILE` | `console1.json` beside the log | Where the Console 1 settings are kept: the MIDI ports that were picked. |
 | `WBS_TALLY_CAP_CHILD` | none | Tests only: set by the tally store test on its own child process. |
 | `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |

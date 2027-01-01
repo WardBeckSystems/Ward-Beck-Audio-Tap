@@ -19,9 +19,11 @@
 //!   compare  players: [first, second]     without players: the comparison ends
 //!   choose   player     which of the two is heard
 //!   unload   players
+//!   load_groups  uuid, groups: a record of wbs-audio-groups, first_player?, only?, check_audio?     each group to its own player
 //! ```
 //! 400: a wrong request. 404: no such recording or player. 409: it cannot be played, with the reason.
 
+mod loudness;
 mod output;
 mod plugin;
 mod request;

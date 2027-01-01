@@ -332,7 +332,7 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
     // A page needs the Tap (wbs_common::demand). The work that it asks for runs, and runs approximately 20 seconds after.
     // A page or a site file is not a want. The API calls and the streams of the page are wants.
     let checkin = path == "/api/heartbeat" || request.has_header("Sec-Fetch-Mode");
-    if path.starts_with("/api/") {
+    if counts_as_want(&method, &path) {
         demand::want();
         if crate::racks::is_supervisor() {
             crate::racks::forward::mark_want(checkin);
@@ -431,6 +431,15 @@ pub(crate) fn handle(connection: &mut Connection, request: Request, _panel: Opti
             send(connection, &request, Reply::Empty(500))
         }
     }
+}
+
+/// Tells if a request for `path` is a want of the Tap (wbs_common::demand): each call of the API (Application
+/// Programming Interface), but the question for the open ports.
+///
+/// Why not GET /api/ports: a program that watches the ports asks again and again, and a question that changes nothing
+/// must not wake an idle Tap or keep it awake (docs/PORT-DISCOVERY.md).
+fn counts_as_want(method: &str, path: &str) -> bool {
+    path.starts_with("/api/") && !(method == "GET" && path == "/api/ports")
 }
 
 /// Gives why this caller may not send this POST, or None.

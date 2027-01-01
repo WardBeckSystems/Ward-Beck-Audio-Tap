@@ -3,7 +3,8 @@
 The cue markers of a recording: where it starts and ends, where the voice begins and has ended, the hook, and where the
 next item starts ([WBSps.ca-Site-building-tools#165](https://github.com/WardBeckSystems/WBSps.ca-Site-building-tools/issues/165)).
 
-This crate has the record and its checks. It opens no file and plays nothing. Nothing in the running Tap uses it yet.
+This crate has the record and its checks. It opens no file and plays nothing. The as-run plugin keeps the markers in the
+asset catalogue and sends them to the cart rack with a short log ([HTTP API](../../docs/HTTP-API.md#as-run-log-apias-run)).
 
 ## The record
 
@@ -52,14 +53,32 @@ program that does not know them keeps them and writes them again.
 rounded: a position is less than one sample early, the order stays, and the last sample stays inside the converted
 sound. The record itself always keeps the positions of the file.
 
-## Where it will be used
+## In the asset catalogue
 
-- **The cart rack (M748L Cart Library)**: a start on an exact sample, ramps and follow-on (step R2 of #165).
-- **The import of files**: the timers of the `cart` chunk become markers set by a `file` (R3).
-- **The asset catalogue**: the place where the markers are kept, as EBUCore (European Broadcasting Union metadata) parts
-  (R4).
-- **`utils/broadcast-log`**: markers for one place in a log.
-- **A page to set markers by hand**, and later the carousel (R6, R7).
+The catalogue keeps each marker as one value of its data type `parts` (EBUCore, European Broadcasting Union metadata):
+`CueMarkers::to_parts` makes the values and `CueMarkers::from_parts` reads them.
+
+```json
+{"position": {"sample": 9600480, "sample_rate": 48000}, "name": "segue_start",
+ "type": {"label": "cue marker", "namespace": "local:wbs-cue-markers"},
+ "definition": "set by tool: level finder; accepted by a person"}
+```
+
+**The name of a person is not kept there.** The catalogue lets a name leave only when its person agreed, and a part has
+no place for that. A marker that comes back says `a person`; what set it (`person`, `tool`, `file`) and whether a person
+accepted it stay. `POST /api/as-run {"action": "markers", "record": {…}}` keeps a record in place of the one before, and
+`GET /api/as-run?markers=<uuid>` gives it.
+
+## Where it is used
+
+- **The cart rack (M748L Cart Library)**: its log player starts each item on the sample of `segue_start` of the one
+  before, plays from `audio_start` to `audio_end`, and follows the two fade markers (steps R2 and R5 of #165). Only a
+  marker that a person set or accepted goes to it.
+- **The asset catalogue**: as above (R4).
+- **`utils/broadcast-log`**: markers for one place in a log. They come before those of the catalogue.
+
+Not built: the timers of the `cart` chunk at import (R3; the text of AES46 could not be opened), a page to set markers
+by hand, and the carousel (R6, R7).
 
 ## Test
 

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 serde_json.workspace = true
+wbs-audio-groups.workspace = true
 wbs-common.workspace = true
 wbs-fault-detectors = { path = "../../modules/SUB MODULE - Signal-Presence.WBSps.ca/rust/faults" }
 wbs-log.workspace = true
