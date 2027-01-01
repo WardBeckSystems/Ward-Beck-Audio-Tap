@@ -109,6 +109,10 @@ impl services::Ntp for Ntp {
         static CACHE: Cached = Cached::new(Duration::from_millis(500));
         object_or_empty(CACHE.get(|| remote_call("ntp", "status", json!([]))))
     }
+    fn clock_source(&self) -> Value {
+        static CACHE: Cached = Cached::new(Duration::from_millis(500));
+        object_or_empty(CACHE.get(|| remote_call("ntp", "clock_source", json!([]))))
+    }
 }
 
 /// The router of the engine rack. Why: BCP-008 and the other racks show the routing.
@@ -523,6 +527,7 @@ pub fn dispatch(body: &[u8]) -> Value {
         ("aes67", "control") => result_value(services::aes67().control(arguments[0].as_object().unwrap_or(&Map::new()))),
         ("aes67", "song") => json!(services::aes67().song()),
         ("ntp", "status") => services::ntp().status(),
+        ("ntp", "clock_source") => services::ntp().clock_source(),
         ("router", "status") => services::router().status(),
         ("discovery", "status") => services::discovery().status(),
         ("discovery", "stop_all") => json!(services::discovery().stop_all()),

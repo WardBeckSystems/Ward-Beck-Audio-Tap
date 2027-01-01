@@ -900,6 +900,30 @@ seconds. The real state is kept and is back at the release. Nothing of a test is
 | `/api/ndi` | `{"test": {"rx": 1, "on": true}}` | The receiver sends PROGRAM to its source. `rx[n].test` |
 | `/api/is07` | `{"test": {"path": "telephone/1/on_air", "on": true}}` | `true` by WebSocket, MQTT and the Events API; `GET`, LOGIC and SNMP read the real value. `tests` |
 
+### Clock source `/api/clock-source`
+
+Which clock the computer follows, and one alarm when it falls to a lower one (XTM #447). The Tap looks each 2 seconds,
+with no page open. It only reads: the time service (chrony or systemd-timesyncd), the PTP listener and its own probes
+of the network time server. It never sets a clock.
+
+`GET` gives `{"in_use": "network_time", "words": "NETWORK TIME", "first": "ptp", "chosen": false, "fallen": true,
+"since": 1798732800.0, "reason": "grandmaster 00-1d-c1 is not heard", "alarm": "CLOCK: PTP LOST, ON NETWORK TIME",
+"service": "chrony", "controls": false, "sources": [{"name": "ptp", "words": "PTP", "state": "lost", "held": false},
+…]}`. `in_use` is `ptp`, `reference_clock`, `network_time`, `internal`, or `unknown` when no time service can be
+read (then there is no alarm). A source `state` is `in_use`, `lost`, `ready` or `not_used`; internal is always last.
+
+`first` is the source that should be in use. While nobody chose it, it is the best source that was in use for 60
+seconds, so a site with only network time never gets a PTP alarm. A fall is a source below `first` at two looks, 2
+seconds apart. `POST {"first": "network_time"}` chooses it (PTP removed on purpose); internal cannot be first.
+
+`controls` is true only with chrony and the root job of `linux/clock-list` (installed by a person with
+`linux/clock-list/install-clock-list.sh`, never by the installer). Then a lost source is held: chrony does not take
+it back by itself, and `POST {"return": true}` ends the holds (409 `refused` while the source is not ready). Without
+the job the time service returns by itself, the fault leaves, and the log keeps both times.
+
+Kept in `clock-source.json` beside the log, not in snapshots. Parameters: `clock/source`, `clock/words`,
+`clock/fallen`, `clock/first`, `clock/return`.
+
 ### Camera follow `/api/camera-follow`
 
 `GET` gives AUTO, the shot, the eight microphones and the settings. `GET /api/camera-follow/log` gives the last 500 shots
