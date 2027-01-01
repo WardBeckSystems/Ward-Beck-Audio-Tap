@@ -169,7 +169,12 @@ fn install_signal_handlers() {
         }
     };
     wbs_common::spawn_named("signals", move || {
-        if let Some(origin) = signals.forever().next() {
+        for origin in signals.forever() {
+            let from = origin.process.as_ref().map(|sender| sender.pid);
+            if origin.signal == SIGTERM && from.is_some_and(racks::child::only_taken_over) {
+                wbs_log::information("processes", "the supervisor ran itself again: this process runs on");
+                continue;
+            }
             wbs_log::warn("stop", &signal_sender(&origin));
             stop_and_exit();
         }

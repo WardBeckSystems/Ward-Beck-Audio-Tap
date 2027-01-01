@@ -44,3 +44,39 @@ pub fn process_ids(processes_reply: &serde_json::Value) -> std::collections::BTr
         })
         .unwrap_or_default()
 }
+
+/// Fails with the first objects that only one of two lists has, and writes all of them to a file that the message
+/// names. Why: a list has 20,000 objects, and 20 of a side did not show what the difference was.
+pub fn same(first: &std::collections::BTreeSet<String>, second: &std::collections::BTreeSet<String>, what: &str) {
+    if first == second {
+        return;
+    }
+    let only = |left: &std::collections::BTreeSet<String>, right| left.difference(right).cloned().collect::<Vec<_>>();
+    let (only_first, only_second) = (only(first, second), only(second, first));
+    let file = std::env::temp_dir().join(format!("wbs-racks-test-difference-{}.txt", what.replace(' ', "-")));
+    let text = format!("{what}\nonly the first ({}):\n{}\nonly the second ({}):\n{}\n", only_first.len(), only_first.join("\n"), only_second.len(), only_second.join("\n"));
+    std::fs::write(&file, text).unwrap();
+    panic!(
+        "{what}: {} and {} objects; only the first has {}, only the second has {} (all of them: {}); the first of each: {:#?}; {:#?}",
+        first.len(),
+        second.len(),
+        only_first.len(),
+        only_second.len(),
+        file.display(),
+        only_first.iter().take(20).collect::<Vec<_>>(),
+        only_second.iter().take(20).collect::<Vec<_>>()
+    );
+}
+
+/// Gives the first argument of the command line of `process_id`. Why: ps shows it (`ward-beck-<name>`).
+pub fn first_argument(process_id: i32) -> String {
+    std::fs::read(format!("/proc/{process_id}/cmdline"))
+        .map(|command_line| String::from_utf8_lossy(command_line.split(|byte| *byte == 0).next().unwrap_or(&[])).into_owned())
+        .unwrap_or_default()
+}
+
+/// Gives the inode of the file that `process_id` runs. Why: the new binary is a new file.
+pub fn executable_inode(process_id: i32) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{process_id}/exe")).map(|metadata| metadata.ino()).unwrap_or(0)
+}

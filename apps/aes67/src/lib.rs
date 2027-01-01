@@ -19,7 +19,7 @@
 //!
 //! | Item | Value |
 //! |---|---|
-//! | group | 239.69.<host octet 4>.<flow index + 1>. WBS_AES67_NET=239.69.10 changes the base. |
+//! | group | 239.69.<host octet 4>.<flow index + 1>. WBS_AES67_NET=239.69.10 changes the base. The third block of on-demand transmitters (by-id 301 … 554, used when .61 … .100 and .203 … .250 are full) is in 239.70.<host octet 4>.1 … .254: the second octet of the base plus one. |
 //! | port | 5004 (WBS_AES67_PORT). TTL (Time To Live) 16 (WBS_AES67_TTL). |
 //! | format | L24 big-endian, payload type 96, ptime 1 millisecond (48 frames). The channels are the flow's channels. |
 //! | clock | The RTP timestamp starts on the TAI (International Atomic Time) media clock (mediaclk:direct=0, ts-refclk traceable). Then the send rate follows the writer of the flow (rate servo). |
@@ -190,13 +190,26 @@ pub const ON_DEMAND_GROUPS: usize = 40;
 pub const ON_DEMAND_INDEX_2: usize = 202;
 /// The number of groups in the second block. Why: the block .203 … .250.
 pub const ON_DEMAND_GROUPS_2: usize = 48;
-/// Gives the group indexes that a flow tries, in their order: the first block from the hash of its id, then the second.
+/// The group index of the third block of transmitters made on demand (by-id 301 …).
+///
+/// Why: 88 were not enough (2026-12-31, XTM (Ward-Beck XTM console) issue 260): a Tap with every rack has more than
+/// 88 on-demand flows, and each flow that came after the two blocks were full had no transmitter at all. Which flows
+/// those were depended on the order in which the flows came, so a Tap split in processes and a Tap in one process
+/// listed other transmitters, and every control protocol served another tree. The last octet has no place left
+/// (.251 … .254), so the third block is a network of its own: the second octet one higher, the last octet 1 … 254
+/// (`group_for`). A flow takes the third block only when the first two are full.
+pub const ON_DEMAND_INDEX_3: usize = 300;
+/// The number of groups in the third block. Why: the last octets 1 … 254 of its network.
+pub const ON_DEMAND_GROUPS_3: usize = 254;
+/// Gives the group indexes that a flow tries, in their order: the first block from the hash of its id, then the
+/// second, then the third.
 /// Why: a flow gets the same group at each start while no other flow has it.
 pub(crate) fn on_demand_indexes(flow_id: &str) -> impl Iterator<Item = usize> {
     let hash = fnv(flow_id) as usize;
     (0..ON_DEMAND_GROUPS)
         .map(move |step| ON_DEMAND_INDEX + (hash % ON_DEMAND_GROUPS + step) % ON_DEMAND_GROUPS)
         .chain((0..ON_DEMAND_GROUPS_2).map(move |step| ON_DEMAND_INDEX_2 + (hash % ON_DEMAND_GROUPS_2 + step) % ON_DEMAND_GROUPS_2))
+        .chain((0..ON_DEMAND_GROUPS_3).map(move |step| ON_DEMAND_INDEX_3 + (hash % ON_DEMAND_GROUPS_3 + step) % ON_DEMAND_GROUPS_3))
 }
 /// The group index of the first LTC (Linear Timecode) transmitter (.161).
 ///
@@ -335,19 +348,25 @@ fn sap_on() -> bool {
 pub use wbs_net::host_ip_version_4;
 
 /// Gives the multicast group of the transmitter at `index`: 239.69.<host octet 4>.<index + 1>, or the base of
-/// WBS_AES67_NET.
+/// WBS_AES67_NET. An index of the third on-demand block has the network with the second octet one higher (239.70.…,
+/// or one lower when the base has 255 there) and the last octet <index - 299>.
 ///
 /// Why: two Taps on one network must not use the same groups. The last octet of the host address keeps them apart.
 pub fn group_for(index: usize) -> Ipv4Addr {
-    let last_octet = (index + 1).min(254) as u8;
+    let third_block = index >= ON_DEMAND_INDEX_3;
+    let last_octet = (if third_block { index - ON_DEMAND_INDEX_3 + 1 } else { index + 1 }).min(254) as u8;
+    let network = |first: u8, second: u8, third: u8| {
+        let second = if !third_block { second } else if second == u8::MAX { second - 1 } else { second + 1 };
+        Ipv4Addr::new(first, second, third, last_octet)
+    };
     if let Ok(net) = std::env::var("WBS_AES67_NET") {
         let octets: Vec<u8> = net.trim().split('.').filter_map(|part| part.parse().ok()).collect();
         if octets.len() == 3 {
-            return Ipv4Addr::new(octets[0], octets[1], octets[2], last_octet);
+            return network(octets[0], octets[1], octets[2]);
         }
     }
     let host = host_ip_version_4().octets();
-    Ipv4Addr::new(239, 69, host[3], last_octet)
+    network(239, 69, host[3])
 }
 
 /// Gives each native group index: .1 … .6, .11 … .22. Why: `groups` adds their twins.
@@ -371,6 +390,7 @@ pub fn groups() -> Vec<Ipv4Addr> {
         .chain((LTC_INDEX..LTC_INDEX + LTC_COUNT).map(group_for))
         .chain((ROUTER_INDEX..ROUTER_INDEX + ROUTER_COUNT).map(group_for))
         .chain((ON_DEMAND_INDEX_2..ON_DEMAND_INDEX_2 + ON_DEMAND_GROUPS_2).map(group_for))
+        .chain((ON_DEMAND_INDEX_3..ON_DEMAND_INDEX_3 + ON_DEMAND_GROUPS_3).map(group_for))
         .collect()
 }
 
@@ -628,7 +648,12 @@ mod tests {
         let native: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().chain(11..=22).collect();
         let want: Vec<u8> = native.iter().copied().chain(native.iter().map(|octet| octet + 100)).collect();
         assert_eq!(all_groups.iter().take(want.len()).map(|group| group.octets()[3]).collect::<Vec<_>>(), want);
-        assert_eq!(all_groups.len(), want.len() + BATCH.len() + RECEIVER_FOLD_OUTPUTS + ON_DEMAND_GROUPS + LTC_COUNT + ROUTER_COUNT + ON_DEMAND_GROUPS_2, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's, the router's, the second on-demand block");
+        assert_eq!(all_groups.len(), want.len() + BATCH.len() + RECEIVER_FOLD_OUTPUTS + ON_DEMAND_GROUPS + LTC_COUNT + ROUTER_COUNT + ON_DEMAND_GROUPS_2 + ON_DEMAND_GROUPS_3, "then the batch's own groups, the RX-8's, the on-demand ones, the LTC's, the router's, the second on-demand block");
+        let third_block = &all_groups[all_groups.len() - ON_DEMAND_GROUPS_3..];
+        assert_eq!((third_block[0].octets()[3], third_block[ON_DEMAND_GROUPS_3 - 1].octets()[3]), (1, 254), "the third on-demand block .1 … .254");
+        assert!(third_block.iter().all(|group| group.octets()[1] != all_groups[0].octets()[1] && group.octets()[2] == all_groups[0].octets()[2]), "in a network of its own");
+        assert_eq!(all_groups.iter().collect::<std::collections::HashSet<_>>().len(), all_groups.len(), "no group two times");
+        let all_groups = &all_groups[..all_groups.len() - ON_DEMAND_GROUPS_3];
         assert_eq!(all_groups.last().unwrap().octets()[3], 250, "the second on-demand block .203 … .250");
         let first_groups = &all_groups[..all_groups.len() - ON_DEMAND_GROUPS_2];
         let receiver_folds = &first_groups[want.len() + BATCH.len()..want.len() + BATCH.len() + RECEIVER_FOLD_OUTPUTS];
@@ -651,7 +676,9 @@ mod tests {
         assert_eq!(group_for(0).octets()[0..2], [239, 69]);
         // Each on-demand flow can try each group one time, its own place in the first block first.
         let tried: Vec<usize> = on_demand_indexes("wbs-flow-shepard-up").collect();
-        assert_eq!(tried.iter().collect::<std::collections::HashSet<_>>().len(), ON_DEMAND_GROUPS + ON_DEMAND_GROUPS_2);
+        assert_eq!(tried.iter().collect::<std::collections::HashSet<_>>().len(), ON_DEMAND_GROUPS + ON_DEMAND_GROUPS_2 + ON_DEMAND_GROUPS_3);
+        assert!(tried[ON_DEMAND_GROUPS + ON_DEMAND_GROUPS_2..].iter().all(|index| (ON_DEMAND_INDEX_3..ON_DEMAND_INDEX_3 + ON_DEMAND_GROUPS_3).contains(index)), "the third block last");
+        assert_eq!((group_for(ON_DEMAND_INDEX_3).octets()[3], group_for(ON_DEMAND_INDEX_3 + 253).octets()[3]), (1, 254));
         assert!(tried[..ON_DEMAND_GROUPS].iter().all(|index| (ON_DEMAND_INDEX..ON_DEMAND_INDEX + ON_DEMAND_GROUPS).contains(index)));
         assert_eq!(group_for(2).octets()[3], 3);
     }

@@ -3,8 +3,11 @@
 //!
 //! Why a separate file: lamps.rs was longer than a file may be (host/tests/file-length.py).
 
+use super::lamp_broker::session;
 use super::*;
-use std::net::{TcpListener, UdpSocket};
+use crate::mqtt;
+use std::io::{Read as _, Write as _};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 
 fn set(lamps: &mut Lamps, body: Value) {
     apply(lamps, body.as_object().unwrap(), Instant::now()).unwrap();

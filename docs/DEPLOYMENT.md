@@ -248,7 +248,7 @@ that this table does not name. A variable set in the environment wins over `tap.
 | `WBS_AES67_PORT` | `5004` | RTP port of the AES67 transmitters. |
 | `WBS_AES67_TTL` | `16` | Multicast TTL; `0` keeps the packets on this computer. |
 | `WBS_AES67_SAP` | on | `0` sends no SAP for the transmitters. |
-| `WBS_AES67_NET` | `239.69.<host's last octet>` | The first three octets of the transmitters' multicast groups. |
+| `WBS_AES67_NET` | `239.69.<host's last octet>` | The first three octets of the transmitters' multicast groups. The on-demand transmitters past the 88th (by-id 301 … 554) use the same base with its second octet one higher (`239.70.<host's last octet>`). |
 | `WBS_AES67_RTSP_PORT` | `9010` | RTSP port of the transmitters' RAVENNA records. |
 | `WBS_DISCOVERY_RTSP_PORT` | `9011` | RTSP port of Discovery's wrapped streams. |
 | `WBS_DISCOVERY_LIVE` | none | `1` lets Discovery announce whatever the profile or a dry run says. |

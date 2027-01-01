@@ -12,7 +12,7 @@
 
 #[path = "racks_checks/helpers.rs"]
 mod helpers;
-use helpers::process_ids;
+use helpers::{executable_inode, first_argument, process_ids, same};
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -264,6 +264,12 @@ fn a_changed_choice_starts_and_stops_only_what_changed() {
     assert_eq!(choose(r#""router""#).map(|(status, _)| status), Some(200));
     let removed = up_with(&["computer", "diagnostics", "engine", "is07", "patchbay", "router", "setup", "siteupdate", "statebase"]).expect("paging was taken away");
     assert_eq!(removed.get("router"), before.get("router"), "the router ran on through both changes");
+    // Not only in the first moment: the second hand-over stopped every process a little later.
+    std::thread::sleep(Duration::from_secs(3));
+    let later = process_ids(&processes(port));
+    for name in ["engine", "is07", "router"] {
+        assert_eq!(later.get(name), before.get(name), "{name} still runs 3 seconds after the second change");
+    }
     let paging = added["paging"];
     assert!(wait(20, || (!alive(paging)).then_some(())).is_some(), "the process taken away is gone");
     let answer: serde_json::Value = get(port, "/api/modules").and_then(|(_, body)| serde_json::from_str(&body).ok()).unwrap_or_default();
@@ -494,19 +500,6 @@ fn every_process_named_restart_alone_and_stop() {
     assert!(wait(15, || now.iter().all(|process_id| !alive(*process_id)).then_some(())).is_some(), "no process left: {now:?}");
 }
 
-/// Fails with the first objects that only one of two lists has. Why: a list has 11,000 objects.
-fn same(first: &std::collections::BTreeSet<String>, second: &std::collections::BTreeSet<String>, what: &str) {
-    let only = |left: &std::collections::BTreeSet<String>, right| left.difference(right).take(20).cloned().collect::<Vec<_>>();
-    assert!(
-        first == second,
-        "{what}: {} and {} objects; only the first: {:#?}; only the second: {:#?}",
-        first.len(),
-        second.len(),
-        only(first, second),
-        only(second, first)
-    );
-}
-
 /// Opens the IS-12 device `module` of the test Tap. Why: the test reads and sets its objects as a controller does.
 fn is12(port: u16, module: &str) -> tungstenite::WebSocket<TcpStream> {
     let stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -538,7 +531,8 @@ fn is12_devices(port: u16) -> Vec<serde_json::Value> {
 /// (Best Current Practice) monitors, which come and go with the streams: they are in blocks of their own), once the
 /// list of devices stands still for 30 seconds and then the list of objects for 60 seconds. Why: the handles must be
 /// the same too, and the parameters come after the devices: the states of the inputs are found every 10 seconds, and
-/// those of the AES67 flows came 40 seconds after the others in a Tap of one process.
+/// those of the AES67 flows came 40 seconds after the others in a Tap of one process, and more than 60 seconds after
+/// the start in a split Tap with every process awake.
 fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
     let (mut last, mut since) = (Vec::new(), Instant::now());
     let list = wait(300, || {
@@ -556,7 +550,9 @@ fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
         if now != objects {
             (objects, unchanged_since) = (now, Instant::now());
         }
-        (unchanged_since.elapsed() > Duration::from_secs(60)).then_some(())
+        // The input states of the AES67 transmitters are the last to come: a list without them is not whole yet.
+        let whole = objects.iter().any(|object| object.contains(" inputs-aes67-"));
+        (whole && unchanged_since.elapsed() > Duration::from_secs(60)).then_some(())
     })
     .expect("the IS-12 object list stands still");
     objects
@@ -585,7 +581,12 @@ fn is12_gives_the_same_devices_split_or_not() {
     let _one = one_tap();
     let free = || std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let node = free();
-    let (tap, port) = start_from(None, false, "racks", node);
+    // Every lazy process starts at boot too. Why: a Tap in one process has no process that sleeps, so its turrets
+    // make their microphone sends and the racks of their chains (M467.41 …) make their outputs, each with an AES67
+    // transmitter and its input state. In a split Tap whose turrets sleep those flows do not exist yet ("wbs-coms-stnin1:
+    // not found" in GET /api/racks), and 72 input states were only in the Tap of one process. The same state is
+    // compared: all awake.
+    let (tap, port) = start_from(None, true, "racks", node);
     let faders = || is12_devices(port).iter().any(|device| device["module"] == "faders").then_some(());
     assert!(
         wait(240, faders).is_some(),
@@ -648,13 +649,6 @@ fn is12_gives_the_same_devices_split_or_not() {
     same(&names(&split), &names(&one), "split and in one process");
 }
 
-/// Gives the first argument of the command line of `process_id`. Why: ps shows it (`ward-beck-<name>`).
-fn first_argument(process_id: i32) -> String {
-    std::fs::read(format!("/proc/{process_id}/cmdline"))
-        .map(|command_line| String::from_utf8_lossy(command_line.split(|byte| *byte == 0).next().unwrap_or(&[])).into_owned())
-        .unwrap_or_default()
-}
-
 /// Sends one POST with an empty JSON body and gives (status, body). Why: the upgrade is a POST.
 fn post(port: u16, path: &str) -> Option<(u16, String)> {
     post_body(port, path, "{}")
@@ -670,12 +664,6 @@ fn post_body(port: u16, path: &str, body: &str) -> Option<(u16, String)> {
     let text = String::from_utf8_lossy(&response_bytes).into_owned();
     let status = text.split_whitespace().nth(1)?.parse().ok()?;
     Some((status, text.split_once("\r\n\r\n").map(|(_, reply_body)| reply_body.to_string()).unwrap_or_default()))
-}
-
-/// Gives the inode of the file that `process_id` runs. Why: the new binary is a new file.
-fn executable_inode(process_id: i32) -> u64 {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(format!("/proc/{process_id}/exe")).map(|metadata| metadata.ino()).unwrap_or(0)
 }
 
 /// The rolling upgrade (user, 2026-12-13: "when the installation of the new tap happens, each process should be

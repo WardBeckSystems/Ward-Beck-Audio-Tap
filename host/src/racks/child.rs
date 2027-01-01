@@ -14,6 +14,7 @@
 
 use std::io::Read;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{plan, proxy, remote, shared_memory, UNROUTED};
 use crate::server::{self, Connection, Next, Request};
@@ -74,10 +75,38 @@ pub fn prepare(rack: &str) {
         let mut sink = [0u8; 256];
         let mut stdin = std::io::stdin();
         while matches!(stdin.read(&mut sink), Ok(byte_count) if byte_count > 0) {}
+        LIFE_LINE_ENDED.store(true, Ordering::Release);
         mute_stdout();
         wbs_log::information("processes", "the supervisor is gone: stop");
         stop();
     });
+}
+
+/// True when the life line of this rack has ended. Why: see `only_taken_over`.
+static LIFE_LINE_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// Tells if a SIGTERM (the stop signal) of the process `sender` is no stop: the supervisor ran itself again in place, it
+/// lives, and it still holds the life line of this rack.
+///
+/// Why: Linux sends the parent-death signal when the THREAD that is the parent ends. A rack that an earlier image of the
+/// supervisor started belongs to the main thread of the present image, and that thread ends at the next execute call.
+/// Thus the second roll or change of the install choice stopped every rack that the first one had kept. A stop that is
+/// meant always ends the life line too (supervisor.rs `term`), within the second that this function waits.
+#[cfg(unix)]
+pub fn only_taken_over(sender: i32) -> bool {
+    // SAFETY: getppid has no side effects.
+    if super::rack().is_none() || unsafe { libc::getppid() } != sender {
+        return false;
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    while std::time::Instant::now() < end {
+        if LIFE_LINE_ENDED.load(Ordering::Acquire) {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // SAFETY: as above. A supervisor that died in this second is no parent any more.
+    unsafe { libc::getppid() == sender }
 }
 
 /// Tells if the supervisor that started this rack is gone (Unix: the parent changed; elsewhere: never known here,

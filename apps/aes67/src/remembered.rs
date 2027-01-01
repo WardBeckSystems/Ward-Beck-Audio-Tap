@@ -27,6 +27,9 @@ use wbs_plugin::services;
 /// Why: the patchbay tears the topology down at its own start and stops the transmitters; in a Tap of one process for
 /// each plugin that can come after the start of this one.
 const SETTLE: Duration = Duration::from_secs(5);
+/// The time between two looks for new on-demand flows with no reader of the status. Why: a flow of a rack that starts
+/// late has its transmitter in the table a few seconds after it, whoever asks.
+const ADOPT_EVERY: Duration = Duration::from_secs(5);
 
 /// What is kept of one transmitter. Why: its SDP description and group must be the same after the restart.
 #[derive(Clone, Debug, PartialEq)]
@@ -243,20 +246,32 @@ pub(crate) fn restore_pending(state_table: &mut State) {
     persist(state_table);
 }
 
-/// Starts the thread that restores: it looks two times each second for a transmitter that waits.
+/// Starts the thread that restores: it looks two times each second for a transmitter that waits, and each 5 seconds
+/// for a new on-demand flow.
 /// Why: a flow made on demand can come long after the start, with no page open.
 pub(crate) fn start_restore_thread() {
-    wbs_common::spawn_named("aes67-restore", || loop {
-        std::thread::sleep(Duration::from_millis(500));
-        if wbs_common::is_shutting_down() {
-            return;
-        }
-        let due = {
-            let memory = memory();
-            !memory.pending.is_empty() && Instant::now() >= memory.not_before
-        };
-        if due {
-            restore_pending(&mut state().lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    wbs_common::spawn_named("aes67-restore", || {
+        let mut adopted = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            if wbs_common::is_shutting_down() {
+                return;
+            }
+            let due = {
+                let memory = memory();
+                !memory.pending.is_empty() && Instant::now() >= memory.not_before
+            };
+            if due {
+                restore_pending(&mut state().lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            }
+            // The table follows the on-demand flows also while no reader asks for the status. Why: the devices of the
+            // plugin (GET /api/plugins, the input states, every control protocol) are read from the table as it is;
+            // with no page open a flow had its transmitter only when some request came by, minutes later or never
+            // (XTM (Ward-Beck XTM console) issue 260).
+            if adopted.elapsed() >= ADOPT_EVERY {
+                adopted = Instant::now();
+                adopt(&mut state().lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            }
         }
     });
 }
