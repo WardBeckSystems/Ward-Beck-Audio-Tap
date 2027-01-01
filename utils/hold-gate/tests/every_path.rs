@@ -59,6 +59,7 @@ const PLACES: &[(&str, Touches, &str)] = &[
     ("apps/racks/src/video.rs", NoRecording, "live signals in shared memory (MXL (Media eXchange Layer) flows and rings)"),
     ("apps/receivers/src/remembered.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/setup/src/consoles.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
+    ("apps/shows/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed; a list that cannot be read is kept as `.damaged`"),
     ("apps/siteupdate/src/status.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
     ("apps/siteupdate/src/swap.rs", NoRecording, "the files of the web site"),
     ("apps/snapshot/src/store.rs", NoRecording, "settings or state of the program: written beside, then renamed"),
