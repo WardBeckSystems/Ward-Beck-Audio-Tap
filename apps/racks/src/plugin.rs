@@ -30,6 +30,7 @@ impl Plugin for RacksPlugin {
         match path {
             "/api/racks" => Some(Ok(json_reply(&crate::status()))),
             "/api/racks/flows" => Some(Ok(json_reply(&crate::flows()))),
+            "/api/racks/pairs" => Some(Ok(json_reply(&crate::pairs()))),
             "/api/racks/gang" => Some(Ok(json_reply(&crate::gang::status()))),
             "/api/racks/video" => Some(Ok(json_reply(&crate::video::sources()))),
             // One module by URL (the SDP's a=x-wbs-control): GET /api/racks/M462B.2?on=true&lf_gain_db=3 sets what the
@@ -67,7 +68,7 @@ fn by_url(id: &str, query: &str) -> RouteResult {
             _ => value.parse::<f64>().ok().and_then(|number| serde_json::Number::from_f64(number).map(Value::Number)).unwrap_or(Value::String(value.clone())),
         };
         match key.as_str() {
-            "source" | "key" => { fields.insert(key, Value::String(value)); }
+            "source" | "key" | "use" | "copy_to" => { fields.insert(key, Value::String(value)); }
             "on" | "key_db" => { fields.insert(key, parsed); }
             _ => { set.insert(key, parsed); }
         }

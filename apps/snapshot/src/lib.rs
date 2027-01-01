@@ -135,7 +135,7 @@ pub fn status() -> Value {
 /// Gives one snapshot with its values, or None.
 pub fn detail(number: u64) -> Option<Value> {
     state().book.snapshots.get(&number).map(|snapshot| {
-        json!({"number": number, "name": snapshot.name, "saved_at": snapshot.saved_at, "values": snapshot.values, "router": snapshot.router, "page": snapshot.page, "parts": snapshot.parts})
+        json!({"number": number, "name": snapshot.name, "saved_at": snapshot.saved_at, "values": snapshot.values, "router": snapshot.router, "pairs": snapshot.pairs, "page": snapshot.page, "parts": snapshot.parts})
     })
 }
 
@@ -161,12 +161,13 @@ fn store_now(fields: &Map<String, Value>) -> Result<(), String> {
         return Err("nothing to store: no setting of the console is read".into());
     }
     let router = recall::router_routes();
+    let pairs = recall::pairs_now();
     let mut state = state();
     let before = state.book.snapshots.get(&number);
     let name = fields.get("name").and_then(Value::as_str).map(clean).filter(|name| !name.is_empty());
     let name = name.or_else(|| before.map(|snapshot| snapshot.name.clone())).unwrap_or_else(|| format!("SNAPSHOT {number}"));
     let parts = before.map(|snapshot| snapshot.parts.clone()).unwrap_or_default();
-    state.book.snapshots.insert(number, Snapshot { name, saved_at: now_milliseconds(), values, router, page, parts });
+    state.book.snapshots.insert(number, Snapshot { name, saved_at: now_milliseconds(), values, router, pairs, page, parts });
     store::save(&state.book)
 }
 
@@ -185,12 +186,16 @@ fn recall_now(number: u64, parts: Option<BTreeSet<String>>, fade_seconds: f64, p
     let written: BTreeSet<&String> = parts.difference(&safe.parts).collect();
     let now = console_now();
     let routes_now = if written.iter().any(|part| *part == "routes") { recall::router_routes() } else { Vec::new() };
-    let plan = recall::plan(&snapshot, &parts, &safe, fade_seconds, &now, &routes_now);
-    let (changed, missing) = (plan.immediate.len() + plan.faded.len() + plan.router.len(), plan.missing);
+    let mut plan = recall::plan(&snapshot, &parts, &safe, fade_seconds, &now, &routes_now);
+    // (the A and B settings of the equalisers; a pair counts as one change)
+    let pairs_now = if snapshot.pairs.is_empty() { Default::default() } else { recall::pairs_now() };
+    recall::plan_pairs(&mut plan, &snapshot, &parts, &safe, &pairs_now);
+    let (changed, missing) = (plan.immediate.len() + plan.faded.len() + plan.router.len() + plan.pairs.len(), plan.missing);
     let page = if written.iter().any(|part| *part == "routes" || *part == "monitor") { snapshot.page.clone() } else { Value::Null };
     // A recall that changes nothing (the same RECALL again) keeps the undo of the one before.
     let keeps = changed > 0 || (!page.is_null() && !page_before.is_null() && page != page_before);
-    let console = recall::before(&plan, &routes_now, if page.is_null() { Value::Null } else { page_before }, written.iter().map(|part| (*part).clone()).collect());
+    let mut console = recall::before(&plan, &routes_now, if page.is_null() { Value::Null } else { page_before }, written.iter().map(|part| (*part).clone()).collect());
+    console.pairs = recall::pairs_before(&plan, &pairs_now);
     let failures = recall::run(plan, fade_seconds, rewindle::client());
     let mut state = state();
     if keeps {
@@ -216,8 +221,10 @@ fn undo_recall() -> Result<(), String> {
     recall::stop_fade();
     let now = console_now();
     let routes_now = if before.console.router.is_empty() { Vec::new() } else { recall::router_routes() };
-    let plan = recall::plan(&before.console, &before.console.parts, &safe, 0.0, &now, &routes_now);
-    let (changed, missing) = (plan.immediate.len() + plan.router.len(), plan.missing);
+    let mut plan = recall::plan(&before.console, &before.console.parts, &safe, 0.0, &now, &routes_now);
+    let pairs_now = if before.console.pairs.is_empty() { Default::default() } else { recall::pairs_now() };
+    recall::plan_pairs(&mut plan, &before.console, &before.console.parts, &safe, &pairs_now);
+    let (changed, missing) = (plan.immediate.len() + plan.router.len() + plan.pairs.len(), plan.missing);
     let failures = recall::run(plan, 0.0, rewindle::client());
     let mut state = state();
     if failures.is_empty() {

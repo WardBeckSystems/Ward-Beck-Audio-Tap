@@ -9,6 +9,8 @@
 //! - the console's listen settings (the mode of SOLO, the place of PFL), which belong to the room and not to a scene,
 //! - any parameter that its module marked `without_undo`: what is not in the change log is of the moment,
 //! - names,
+//! - the A / B letter of an equaliser as a value (`pair`): a snapshot keeps both settings and the letter together, in
+//!   its `pairs` (recall.rs), so that one write sets them with no click,
 //! - test noise, a whole matrix preset key and the bank-wide `all_*` keys, which would overwrite the single settings,
 //! - the announcement settings of the transmitters (NMOS (Networked Media Open Specifications), RAVENNA (RAVENNA audio-over-IP technology), SAP (Session Announcement Protocol)).
 
@@ -22,7 +24,7 @@ pub const MODULES: [&str; 10] = ["faders", "a566", "premix", "pods", "matrix", "
 
 /// The last path words that are never in a snapshot. `replay` and `replay_set`: a recall must never put strips on the
 /// playback of the recorder, bring them back to their microphones, or change the set (XTM #430).
-const NEVER: [&str; 16] = ["replay", "replay_set", "solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
+const NEVER: [&str; 17] = ["replay", "replay_set", "solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap", "pair"];
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
@@ -151,6 +153,8 @@ mod tests {
         // A parameter marked `without_undo` is of the moment, whatever its name.
         assert_eq!(part_of(&parameter("faders", "faders/1/on", true).without_undo()), None);
         assert_eq!(part("racks", "racks/m1/all_mute", true), None);
+        // The A / B letter of an equaliser is in the snapshot's `pairs`, not a value of its own (XTM #445).
+        assert_eq!(part("racks", "racks/m462b-11/pair", true), None);
         assert_eq!(part("coms", "coms/line/1/level", false), None);
         assert_eq!(part_of(&Parameter::boolean("faders", "faders/1/on", "ON")), None, "a value that cannot be set");
     }

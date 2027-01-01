@@ -66,6 +66,22 @@ fn a_warm_pass_allocates_nothing_and_opens_no_file() {
     assert!(allocating.is_empty(), "{}", allocating.join("\n"));
 }
 
+/// The passes after a change of letter of an equaliser (pair.rs): the insert that leaves runs on a block that the worker
+/// keeps, and the audio thread does not free it when the fade is over.
+#[test]
+fn the_fade_after_a_change_of_letter_allocates_and_frees_nothing() {
+    let _one = lock(&ONE_RACK);
+    let mut rack = Rack::new("M462B.905", &source_name(0), "");
+    // (the stop flag of a running thread, as `set_source` sets it: with none the change is direct)
+    lock(&rack.module).stop = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    crate::pair::post("M462B.905", &rack.module, json!({"pair": {"A": {"lf_gain_db": 14.0}, "B": {"lf_gain_db": -14.0}}}).as_object().unwrap()).unwrap();
+    rack.run(20);
+    crate::pair::post("M462B.905", &rack.module, json!({"use": "B"}).as_object().unwrap()).unwrap();
+    assert!(lock(&rack.module).leaving.is_some());
+    assert_eq!(most(&mut rack, 40), Found::NOTHING);
+    assert!(lock(&rack.module).leaving.as_ref().is_some_and(|leaving| leaving.is_over()), "over, and still there: a route takes it away");
+}
+
 /// Another number of WAYS comes one look later; the ways that stay have no gap.
 #[test]
 fn another_number_of_ways_leaves_no_gap_in_the_others() {

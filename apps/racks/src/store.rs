@@ -15,7 +15,7 @@ fn file() -> PathBuf {
     wbs_log::log_path().with_file_name("racks.json")
 }
 
-/// Writes each module's source, KEY, KEY level, IN / OUT state and settings to racks.json.
+/// Writes each module's source, KEY, KEY level, IN / OUT state, settings and the other setting of its pair to racks.json.
 ///
 /// Why: the racks must come back as they were after a restart of the Tap. A failed write gives a warning in the log. Two
 /// routes save one after the other, so that the file has the last change; no route waits for the file otherwise.
@@ -26,7 +26,13 @@ pub(crate) fn save() {
         .into_iter()
         .map(|(id, module)| {
             let snapshot = lock(&module).snapshot();
-            (id, json!({"source": snapshot.source, "key": snapshot.key, "key_db": snapshot.key_decibels, "sidechain": snapshot.sidechain, "on": snapshot.on, "settings": snapshot.settings, "video": snapshot.video}))
+            let mut kept = json!({"source": snapshot.source, "key": snapshot.key, "key_db": snapshot.key_decibels, "sidechain": snapshot.sidechain, "on": snapshot.on, "settings": snapshot.settings, "video": snapshot.video});
+            // The A and B settings of an equaliser (pair.rs). `settings` is the one in use, so an older Tap plays it;
+            // with no B the entry is as an older Tap writes it.
+            if let Some(pair) = snapshot.pair_saved {
+                kept["pair"] = pair;
+            }
+            (id, kept)
         })
         .collect();
     let path = file();
@@ -90,6 +96,9 @@ pub fn start() {
             }
             if let Some(sidechain) = saved.get("sidechain").filter(|_| locked.insert.dsp.keyed()) {
                 let _ = locked.sidechain.take(sidechain);
+            }
+            if let Some(pair) = saved.get("pair").filter(|_| crate::pair::has_pair(&id)) {
+                crate::pair::restore(&mut locked, pair);
             }
             let settings = locked.insert.dsp.settings();
             locked.sidechain.heed(&settings);

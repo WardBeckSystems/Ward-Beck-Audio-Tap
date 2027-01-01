@@ -27,6 +27,10 @@ use wbs_plugin::rewindle::{self, Who};
 
 /// The route of the router's destinations.
 const ROUTER: &str = "/api/router";
+/// The route of the rack modules, which takes the A and B settings of an equaliser.
+const RACKS: &str = "/api/racks";
+/// The route that gives both settings of each equaliser in full.
+const PAIRS: &str = "/api/racks/pairs";
 /// The route of a recall.
 const SNAPSHOT: &str = "/api/snapshot";
 /// The time between two steps of a fade.
@@ -66,6 +70,8 @@ pub struct Plan {
     pub faded: Vec<Change>,
     /// router destinations to set
     pub router: Vec<Value>,
+    /// the A and B settings of equalisers to set: rack id → {in_use, A, B}
+    pub pairs: BTreeMap<String, Value>,
     /// parameters of the snapshot that the Tap does not have now
     pub missing: usize,
 }
@@ -115,6 +121,36 @@ pub fn router_routes() -> Vec<Value> {
         .collect()
 }
 
+/// Gives both settings of each equaliser that has a B, and of every M462P, as the racks give them now: rack id →
+/// {path, in_use, A, B}. Empty with no racks, or with a Tap from before the pairs.
+pub fn pairs_now() -> BTreeMap<String, Value> {
+    let Some(answer) = wbs_plugin::route_get(PAIRS, "").and_then(|result| params::reply_value(&result)) else { return BTreeMap::new() };
+    answer["pairs"].as_object().into_iter().flatten().map(|(id, pair)| (id.clone(), pair.clone())).collect()
+}
+
+/// Gives what a pair sets: the letter in use and both settings, with no path.
+fn pair_body(pair: &Value) -> Value {
+    json!({"in_use": pair["in_use"], "A": pair["A"], "B": pair["B"]})
+}
+
+/// Adds to `plan` the pairs of `snapshot` that differ from `now`. A pair belongs to the part `eq`. When a safe holds
+/// the module, or any setting of it, its pair stays. A module that has no B now and had none in the snapshot is not
+/// here: its settings are single values, as before.
+pub fn plan_pairs(plan: &mut Plan, snapshot: &Snapshot, parts: &BTreeSet<String>, safe: &Safe, now: &BTreeMap<String, Value>) {
+    if !parts.contains("eq") || safe.parts.contains("eq") {
+        return;
+    }
+    for (id, pair) in &snapshot.pairs {
+        let path = pair["path"].as_str().unwrap_or_default();
+        let below = format!("{path}/");
+        let held = safe.holds(path) || safe.paths.iter().any(|safe_path| safe_path.starts_with(&below));
+        let wanted = pair_body(pair);
+        if !held && now.get(id).map(pair_body).as_ref() != Some(&wanted) {
+            plan.pairs.insert(id.clone(), wanted);
+        }
+    }
+}
+
 /// Makes the plan of a recall of `snapshot`: the parts in `parts`, without the safes.
 pub fn plan(snapshot: &Snapshot, parts: &BTreeSet<String>, safe: &Safe, fade_seconds: f64, now: &[Entry], routes_now: &[Value]) -> Plan {
     let wanted = |part: &str| parts.contains(part) && !safe.parts.contains(part);
@@ -150,8 +186,20 @@ pub fn plan(snapshot: &Snapshot, parts: &BTreeSet<String>, safe: &Safe, fade_sec
     plan
 }
 
+/// Gives the pairs that `plan` is about to set, as they are now, for the snapshot that undoes the plan. A module that
+/// has no B now gets none back: its A is in the single values.
+pub fn pairs_before(plan: &Plan, now: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    plan.pairs
+        .keys()
+        .map(|id| {
+            let path = format!("racks/{}", id.to_ascii_lowercase().replace('.', "-"));
+            (id.clone(), now.get(id).cloned().unwrap_or_else(|| json!({"path": path, "in_use": "A", "B": null})))
+        })
+        .collect()
+}
+
 /// Gives what `plan` is about to change, as it is now: a snapshot whose recall undoes the plan. `routes_now` are the
-/// router's destinations before; `page` and `parts` are the caller's own.
+/// router's destinations before; `page` and `parts` are the caller's own. The pairs come from `pairs_before`.
 pub fn before(plan: &Plan, routes_now: &[Value], page: Value, parts: BTreeSet<String>) -> Snapshot {
     let values = plan.immediate.iter().chain(&plan.faded).map(|change| (change.entry.param.path.clone(), change.entry.value.clone())).collect();
     let router = plan
@@ -226,6 +274,18 @@ pub fn run(plan: Plan, fade_seconds: f64, who: Who) -> Vec<String> {
             match wbs_plugin::route_post(ROUTER, &route.to_string()) {
                 Some(Ok(Reply::Json(status, _))) if status < 400 => {}
                 _ => failures.push(format!("{ROUTER}: {route} not set")),
+            }
+        }
+        // both settings of an equaliser and its letter, in one write with no click, before its single settings
+        for (id, pair) in &plan.pairs {
+            let mut setting = serde_json::Map::new();
+            if let Value::Object(wanted) = pair {
+                // (a letter that the snapshot does not have stays as it is: only what is named is sent)
+                setting.extend(wanted.iter().filter(|(key, value)| key.as_str() == "B" || !value.is_null()).map(|(key, value)| (key.clone(), value.clone())));
+            }
+            match wbs_plugin::route_post(RACKS, &json!({"id": id, "pair": setting}).to_string()) {
+                Some(Ok(Reply::Json(status, _))) if status < 400 => {}
+                _ => failures.push(format!("{RACKS}: the A and B settings of {id} not set")),
             }
         }
         for change in rest {
@@ -390,6 +450,45 @@ mod tests {
         let plan = plan(&snapshot, &all_parts(), &Safe::default(), 3.0, &now, &[]);
         assert_eq!(paths(&plan.faded), ["faders/1/level"]);
         assert_eq!(plan.immediate.len(), 3);
+    }
+
+    /// Gives a pair as GET /api/racks/pairs gives it.
+    fn pair(id: &str, in_use: &str, first_gain: f64, second_gain: Option<f64>) -> (String, Value) {
+        let second = second_gain.map(|gain| json!({"lf_gain_db": gain, "bands": vec![gain; 32]}));
+        (id.to_string(), json!({"path": format!("racks/{}", id.to_ascii_lowercase().replace('.', "-")), "in_use": in_use, "A": {"lf_gain_db": first_gain, "bands": vec![first_gain; 32]}, "B": second}))
+    }
+
+    #[test]
+    fn both_settings_of_an_equaliser_come_back_where_they_differ_and_are_not_safe() {
+        let snapshot = Snapshot { pairs: [pair("M462B.11", "B", 3.0, Some(-2.0)), pair("M462B.12", "A", 1.0, Some(2.0)), pair("M462P", "A", 4.0, None), pair("M462.3", "B", 0.0, Some(5.0))].into(), ..Snapshot::default() };
+        // now: .11 has another letter, .12 is the same, the M462P has other bands, M462.3 has no B (so it is not listed)
+        let now: BTreeMap<String, Value> = [pair("M462B.11", "A", 3.0, Some(-2.0)), pair("M462B.12", "A", 1.0, Some(2.0)), pair("M462P", "A", 0.0, None)].into();
+        let mut planned = Plan::default();
+        plan_pairs(&mut planned, &snapshot, &all_parts(), &Safe::default(), &now);
+        assert_eq!(planned.pairs.keys().collect::<Vec<_>>(), ["M462.3", "M462B.11", "M462P"]);
+        assert_eq!(planned.pairs["M462B.11"], json!({"in_use": "B", "A": {"lf_gain_db": 3.0, "bands": vec![3.0; 32]}, "B": {"lf_gain_db": -2.0, "bands": vec![-2.0; 32]}}), "both settings and the letter, with no path");
+        assert_eq!(planned.pairs["M462P"]["A"]["bands"].as_array().unwrap().len(), 32, "all 32 bands of an M462P");
+        // UNDO RECALL: the pairs as they were; a module with no B gets none back
+        let earlier = pairs_before(&planned, &now);
+        assert_eq!((earlier["M462B.11"]["in_use"].clone(), earlier["M462P"]["A"]["lf_gain_db"].clone()), (json!("A"), json!(0.0)));
+        assert_eq!(earlier["M462.3"], json!({"path": "racks/m462-3", "in_use": "A", "B": null}));
+        let mut undone = Plan::default();
+        plan_pairs(&mut undone, &Snapshot { pairs: earlier, ..Snapshot::default() }, &all_parts(), &Safe::default(), &[pair("M462B.11", "B", 3.0, Some(-2.0)), pair("M462P", "A", 4.0, None), pair("M462.3", "B", 0.0, Some(5.0))].into());
+        assert_eq!(undone.pairs.keys().collect::<Vec<_>>(), ["M462.3", "M462B.11", "M462P"]);
+        assert_eq!(undone.pairs["M462.3"], json!({"in_use": "A", "A": null, "B": null}), "B goes; A comes back with the single settings");
+        // a safe on the module, or on one setting of it, keeps its pair; a scope without the equalisers keeps all
+        let safe = Safe { paths: ["racks/m462b-11/lf_gain_db".to_string(), "racks/m462p".to_string()].into(), ..Safe::default() };
+        let mut kept = Plan::default();
+        plan_pairs(&mut kept, &snapshot, &all_parts(), &safe, &now);
+        assert_eq!(kept.pairs.keys().collect::<Vec<_>>(), ["M462.3"]);
+        let mut scoped = Plan::default();
+        plan_pairs(&mut scoped, &snapshot, &BTreeSet::from(["faders".to_string()]), &Safe::default(), &now);
+        plan_pairs(&mut scoped, &snapshot, &all_parts(), &Safe { parts: ["eq".to_string()].into(), ..Safe::default() }, &now);
+        assert!(scoped.pairs.is_empty());
+        // a snapshot from before has no pairs: nothing of a pair is written
+        let mut older = Plan::default();
+        plan_pairs(&mut older, &Snapshot::default(), &all_parts(), &Safe::default(), &now);
+        assert!(older.pairs.is_empty());
     }
 
     #[test]

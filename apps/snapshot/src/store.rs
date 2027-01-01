@@ -20,6 +20,9 @@ pub struct Snapshot {
     pub values: BTreeMap<String, Value>,
     /// the routed destinations of the router: {"out" | "ins_ch" | "ins_sg" | "ins_pre_eq" | "ins_post": number, "inputs": [flow]}
     pub router: Vec<Value>,
+    /// the A and B settings of the equalisers, as GET /api/racks/pairs gives them: rack id → {path, in_use, A, B}.
+    /// Empty in a snapshot from before (XTM (Ward-Beck XTM console) issue 445): its recall writes the setting in use.
+    pub pairs: BTreeMap<String, Value>,
     /// what the page that stored it keeps of its own (its monitor and meter routes); the Tap does not read it
     pub page: Value,
     /// the parts that a recall of this snapshot writes; empty = all
@@ -102,7 +105,12 @@ impl Book {
             .snapshots
             .iter()
             .map(|(number, snapshot)| {
-                (number.to_string(), json!({"name": snapshot.name, "saved_at": snapshot.saved_at, "values": snapshot.values, "router": snapshot.router, "page": snapshot.page, "parts": snapshot.parts}))
+                let mut kept = json!({"name": snapshot.name, "saved_at": snapshot.saved_at, "values": snapshot.values, "router": snapshot.router, "page": snapshot.page, "parts": snapshot.parts});
+                // (with no pair the entry is as an older Tap writes it)
+                if !snapshot.pairs.is_empty() {
+                    kept["pairs"] = json!(snapshot.pairs);
+                }
+                (number.to_string(), kept)
             })
             .collect();
         json!({
@@ -125,6 +133,7 @@ impl Book {
                     saved_at: entry["saved_at"].as_u64().unwrap_or(0),
                     values: with_the_first_input_picked(entry["values"].as_object().into_iter().flatten().map(|(path, value)| (path.clone(), value.clone())).collect()),
                     router: entry["router"].as_array().cloned().unwrap_or_default(),
+                    pairs: entry["pairs"].as_object().into_iter().flatten().map(|(id, pair)| (id.clone(), pair.clone())).collect(),
                     page: entry["page"].clone(),
                     parts: strings(&entry["parts"]),
                 };
@@ -164,8 +173,13 @@ mod tests {
     #[test]
     fn a_book_goes_through_its_file_form() {
         let mut book = Book::default();
-        let snapshot = Snapshot { name: "OPEN".into(), saved_at: 7, values: [("faders/1/level".to_string(), json!(-6.0))].into(), router: vec![json!({"out": 1, "inputs": ["a"]})], page: json!({"x": 1}), parts: ["faders".to_string()].into() };
-        book.snapshots.insert(3, snapshot);
+        let snapshot = Snapshot { name: "OPEN".into(), saved_at: 7, values: [("faders/1/level".to_string(), json!(-6.0))].into(), router: vec![json!({"out": 1, "inputs": ["a"]})], page: json!({"x": 1}), parts: ["faders".to_string()].into(), ..Snapshot::default() };
+        book.snapshots.insert(3, snapshot.clone());
+        // a snapshot from before has no pairs, and its entry has no such key; one with a pair keeps both settings
+        assert!(book.json()["snapshots"]["3"].get("pairs").is_none());
+        let pair = json!({"path": "racks/m462b-11", "in_use": "B", "A": {"lf_gain_db": 3.0}, "B": {"lf_gain_db": -2.0}});
+        book.snapshots.insert(4, Snapshot { pairs: [("M462B.11".to_string(), pair.clone())].into(), ..snapshot });
+        assert_eq!(Book::from_json(&book.json()).snapshots[&4].pairs["M462B.11"], pair);
         book.safe.paths.insert("faders/3".into());
         book.cues = vec![Cue { snapshot: 3, fade_seconds: 2.5 }];
         book.cursor = Some(0);

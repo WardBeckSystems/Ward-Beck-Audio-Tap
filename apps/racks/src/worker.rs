@@ -167,6 +167,8 @@ struct RackBuffers {
     ways: Vec<Vec<Vec<f32>>>,
     /// The block in double precision, as the writer takes it.
     written: Buffers<f64>,
+    /// The block through the insert that leaves after a change of letter (pair.rs).
+    leaving: Buffers<f32>,
 }
 
 /// The size of the block of one pass.
@@ -195,7 +197,7 @@ impl<'done> Worker<'done> {
             reader: None,
             watch: None,
             key: None,
-            buffers: RackBuffers { block: Buffers::new(MAXIMUM_CHANNELS), key: Buffers::new(MAXIMUM_CHANNELS), ways: Vec::new(), written: Buffers::new(MAXIMUM_CHANNELS) },
+            buffers: RackBuffers { block: Buffers::new(MAXIMUM_CHANNELS), key: Buffers::new(MAXIMUM_CHANNELS), ways: Vec::new(), written: Buffers::new(MAXIMUM_CHANNELS), leaving: Buffers::new(MAXIMUM_CHANNELS) },
             pace: Pace::new(now(), ACTIVE_WAKE, REST_WAKE),
             hold: None,
         }
@@ -323,7 +325,7 @@ impl<'done> Worker<'done> {
 
     /// Runs the module's DSP on the block in place, holds its peaks and writes the output. Gives whether sound came in.
     fn run_insert(&mut self, frames: Frames) -> bool {
-        let RackBuffers { block, key: key_buffer, written, .. } = &mut self.buffers;
+        let RackBuffers { block, key: key_buffer, written, leaving: leaving_buffer, .. } = &mut self.buffers;
         let channels = block.first_mutable(frames.channel_count);
         let keyed = self.key.as_ref().filter(|key| !key.is_let_go()).map_or(&[][..], |key| key.block());
         let mut locked = lock(&self.module);
@@ -337,10 +339,23 @@ impl<'done> Worker<'done> {
         if !keyed.is_empty() {
             peaks_at_rate(keyed, &mut locked.key_peak, frames.rate);
         }
+        // After a change of letter (pair.rs) the insert that leaves gets the same block, before the one in use changes it.
+        let old = match &locked.leaving {
+            Some(leaving) if !leaving.is_over() => {
+                let copy = leaving_buffer.silent(channels.len(), frames.frame_count);
+                copy.iter_mut().zip(channels.iter()).for_each(|(copy, channel)| copy.copy_from_slice(channel));
+                Some(copy)
+            }
+            _ => None,
+        };
         if locked.insert.on {
-            let mut slices: [&mut [f32]; MAXIMUM_CHANNELS] = std::array::from_fn(|_| <&mut [f32]>::default());
-            slices.iter_mut().zip(channels.iter_mut()).for_each(|(slice, channel)| *slice = channel);
-            locked.insert.dsp.process_keyed(frames.rate, &mut slices[..frames.channel_count], &slices_of(keyed)[..keyed.len()]);
+            locked.insert.dsp.process_keyed(frames.rate, &mut mutable_slices_of(channels)[..frames.channel_count], &slices_of(keyed)[..keyed.len()]);
+        }
+        if let (Some(old), Some(leaving)) = (old, &mut locked.leaving) {
+            if leaving.insert.on {
+                leaving.insert.dsp.process_keyed(frames.rate, &mut mutable_slices_of(old)[..frames.channel_count], &[]);
+            }
+            leaving.blend(frames.rate, channels, old);
         }
         peaks_at_rate(channels, &mut locked.out_peak, frames.rate);
         // Under the lock of the module: the clerk takes the flow out under it before it closes it.
@@ -370,6 +385,13 @@ fn level_key<'key>(module: &mut crate::Module, rate: u32, keyed: &'key [Vec<f32>
         louder.iter_mut().zip(channel).for_each(|(sample, original)| *sample = original * gain);
     }
     louder
+}
+
+/// Gives `channels` as slices that the DSP changes, on the stack.
+fn mutable_slices_of(channels: &mut [Vec<f32>]) -> [&mut [f32]; MAXIMUM_CHANNELS] {
+    let mut slices: [&mut [f32]; MAXIMUM_CHANNELS] = std::array::from_fn(|_| <&mut [f32]>::default());
+    slices.iter_mut().zip(channels.iter_mut()).for_each(|(slice, channel)| *slice = channel);
+    slices
 }
 
 /// Gives `channels` as slices on the stack. Why: the DSP takes slices, and a list of them would allocate in each pass.

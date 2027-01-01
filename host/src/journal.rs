@@ -469,7 +469,7 @@ fn settle() {
 /// Gives the body of the POST /api/racks that does what GET /api/racks/<id>?<query> does (apps/racks/src/plugin.rs
 /// `by_url`, which reads the same query); None when the GET sets nothing.
 fn rack_command(path: &str, query: &str) -> Option<Value> {
-    let id = path.strip_prefix("/api/racks/").filter(|id| !["", "flows", "gang"].contains(id))?;
+    let id = path.strip_prefix("/api/racks/").filter(|id| !["", "flows", "gang", "pairs"].contains(id))?;
     let mut fields = Map::new();
     let mut settings = Map::new();
     for part in query.split('&').filter(|part| !part.is_empty()) {
