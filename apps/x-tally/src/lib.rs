@@ -364,6 +364,22 @@ fn publish(master: &Master, lamps: &[Lamp]) {
     }
 }
 
+/// The owner of the TSL (Television Systems Limited) outputs in the book of receipts.
+const DESTINATIONS_OWNER: &str = "tally-tsl-out";
+
+/// Gives the TSL outputs that are ON as receivers of the lamp colours. Their proof is `sent`: a TSL display never
+/// answers, so it is never shown as received (XTM (Ward-Beck XTM console) issue 451).
+fn destination_receivers(master: &Master, lamp_count: usize) -> Vec<wbs_tally::receipts::Receiver> {
+    let paths: Vec<String> = (1..=lamp_count).map(|number| format!("tally/lamp/{number}/colour")).collect();
+    master
+        .destinations
+        .iter()
+        .enumerate()
+        .filter(|(_, destination)| destination.on && !destination.host.is_empty())
+        .map(|(index, destination)| wbs_tally::receipts::Receiver { name: format!("tsl-out-{}", index + 1), label: format!("TSL OUT {}", destination.name), can: wbs_tally::receipts::Proof::Sent, paths: paths.clone() })
+        .collect()
+}
+
 /// Puts the picks and names kept in the STATEBASE into the master. Why: cams.rs restores them at the start.
 pub(crate) fn restore_kept(statebase: &Value) {
     cams::apply_kept(statebase, &mut lock().master);
@@ -398,6 +414,8 @@ fn tick(sockets: &mut Sender) {
     let (lamps, found) = lamps_now(&master, &mixer_tallies());
     if publish_due(&master, &lamps) {
         publish(&master, &lamps);
+        // with the lamps, so at each change and each 2 seconds: a store that started later learns them
+        wbs_tally::receipts::set_receivers(DESTINATIONS_OWNER, &destination_receivers(&master, lamps.len()));
     }
     push_ptz(&master, &lamps);
     let due = {
@@ -488,6 +506,22 @@ mod tests {
 
     fn lamps() -> Vec<Lamp> {
         (0..LAMPS).map(|index| Lamp { source: index + 1, name: format!("CAM {}", index + 1), colour: if index == 0 { Colour::Red } else if index == 1 { Colour::Green } else { Colour::Off } }).collect()
+    }
+
+    /// A TSL output that is ON is a receiver of each lamp colour with the proof `sent`; one that is off or has no
+    /// host is none. Why: a display that cannot answer is never shown as received.
+    #[test]
+    fn a_destination_that_is_on_is_a_receiver_that_only_gets_sent() {
+        let mut master = Master::default();
+        for destination in &mut master.destinations {
+            destination.on = false;
+        }
+        master.destinations[1] = Destination { name: "MV".into(), host: "127.0.0.1".into(), port: 8900, tcp: false, version: Version::V5, address: 0, screen: 0, on: true };
+        master.destinations[2] = Destination { name: "NONE".into(), host: String::new(), port: 8900, tcp: false, version: Version::V5, address: 0, screen: 0, on: true };
+        let receivers = destination_receivers(&master, 2);
+        assert_eq!(receivers.len(), 1);
+        assert_eq!((receivers[0].name.as_str(), receivers[0].label.as_str(), receivers[0].can), ("tsl-out-2", "TSL OUT MV", wbs_tally::receipts::Proof::Sent));
+        assert_eq!(receivers[0].paths, ["tally/lamp/1/colour", "tally/lamp/2/colour"]);
     }
 
     /// v5 over UDP: one datagram with 16 displays arrives, byte for byte the encoder's.

@@ -15,19 +15,26 @@
 //! that a show of the venue is ON AIR, amber in REHEARSE and never red then, and dark OFF AIR. Microphones, faders,
 //! cameras and TEST ALL do not change it. `record_from` is ignored for it.
 //!
+//! Receipts (lamp_receipts.rs, XTM issue 451): a lamp that says what it shows (`shown` in its health report) is a
+//! receiver that confirms the tallies that it follows.
+//!
 //! API (Application Programming Interface):
 //! ```text
 //! GET  /api/tally/lamps {sacn: {on, universe, priority, destination, error}, mqtt: {on, host, port, username,
 //!                        password_set, prefix, connected, error}, fail_safe, venue_fail_safe, stale_seconds, low_volts,
 //!                        lamps: [{number, name, follow, brightness, universe, record_from, state, left, right,
 //!                        identify, heard_seconds (-1: never), battery_volts, signal_decibel_milliwatts, firmware, address, stale,
-//!                        low_battery, known}],
+//!                        low_battery, known, confirms, shown, receipt ("sent"|"waiting"|"shown"|"not_received")}],
 //!                        venues: [{name, state, lamps: [number], unproven: [number]}]}
 //! POST /api/tally/lamps {sacn: {…}} | {mqtt: {…, password?}} | {fail_safe: "off"|"programme"} |
 //!                       {venue_fail_safe: "off"|"programme"} | {stale_seconds} |
-//!                       {low_volts} | {lamp, name?, follow? ("": removed), brightness?, universe?, record_from?} |
-//!                       {identify: lamp} | {health: lamp, battery_volts?, signal_decibel_milliwatts?, firmware?, address?}
+//!                       {low_volts} | {lamp, name?, follow? ("": removed), brightness?, universe?, record_from?, confirms?} |
+//!                       {identify: lamp} | {health: lamp, battery_volts?, signal_decibel_milliwatts?, firmware?, address?,
+//!                       shown?, shown_changed_at?}
 //! ```
+
+#[path = "lamp_receipts.rs"]
+mod lamp_receipts;
 
 use crate::display::key_of;
 use crate::mqtt;
@@ -74,6 +81,8 @@ struct Device {
     /// 0: in the shared universe
     universe: u16,
     record_from: String,
+    /// The lamp says what it shows (lamp_receipts.rs): it is a receiver that can confirm.
+    confirms: bool,
 }
 
 #[derive(Clone, Default)]
@@ -83,6 +92,8 @@ struct Health {
     signal_decibel_milliwatts: Option<f64>,
     firmware: String,
     address: String,
+    /// What the lamp said that it shows: (the state, its `shown_changed_at`, when it was heard).
+    shown: Option<(String, Option<String>, Instant)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -147,6 +158,12 @@ struct Lamps {
     mqtt_error: String,
     /// counts up when the broker's settings change: the session ends and starts again
     broker_generation: u64,
+    /// When the light of each lamp last changed: (the `changed_at` text of its state message, the moment).
+    changed: HashMap<usize, (String, Instant)>,
+    /// The receipt word of each lamp, as the book of the receipts has it (lamp_receipts.rs).
+    receipts: HashMap<usize, String>,
+    /// A setting changed outside a POST (a lamp became one that confirms): the next round saves.
+    unsaved: bool,
 }
 
 impl Lamps {
@@ -167,6 +184,9 @@ impl Lamps {
             connected: false,
             mqtt_error: String::new(),
             broker_generation: 0,
+            changed: HashMap::new(),
+            receipts: HashMap::new(),
+            unsaved: false,
         }
     }
 
@@ -215,7 +235,7 @@ fn saved(lamps: &Lamps) -> Value {
         json!({"stale_seconds": lamps.stale_seconds}),
         json!({"low_volts": lamps.low_volts}),
     ];
-    bodies.extend(lamps.devices.iter().map(|(number, device)| json!({"lamp": number, "name": device.name, "follow": device.follow, "brightness": device.brightness, "universe": device.universe, "record_from": device.record_from})));
+    bodies.extend(lamps.devices.iter().map(|(number, device)| json!({"lamp": number, "confirms": device.confirms, "name": device.name, "follow": device.follow, "brightness": device.brightness, "universe": device.universe, "record_from": device.record_from})));
     Value::Array(bodies)
 }
 
@@ -267,7 +287,8 @@ fn venue_light(state: &str) -> Option<Light> {
 ///
 /// Why a function of its own: `apply` only picks the part of the settings that a POST names.
 fn apply_lamp(lamps: &mut Lamps, number: usize, body: &Map<String, Value>) -> Result<(), String> {
-    let mut device = lamps.devices.get(&number).cloned().unwrap_or(Device { name: format!("LAMP {number}"), follow: String::new(), brightness: 100, universe: 0, record_from: String::new() });
+    let mut device = lamps.devices.get(&number).cloned().unwrap_or(Device { name: format!("LAMP {number}"), follow: String::new(), brightness: 100, universe: 0, record_from: String::new(), confirms: false });
+    device.confirms = lamp_receipts::confirms_of(body, device.confirms)?;
     if let Some(name) = body.get("name") { device.name = short_text(name, "name")?; }
     if let Some(follow) = body.get("follow") { device.follow = short_text(follow, "follow")?; }
     if let Some(brightness) = body.get("brightness") { device.brightness = whole(brightness, "brightness", 0, 100)? as u8; }
@@ -276,6 +297,7 @@ fn apply_lamp(lamps: &mut Lamps, number: usize, body: &Map<String, Value>) -> Re
     if device.follow.is_empty() {
         lamps.devices.remove(&number);
         lamps.lights.remove(&number);
+        lamps.changed.remove(&number);
         lamps.health.remove(&number);
         lamps.venue_known.remove(&number);
     } else if follows(&device.follow) {
@@ -354,6 +376,7 @@ fn take_health(lamps: &mut Lamps, number: usize, report: &Map<String, Value>, no
             *kept = text;
         }
     }
+    lamp_receipts::take_shown(lamps, number, report, now);
     Ok(())
 }
 
@@ -407,7 +430,7 @@ fn fail_state<'lamps>(lamps: &'lamps Lamps, device: &Device, light: Light) -> &'
 fn state_message(lamps: &Lamps, number: usize, now: Instant) -> Option<String> {
     let device = lamps.devices.get(&number)?;
     let light = lamps.lights.get(&number).copied().unwrap_or_default();
-    Some(json!({"state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "brightness": device.brightness, "identify": lamps.identifying(number, now), "fail_safe": fail_state(lamps, device, light)}).to_string())
+    Some(json!({"state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "brightness": device.brightness, "identify": lamps.identifying(number, now), "fail_safe": fail_state(lamps, device, light), "changed_at": lamp_receipts::changed_at(lamps, number)}).to_string())
 }
 
 /// True when nothing proves that lamp `number` is there: it never reported, or its reports stopped.
@@ -454,6 +477,7 @@ fn reply(lamps: &Lamps, now: Instant) -> Value {
             "state": light.state.name(), "left": hexadecimal(light.left), "right": hexadecimal(light.right), "identify": lamps.identifying(*number, now),
             "heard_seconds": health.heard.map_or(-1, |heard| now.saturating_duration_since(heard).as_secs() as i64), "battery_volts": health.battery_volts, "signal_decibel_milliwatts": health.signal_decibel_milliwatts,
             "firmware": health.firmware, "address": health.address, "stale": lamps.stale(*number, now), "low_battery": lamps.low_battery(*number),
+            "confirms": device.confirms, "shown": health.shown.as_ref().map(|(shown, _, _)| shown.as_str()), "receipt": lamps.receipts.get(number).map_or("sent", String::as_str),
             "known": venue_of(&device.follow).is_none() || lamps.venue_known.get(number).copied().unwrap_or(false)})
     }).collect();
     let (sacn, broker) = (&lamps.sacn, &lamps.broker);
@@ -489,6 +513,7 @@ pub fn quiet(body: &str) -> bool {
 pub struct Output {
     sender: Option<(wbs_sacn::Sender, Sacn)>,
     written: HashMap<String, Value>,
+    receipts: lamp_receipts::Round,
 }
 
 /// One round: each lamp's light from what it follows, the health tallies, and sACN. MQTT has its own thread.
@@ -523,7 +548,7 @@ pub fn tick(output: &mut Output) {
             let Some(device) = lamps.devices.get(&number) else { continue };
             let venue = venue_of(&device.follow).is_some();
             if let Some(light) = light {
-                lamps.lights.insert(number, light);
+                lamp_receipts::show(&mut lamps, number, light);
                 if venue {
                     lamps.venue_known.insert(number, true);
                 }
@@ -549,6 +574,7 @@ pub fn tick(output: &mut Output) {
     for (tally, label, value) in tallies {
         wbs_tally::set(&tally, &label, "TALLY", value, "tap");
     }
+    lamp_receipts::round(&mut output.receipts, now);
 }
 
 /// Offers the universes of the lamps to the sACN sender; it ends the streams when sACN is off.
@@ -911,6 +937,112 @@ mod tests {
             set(&mut again, body.clone());
         }
         assert_eq!((again.venue_fail_safe.as_str(), again.devices[&4].follow.as_str()), ("off", "venue studio"));
+    }
+
+    /// Two ON AIR lights on one venue tally (XTM issue 451). Both say what they show; then one is dead. Its own
+    /// receipt says not received, the other one received, and "received by all" is off. An answer for an older
+    /// light does not count.
+    #[test]
+    fn of_two_lamps_on_one_tally_the_dead_one_is_not_received() {
+        use wbs_tally::receipts;
+        let _alone = alone();
+        let path = "venue/receipthall/state";
+        venue_state("receipthall", "off_air");
+        for number in [11, 12] {
+            post(json!({"lamp": number, "follow": "venue receipthall", "confirms": true}).as_object().unwrap()).unwrap();
+        }
+        let mut output = Output::default();
+        // One round of the lamps, after the time between two rounds of the receipts, and a settle as the store does.
+        let round = |output: &mut Output| {
+            std::thread::sleep(Duration::from_millis(260));
+            tick(output);
+            receipts::settle(wbs_common::now_seconds());
+        };
+        let changed_at = |number: usize| serde_json::from_str::<Value>(&state_message(&lock(), number, Instant::now()).unwrap()).unwrap()["changed_at"].as_str().unwrap().to_string();
+        let answer = |number: usize, shown: &str, shown_changed_at: Option<String>| {
+            let mut report = json!({"health": number, "shown": shown});
+            if let Some(text) = shown_changed_at {
+                report["shown_changed_at"] = json!(text);
+            }
+            post(report.as_object().unwrap()).unwrap();
+        };
+        let state_of = |name: &str| receipts::receipts(Some(path))["tallies"][0]["receivers"].as_array().unwrap().iter().find(|receiver| receiver["name"] == name).map(|receiver| receiver["state"].as_str().unwrap().to_string()).unwrap();
+        let lamp = |number: u64| status()["lamps"].as_array().unwrap().iter().find(|lamp| lamp["number"] == number).cloned().unwrap();
+        tick(&mut output);
+        assert!(!changed_at(11).is_empty(), "the state message has the time of the last change of the light");
+        assert_eq!((lamp(11)["confirms"].as_bool(), lamp(11)["shown"].as_str()), (Some(true), None));
+        // Both lamps are dark and say so.
+        answer(11, "off", Some(changed_at(11)));
+        answer(12, "off", Some(changed_at(12)));
+        round(&mut output);
+        assert_eq!((state_of("lamp-11"), state_of("lamp-12")), ("received".to_string(), "received".to_string()));
+        assert_eq!(wbs_tally::value(&receipts::whole_path(path)), Some(json!(true)));
+        // The venue goes ON AIR. Lamp 11 shows it. Lamp 12 is dead: it says nothing more.
+        let dark_at = changed_at(12);
+        venue_state("receipthall", "on_air");
+        tick(&mut output);
+        assert_ne!(changed_at(12), dark_at, "a new light has a new time");
+        answer(11, "programme", Some(changed_at(11)));
+        round(&mut output);
+        assert_eq!(state_of("lamp-11"), "received");
+        assert_ne!(state_of("lamp-12"), "received");
+        std::thread::sleep(Duration::from_secs_f64(receipts::wait_seconds()));
+        round(&mut output);
+        assert_eq!((state_of("lamp-11"), state_of("lamp-12")), ("received".to_string(), "not_received".to_string()));
+        assert_eq!(wbs_tally::value(&receipts::receiver_path(path, "lamp-11")), Some(json!(true)));
+        assert_eq!(wbs_tally::value(&receipts::receiver_path(path, "lamp-12")), Some(json!(false)));
+        assert_eq!(wbs_tally::value(&receipts::whole_path(path)), Some(json!(false)), "received by all is off");
+        assert_eq!(receipts::receipts(Some(path))["faults"].as_array().unwrap().iter().filter(|fault| fault["receiver"] == "lamp-12").count(), 1, "one dead lamp is one fault");
+        assert_eq!((lamp(11)["receipt"].as_str(), lamp(12)["receipt"].as_str()), (Some("shown"), Some("not_received")));
+        assert_eq!(wbs_tally::value("tally/device/12/receipt"), Some(json!("not_received")));
+        // An answer for the old light does not count, and neither does the wrong state for the new light.
+        answer(12, "off", Some(dark_at));
+        round(&mut output);
+        assert_eq!(state_of("lamp-12"), "not_received");
+        answer(12, "off", Some(changed_at(12)));
+        round(&mut output);
+        assert_eq!(state_of("lamp-12"), "not_received");
+        // The lamp comes back, with no `shown_changed_at`: a report after the change counts.
+        answer(12, "programme", None);
+        round(&mut output);
+        assert_eq!(state_of("lamp-12"), "received");
+        assert_eq!(wbs_tally::value(&receipts::whole_path(path)), Some(json!(true)));
+        // A lamp that never said what it shows is only sent to: it holds nothing back and is never "received".
+        post(json!({"lamp": 12, "confirms": false}).as_object().unwrap()).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        round(&mut output);
+        assert_eq!(state_of("lamp-12"), "cannot");
+        std::thread::sleep(Duration::from_secs(1));
+        round(&mut output);
+        assert_eq!(lamp(12)["receipt"], "sent");
+        for number in [11, 12] {
+            post(json!({"lamp": number, "follow": ""}).as_object().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_lamp_follows_the_tallies_of_what_it_is_set_to() {
+        assert_eq!(lamp_receipts::paths_of("lamp 3"), ["tally/lamp/3/colour"]);
+        assert_eq!(lamp_receipts::paths_of("display 0.5"), ["tsl/0/5/left", "tsl/0/5/right"]);
+        assert_eq!(lamp_receipts::paths_of("venue arena"), ["venue/arena/state"]);
+        assert!(lamp_receipts::paths_of("nothing").is_empty());
+        let report = json!({"tallies": [
+            {"receivers": [{"name": "lamp-1", "state": "received"}, {"name": "lamp-2", "state": "cannot"}, {"name": "screen-ab12", "state": "not_received"}]},
+            {"receivers": [{"name": "lamp-1", "state": "not_received"}, {"name": "lamp-3", "state": "waiting"}]}]});
+        let states = lamp_receipts::states_of(&report);
+        assert_eq!((states[&1].as_str(), states[&2].as_str(), states[&3].as_str(), states.len()), ("not_received", "sent", "waiting", 3), "the worst of the tallies of a lamp");
+        // The first `shown` makes a lamp one that confirms, and the saved settings keep it.
+        let mut lamps = Lamps::new();
+        set(&mut lamps, json!({"lamp": 2, "follow": "lamp 2"}));
+        assert!(!lamps.devices[&2].confirms && !lamp_receipts::shows_its_light(&lamps, 2));
+        set(&mut lamps, json!({"health": 2, "shown": "off"}));
+        assert!(lamps.devices[&2].confirms && lamps.unsaved && lamp_receipts::shows_its_light(&lamps, 2));
+        let mut again = Lamps::new();
+        for body in saved(&lamps).as_array().unwrap() {
+            set(&mut again, body.clone());
+        }
+        assert!(again.devices[&2].confirms);
+        assert!(apply(&mut lamps, json!({"lamp": 2, "confirms": "yes"}).as_object().unwrap(), Instant::now()).is_err());
     }
 
     /// A stand-in ON AIR light: a socket that reads the sACN and a broker that reads the MQTT. It goes red, amber and

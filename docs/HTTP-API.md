@@ -95,6 +95,35 @@ Files beside the log: `shows.json` (the list; a part of the console file) and `s
 part of the console file). Both survive a restart. After a console file is loaded, a show with the same id keeps its
 state, and any other show is `off_air`.
 
+### Line-up tone `/api/faders/tone`
+
+The Faders engine finds line-up tone on the console and one key takes it off (XTM #403; the Faders README has the
+rules).
+
+| Path | Method | What |
+|---|---|---|
+| `/api/faders/tone` | GET | `{on_console, channels: [n], groups: [n], left: [text], looked}`: what TONE OFF would close now, the INTERCOM talks with tone that it leaves, and whether the first look is done |
+| `/api/faders` | POST | `{"tone_off": true}`: closes each channel (CH ON off) and each sub-group input that carries tone. Ask `/api/faders/tone` before the press for the list |
+
+`GET /api/graph` gives `"carries": ["tone"]` on the hop of a test generator that runs. Parameters: `faders/<n>/tone`,
+`faders/group/<n>/tone`, `faders/tone` (read only) and the action `faders/tone_off`.
+
+### Receipts of the tallies `/api/is07/receipts`
+
+The book of who took each tally (XTM #451; the NMOS-IS-07 README has the rules, [TALLY-LAMPS.md](TALLY-LAMPS.md) has
+the lamps).
+
+| Path | Method | What |
+|---|---|---|
+| `/api/is07/receipts[?path=<tally>]` | GET | `{wait_seconds, faults: [{receiver, label, count, path, since, lost}], tallies: [{path, value, at, state, receivers}]}`. `state` is `none`, `cannot`, `waiting`, `received` or `not_received` |
+| `/api/is07/receipts` | POST | `{"owner", "receivers": [{"name", "label", "can", "paths"}]}`: the receivers of one owner, the whole list |
+| `/api/is07/receipts` | POST | `{"receipt": {"path", "receiver", "value", "proof"}}` or `{"receipts": [...]}`: what a receiver confirms. `proof` is `sent`, `taken` or `shown` |
+| `/api/is07/receipts` | POST | `{"remove": "<receiver>"}`; `{"wait_seconds": 1 … 30}` |
+
+Each tally with a receiver that can confirm has the tally `<path>/received`. A missing receipt goes to
+`POST /api/health/report` as `{"source": "receipts", "holds_seconds": 10, "faults": [{key, level, condition, function,
+where, what, view}]}`; a Tap without that route ignores it.
+
 ### Import audio files `/api/import`
 
 A file from a card, a folder or an upload goes into a store. The copy is read back and must have the SHA-256 (Secure Hash
