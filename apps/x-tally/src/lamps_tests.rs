@@ -118,7 +118,7 @@ fn a_stand_in_lamp_follows_the_map() {
 }
 
 /// TEST of a lamp device: red while held, the real state kept and back at release, also when it changed meanwhile;
-/// amber in rehearsal; above IDENTIFY; MQTT says `test`. Then WALK lights each lamp in turn (XTM issue 449).
+/// amber in rehearsal; above IDENTIFY; MQTT says `test`. Then WALK lights each lamp in turn (XTM (Ward-Beck XTM console) issue 449).
 #[test]
 fn a_test_lies_over_the_real_state_and_ends_by_itself() {
     let (mut lamps, start) = (Lamps::new(), Instant::now());
