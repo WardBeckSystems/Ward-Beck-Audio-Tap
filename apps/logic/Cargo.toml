@@ -14,6 +14,9 @@ serde_json.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
+# The file of the ARMED programs, for the monitor modules (armed.rs).
+wbs-rackio.workspace = true
+wbs-mxl.workspace = true
 # MIDI in and out on every system (ALSA sequencer on Linux: libasound2-dev to build, libasound2 to run; CoreMIDI;
 # WinMM)
 midir = "0.11"

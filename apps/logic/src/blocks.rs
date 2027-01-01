@@ -348,7 +348,7 @@ fn run_stack(context: &mut ScriptContext, mut next: Option<&Value>) -> Result<()
                 let path = field_text(block, "PATH");
                 let body = field_text(block, "BODY").replace("$v", &trim_number(context.midi));
                 match serde_json::from_str::<Value>(if body.trim().is_empty() { "{}" } else { &body }) {
-                    Ok(value) => write(context, format!("POST {path} {body}"), || post(&path, &value)),
+                    Ok(value) => write(context, format!("POST {path} {body}"), || crate::routes::post_as(&context.id, &path, &value)),
                     Err(_) => say(&mut state(), &context.name, &format!("POST {path}: the body is not JSON ({body})"), "error"),
                 }
             }
