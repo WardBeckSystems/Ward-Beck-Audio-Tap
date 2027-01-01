@@ -267,7 +267,7 @@ loudness is told, never corrected. The package stays in `WBS_DELIVERY_FOLDER` ([
 
 | GET | Gives |
 |---|---|
-| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files}`. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
+| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files, review_notes}`. `review_notes`, of a job that made a package: for each file of the request `{role, notes, open, answered, done, without_place, cut_away, not_followed}`, the review notes of its recordings that lie in it ([`/api/catalogue/notes`](#review-notes-apicataloguenotes), WBSps.ca-Site-building-tools #157), or `{role, reason}` when the catalogue did not say. Counts only: no note goes into a package. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
 | `/api/delivery?profiles=1` | Each whole profile, with the document that each value comes from |
 | `/api/delivery?packages=1` | `{packages: [{package, uuid, title, made_at, profile}]}` |
 | `/api/delivery?verify=<package>` | `{is_whole, problems}`: reads all the files of the package again |

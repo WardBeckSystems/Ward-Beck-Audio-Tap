@@ -126,3 +126,39 @@ fn a_delivery_is_in_the_asset_ledger_for_each_recording_in_it() {
     }
     assert!(ledger.history(asset(0), None, 10).unwrap().lines.is_empty() && ledger.chain.verify(&[]).unwrap().intact);
 }
+
+/// The deliveries use the rule that follows a review note into a virtual clip: each file of a made package says how many
+/// notes lie in it (WardBeckSystems/WBSps.ca-Site-building-tools#157).
+#[test]
+fn each_file_of_a_delivery_says_how_many_review_notes_lie_in_it() {
+    use crate::review_notes::{counts, in_catalogue, of_delivery};
+    let note = |state: &str, places: Value| json!({"note": {"identifier": state, "text": "A text that stays in the catalogue", "state": state}, "places": places, "reason": null});
+    let place = json!([{"sample": 48, "sample_rate": 48_000, "certainty": "exact"}]);
+    let answer = json!({
+        "notes": [note("open", place.clone()), note("open", json!([])), note("answered", place.clone()), note("done", place)],
+        "cut_away": 3, "not_followed": ["the virtual clip inside another one: its record is not here"],
+    });
+    let counted = counts(&answer);
+    assert_eq!(counted, json!({"notes": 4, "open": 2, "answered": 1, "done": 1, "without_place": 1, "cut_away": 3, "not_followed": 1}));
+    assert!(!counted.to_string().contains("stays in the catalogue"), "the text of a note is in the status");
+    assert_eq!(counts(&json!({})), json!({"notes": 0, "open": 0, "answered": 0, "done": 0, "without_place": 0, "cut_away": 0, "not_followed": 0}));
+
+    let clip = json!({"uuid": "0195d3a0-0000-7000-8000-0000000000c1"});
+    let request: wbs_delivery_package::DeliveryRequest = serde_json::from_value(json!({
+        "profile": "EBU R 128 exchange", "title": "Harbour",
+        "files": [{"role": "mix", "layout": "stereo", "clip": clip}, {"role": "stem", "layout": "stereo", "asset": TAKE}],
+    }))
+    .unwrap();
+    // A stand-in catalogue: the clip has the notes, and the whole recording is not known there.
+    let asked = std::cell::RefCell::new(Vec::new());
+    let ask = |file: &wbs_delivery_package::FileRequest| {
+        asked.borrow_mut().push((file.clip.clone(), file.asset));
+        if file.clip.is_some() { Ok(answer.clone()) } else { Err("no such asset".to_string()) }
+    };
+    let lines = of_delivery(&request, &ask);
+    assert_eq!(lines[0], json!({"role": "mix", "notes": 4, "open": 2, "answered": 1, "done": 1, "without_place": 1, "cut_away": 3, "not_followed": 1}));
+    assert_eq!(lines[1], json!({"role": "stem", "reason": "no such asset"}));
+    assert_eq!(*asked.borrow(), [(Some(clip), None), (None, Some(uuid::Uuid::parse_str(TAKE).unwrap()))]);
+    // Without a catalogue in the program the reason is told, and nothing fails.
+    assert_eq!(of_delivery(&request, &in_catalogue)[0], json!({"role": "mix", "reason": "the catalogue does not answer"}));
+}
