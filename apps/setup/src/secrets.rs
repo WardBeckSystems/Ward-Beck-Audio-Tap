@@ -120,6 +120,26 @@ fn remove_by_name(value: &mut Value) {
     }
 }
 
+/// Takes the secrets out of a saved console (what a .WBS console file holds): each state file of its `tap` section as
+/// `redact` leaves it, no file of LEFT_OUT, and no setting of its `browser` section with a secret name. Gives true when
+/// something was taken out.
+///
+/// Why: a console that an older version saved can hold passwords, and it stays in the `consoles` folder
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#41).
+pub(crate) fn clean_console(console: &mut Value) -> bool {
+    let before = console.clone();
+    if let Some(files) = console.pointer_mut("/tap/files").and_then(Value::as_object_mut) {
+        files.retain(|file, _| !is_left_out(file));
+        for (file, state) in files.iter_mut() {
+            redact(file, state);
+        }
+    }
+    if let Some(settings) = console.get_mut("browser").and_then(Value::as_object_mut) {
+        settings.retain(|name, item| !(is_set(item) && is_secret_name(name)));
+    }
+    *console != before
+}
+
 /// Gives a text without the login of an address and the value after a secret name. Why: the address of a stream can hold a
 /// login or a key. The place is left empty, because a mark in it would make the address a bad one.
 fn text_without_secrets(text: &str) -> String {

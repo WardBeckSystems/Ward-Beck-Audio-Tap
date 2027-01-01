@@ -209,3 +209,40 @@ fn a_killed_save_leaves_a_whole_console() {
     }
     println!("{cut_off} of 20 kills came between the start and the end of a write");
 }
+
+/// A console that an older version saved holds passwords in its Tap section and a token in its page section. The
+/// cleaning takes them out of the file, keeps the rest, and finds nothing the second time.
+#[test]
+fn an_old_saved_console_loses_its_passwords() {
+    let _folder = folder_stays();
+    std::fs::create_dir_all(folder()).unwrap();
+    let old = json!({"name": "OLD SECRETS", "saved": 1, "console": {
+        "tap": {"files": {
+            "telephone-accounts.json": {"passwords": ["line-one-word"]},
+            "snmp.json": {"community": "house-community", "port": 1161},
+            "codec.json": {"links": [{"name": "A", "tx": {"host": "codec.example", "password": "codec-word"}, "rx": {"url": "https://user:stream-word@radio.example/live"}}]},
+            "router.json": {"outputs": [{"label": "AIR"}]},
+        }},
+        "browser": {"placements.github.token": "page-token", "wbs.theme": "dark"},
+    }});
+    std::fs::write(file("OLD SECRETS"), serde_json::to_vec_pretty(&old).unwrap()).unwrap();
+    let clean_one = json!({"name": "NO SECRETS", "saved": 2, "console": {"tap": {"files": {"router.json": {"outputs": []}}}, "browser": {"wbs.theme": "dark"}}});
+    let clean_contents = serde_json::to_vec_pretty(&clean_one).unwrap();
+    std::fs::write(file("NO SECRETS"), &clean_contents).unwrap();
+
+    assert!(clean_saved_secrets().contains(&"OLD SECRETS".to_string()));
+    let text = std::fs::read_to_string(file("OLD SECRETS")).unwrap();
+    for secret in ["line-one-word", "house-community", "codec-word", "stream-word", "page-token", "telephone-accounts.json"] {
+        assert!(!text.contains(secret), "{secret} is still in the file");
+    }
+    let kept: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(kept["console"]["tap"]["files"]["router.json"]["outputs"][0]["label"], "AIR");
+    assert_eq!(kept["console"]["tap"]["files"]["snmp.json"]["port"], 1161);
+    assert_eq!(kept["console"]["tap"]["files"]["codec.json"]["links"][0]["tx"]["host"], "codec.example");
+    assert_eq!(kept["console"]["browser"]["wbs.theme"], "dark");
+    assert_eq!((kept["name"].as_str(), kept["saved"].as_u64()), (Some("OLD SECRETS"), Some(1)));
+    assert_eq!(std::fs::read(file("NO SECRETS")).unwrap(), clean_contents, "a console with no password is not written again");
+    assert!(!clean_saved_secrets().contains(&"OLD SECRETS".to_string()), "the second look finds nothing");
+    let _ = std::fs::remove_file(file("OLD SECRETS"));
+    let _ = std::fs::remove_file(file("NO SECRETS"));
+}
