@@ -44,6 +44,7 @@
 //! - POST /api/logic: {save: {id, name, `ws`}} | {mode: {id, mode}} | {delete: id} | {panic: true} | {fire: id}
 //!   | {learn: true} (the next MIDI message comes back as `learned`)
 
+mod armed;
 mod blocks;
 mod events;
 pub mod midi;
@@ -341,6 +342,11 @@ fn devices_of(programs: &[Program], (inputs, outputs): (Vec<String>, Vec<String>
     devices
 }
 
+/// Gives the identifier of each ARMED program. Why: the LOGIC thread writes them for the monitor modules (armed.rs).
+fn armed_now() -> Vec<String> {
+    state().programs.iter().filter(|program| program.mode == Mode::Armed).map(|program| program.id.clone()).collect()
+}
+
 /// Starts LOGIC: it reads the programs from logic.json and starts the LOGIC thread. The thread ticks and listens to
 /// MIDI while a program is on.
 ///
@@ -352,8 +358,11 @@ pub fn start() {
         .spawn(|| {
             let mut last_ports = Instant::now() - Duration::from_secs(10);
             let mut listening = false;
+            let mut armed_file = armed::Publisher::default();
             loop {
                 let on = !active().is_empty();
+                // The monitor modules believe a solo request only of a program that this file names (armed.rs).
+                armed_file.publish(armed_now());
                 // A program that is on keeps the Tap awake with no page open (wbs_common::demand).
                 wbs_common::demand::hold("logic", on);
                 if on {

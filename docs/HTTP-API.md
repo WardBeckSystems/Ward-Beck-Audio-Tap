@@ -734,7 +734,7 @@ also when one command makes another (`POST /api/params` sets a fader with `POST 
 | Who | `from` |
 |---|---|
 | A page or a script over HTTP | its `X-WBS-Client`, else its address |
-| LOGIC | `logic` |
+| LOGIC | `logic`; the POST block of a program: `logic:<program id>` (a monitor module takes `solo_control` only from a program, XTM #452) |
 | CONSOLE 1 surfaces | `console1` |
 | MIDI, Stream Deck, touch panels, Ember+, OSC, RPC, AES70, ST 2138, IS-12 | `tap/<name of the thread>`, such as `tap/ember-provider`; a touch panel key pressed on a page has the name of the page |
 | An IS-05 controller that connects a receiver | `tap/<name of the thread>`, written as `POST /api/receiver` |

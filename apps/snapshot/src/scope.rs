@@ -44,9 +44,10 @@ fn is_level_word(word: &str) -> bool {
 
 /// Tells if a parameter of the monitor (`headphones/<second>/…/<last>`) stays out of each snapshot: the control room
 /// (which loudspeakers play, their level and trims), the HEAR pre-selects and the listening checks (XTM (Ward-Beck XTM
-/// console) #436). Why: a recall must never change the loudspeakers, what the operator hears, or leave a check on.
+/// console) #436), and SOLO ASSIGN (XTM #452: which modules obey a solo is the room's). Why: a recall must never change
+/// the loudspeakers, what the operator hears, or leave a check on.
 fn leaves_out_of_monitor(second: &str, last: &str) -> bool {
-    second == "control_room" || matches!(last, "preselect" | "cut_left" | "cut_right" | "invert_right")
+    second == "control_room" || matches!(last, "preselect" | "cut_left" | "cut_right" | "invert_right" | "solo_assign" | "solo_in")
 }
 
 /// Gives the part of the console that `parameter` belongs to, or None when no snapshot holds it.
@@ -136,6 +137,7 @@ mod tests {
         for path in ["headphones/control_room/loudspeaker", "headphones/control_room/level", "headphones/control_room/trim_a", "headphones/control_room/mute", "headphones/preselect", "headphones/cut_left", "headphones/cut_right", "headphones/invert_right"] {
             assert_eq!(part("headphones", path, true), None, "{path}");
         }
+        assert_eq!((part("headphones", "headphones/solo_assign", false), part("headphones", "headphones/solo_in", true)), (None, None));
         assert_eq!(part("headphones", "headphones/mono", true), Some("monitor"));
         assert_eq!(part("faders", "faders/listen_clear", true), None);
         assert_eq!(part("faders", "faders/1/solo", true), None);

@@ -32,6 +32,21 @@ const NOT_FOR_A_PROGRAM: [&str; 4] = ["/api/profile", "/api/site/update", "/api/
 ///
 /// Why: an ARMED program writes with it (tallies, any /api path, IS-12 set). The error goes into the LOGIC log.
 pub(crate) fn post(path: &str, body: &Value) -> Result<(), String> {
+    check_path(path)?;
+    post_named("logic".into(), path, body)
+}
+
+/// Calls POST `path` with `body` as the program `program`: the client is `logic:<program identifier>`.
+///
+/// Why: a monitor module takes a solo request only from a program, and must know which one (XTM (Ward-Beck XTM
+/// console) issue 452). The change log then also names the program.
+pub(crate) fn post_as(program: &str, path: &str, body: &Value) -> Result<(), String> {
+    check_path(path)?;
+    post_named(format!("logic:{}", wbs_rackio::listen::one_line(program)), path, body)
+}
+
+/// Tells if a program may call `path`.
+fn check_path(path: &str) -> Result<(), String> {
     // Only a plain route path. Why: a split Tap drops a query and the spaces around a header value on the way to the
     // other process, so "/api/companions?x" would pass the list below and still reach /api/companions.
     if path.contains(|character: char| matches!(character, '?' | '#') || character.is_whitespace() || character.is_control()) {
@@ -40,7 +55,12 @@ pub(crate) fn post(path: &str, body: &Value) -> Result<(), String> {
     if NOT_FOR_A_PROGRAM.contains(&path) {
         return Err(format!("{path}: a LOGIC program may not call this route"));
     }
-    match wbs_plugin::rewindle::as_client(wbs_plugin::rewindle::Who::named("logic"), || wbs_plugin::route_post(path, &body.to_string())) {
+    Ok(())
+}
+
+/// Does a POST with the client name `client`. A missing route or a status of 400 or more gives an error.
+fn post_named(client: String, path: &str, body: &Value) -> Result<(), String> {
+    match wbs_plugin::rewindle::as_client(wbs_plugin::rewindle::Who::named(client), || wbs_plugin::route_post(path, &body.to_string())) {
         None => Err(format!("no route {path}")),
         Some(Err(error)) => Err(error),
         Some(Ok(Reply::Json(code, body))) if code >= 400 => Err(format!("{code} {}", String::from_utf8_lossy(&body))),
