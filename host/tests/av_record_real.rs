@@ -4,7 +4,10 @@
 //! the key is pressed on the route `/api/sprockets`, and the two files are measured from the outside: the video with
 //! `ffprobe` while it grows and after the stop, the Broadcast WAVE from its own header.
 //!
-//! Why a separate file: it needs a second crate (wbs-sprockets) and outside programs, and it is long.
+//! Why here, in the host: the test needs two plugins (wbs-sprockets and wbs-x-encode), and a plugin must not depend on
+//! another plugin (modular.rs); the host is the only crate that may name two. It reaches both through the routes of the
+//! plugin registry, as the Tap's HTTP (HyperText Transfer Protocol) server does, and it talks to OBS itself over
+//! obs-websocket for what the test alone needs (the white source).
 //!
 //! OBS takes no timecode, so the start of the video is measured from its pictures: the test switches a white source on
 //! in OBS at a time it knows, and finds the first white picture in the file. That picture was drawn at that time (to one
@@ -12,12 +15,119 @@
 //!
 //! What it does not measure: sound that OBS records itself against the Broadcast WAVE (the throwaway OBS has no sound).
 
-use super::{one, real};
-use crate::{obs, record, state};
+#![cfg(all(feature = "wbs-sprockets", feature = "wbs-x-encode"))]
+
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tungstenite::Message;
+
+/// A short obs-websocket version 5 session for the requests of this test: connect, Hello, Identify with the password,
+/// the requests, close. It gives the responseData of each request, in order (as apps/x-encode/src/obs.rs does for the
+/// plugin, whose own session is not a part of its public surface).
+mod obs {
+    use super::*;
+
+    /// Gives `bytes` in base64 with padding. Why: the authentication of obs-websocket, with no crate for it here.
+    fn base64(bytes: &[u8]) -> String {
+        const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = String::new();
+        for group in bytes.chunks(3) {
+            let word = group.iter().enumerate().fold(0u32, |word, (place, byte)| word | u32::from(*byte) << (16 - 8 * place));
+            for place in 0..4 {
+                let letter = LETTERS[(word >> (18 - 6 * place)) as usize & 63] as char;
+                text.push(if place <= group.len() { letter } else { '=' });
+            }
+        }
+        text
+    }
+
+    /// Gives the authentication string: base64(sha256(base64(sha256(password + salt)) + challenge)).
+    fn authentication(password: &str, salt: &str, challenge: &str) -> String {
+        let secret = base64(&Sha256::digest(format!("{password}{salt}").as_bytes()));
+        base64(&Sha256::digest(format!("{secret}{challenge}").as_bytes()))
+    }
+
+    /// Reads the next text message as JSON (JavaScript Object Notation), until `deadline`.
+    fn read(websocket: &mut tungstenite::WebSocket<TcpStream>, deadline: Instant) -> Result<Value, String> {
+        loop {
+            if Instant::now() > deadline {
+                return Err("OBS: no answer in time".into());
+            }
+            match websocket.read().map_err(|error| format!("OBS: {error}"))? {
+                Message::Text(text) => return serde_json::from_str(text.as_str()).map_err(|error| format!("OBS: {error}")),
+                Message::Close(_) => return Err("OBS closed".into()),
+                _ => {}
+            }
+        }
+    }
+
+    /// Runs `requests` (type, data) in one session at `url` and gives the responseData of each one, in order.
+    pub fn session(url: &str, password: &str, requests: &[(&str, Value)]) -> Result<Vec<Value>, String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let host_and_port = url.trim_start_matches("ws://").split('/').next().unwrap_or("");
+        let address = host_and_port.to_socket_addrs().map_err(|error| format!("OBS {url}: {error}"))?.next().ok_or_else(|| format!("OBS {url}: no address"))?;
+        let stream = TcpStream::connect_timeout(&address, Duration::from_millis(400)).map_err(|error| format!("OBS {url} not reachable: {error}"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+        stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+        let (mut websocket, _) = tungstenite::client(url, stream).map_err(|error| format!("OBS {url}: {error}"))?;
+        let hello = read(&mut websocket, deadline)?;
+        let mut identify = json!({"rpcVersion": 1, "eventSubscriptions": 0});
+        if let Some(asked) = hello["d"]["authentication"].as_object() {
+            identify["authentication"] = json!(authentication(password, asked["salt"].as_str().unwrap_or(""), asked["challenge"].as_str().unwrap_or("")));
+        }
+        websocket.send(Message::text(json!({"op": 1, "d": identify}).to_string())).map_err(|error| format!("OBS: {error}"))?;
+        if read(&mut websocket, deadline)?["op"] != 2 {
+            return Err("OBS refused the identify (the password?)".into());
+        }
+        let mut answers = Vec::new();
+        for (index, (kind, data)) in requests.iter().enumerate() {
+            let id = format!("wbs-test-{index}");
+            let mut request = json!({"requestType": kind, "requestId": id});
+            if !data.is_null() {
+                request["requestData"] = data.clone();
+            }
+            websocket.send(Message::text(json!({"op": 6, "d": request}).to_string())).map_err(|error| format!("OBS: {error}"))?;
+            loop {
+                let message = read(&mut websocket, deadline)?;
+                if message["op"] == 7 && message["d"]["requestId"] == id.as_str() {
+                    if message["d"]["requestStatus"]["result"] != true {
+                        let _ = websocket.close(None);
+                        return Err(format!("OBS {kind}: {}", message["d"]["requestStatus"]));
+                    }
+                    answers.push(message["d"]["responseData"].clone());
+                    break;
+                }
+            }
+        }
+        let _ = websocket.close(None);
+        Ok(answers)
+    }
+
+    /// The two texts that the session is built on, with no OBS: base64 (the test values of RFC 4648) and the order of
+    /// the two digests of the authentication.
+    #[test]
+    fn the_authentication_is_the_one_of_the_protocol() {
+        let encoded = [base64(b""), base64(b"f"), base64(b"fo"), base64(b"foo"), base64(b"foob"), base64(b"fooba"), base64(b"foobar")];
+        assert_eq!(encoded, ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"]);
+        let secret = base64(&Sha256::digest(b"passwordsalt"));
+        assert_eq!(authentication("password", "salt", "challenge"), base64(&Sha256::digest(format!("{secret}challenge").as_bytes())));
+        assert_eq!(authentication("password", "salt", "challenge").len(), 44);
+    }
+}
+
+/// Gives the value of an environment variable that the real test needs.
+fn real(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("set {name}"))
+}
+
+/// Gives GET /api/x-record, the status of the X757 RECORD DESTINATION. The plugin keeps a read for one second.
+fn video_status() -> Value {
+    route("/api/x-record", None)
+}
 
 /// The samples in one second of SPROCKETS.
 const RATE: f64 = wbs_sprockets::RATE as f64;
@@ -148,15 +258,16 @@ impl Drop for Stopped {
     }
 }
 
-/// The A/V record key against a real OBS (run 2026-12-31 with OBS 32.2.0 on a private display). WBS_REAL_OBS and
-/// WBS_REAL_OBS_PASSWORD as `real_obs`; the OBS must be on this computer (its file is read) and record MKV or another
-/// format that can be read while it grows. It needs `ffprobe` and `ffmpeg`, takes half a minute, and must run alone (it sets the
-/// environment of the process): `cargo test -p wbs-x-encode -- --ignored --exact tests::real_record::the_key_records_sound_and_picture_together --nocapture`.
+/// The A/V record key against a real OBS (run 2026-12-31 with OBS 32.2.0 on a private display). WBS_REAL_OBS is the
+/// address of its WebSocket server (ws://127.0.0.1:<port>) and WBS_REAL_OBS_PASSWORD its password. The OBS must be on
+/// this computer (its file is read) and record MKV or another format that can be read while it grows. Never the OBS
+/// of a show: the throwaway one is `apps/x-encode/tests/throwaway-obs.sh <folder> [port] [password]`. The test needs
+/// `ffprobe` and `ffmpeg`, takes half a minute, and must run alone (it sets the environment of the process):
+/// `cargo test -p ward-beck-audio-tap --test av_record_real -- --ignored --exact the_key_records_sound_and_picture_together --nocapture`.
 /// WBS_REAL_KEEP=1 keeps the Broadcast WAVE and its metadata (the folder is printed).
 #[test]
 #[ignore = "needs a throwaway OBS on this computer (it records) and ffprobe"]
 fn the_key_records_sound_and_picture_together() {
-    let _guard = one();
     let (url, password) = (real("WBS_REAL_OBS"), real("WBS_REAL_OBS_PASSWORD"));
     let folder = std::env::temp_dir().join(format!("wbs-av-record-{}", std::process::id()));
     let _removed = Removed(folder.clone());
@@ -170,21 +281,25 @@ fn the_key_records_sound_and_picture_together() {
     }
     std::env::set_var("WBS_LOG_FILE", folder.join("tap.log"));
 
-    // 1. the two real plugins, as the Tap plugs them
-    state::reset("http://127.0.0.1:9", "http://127.0.0.1:9", "http://127.0.0.1:9", &url);
-    state::lock().obs_password = password.clone();
-    record::plug();
+    // 1. the two real plugins, as the Tap plugs them. The X757 reads its far ends from the environment at its first use:
+    // the gateway and the monitor at a port where nothing answers, OBS at the throwaway one.
+    for name in ["WBS_MXL_SRT_GATEWAY_URL", "WBS_MXL_WEBRTC_MONITOR_URL", "WBS_MXL_WEBRTC_MONITOR_NMOS_URL"] {
+        std::env::set_var(name, "http://127.0.0.1:9");
+    }
+    std::env::set_var("WBS_OBS_WEBSOCKET_URL", &url);
+    std::env::set_var("WBS_OBS_PASSWORD", &password);
+    wbs_x_encode::plug();
     wbs_sprockets::plug();
     let _ = obs::session(&url, &password, &[("StopRecord", Value::Null)]);
     wait_until("OBS answers and does not record", Duration::from_secs(20), || {
-        state::stale();
-        let video = record::status();
-        video.link.online && !video.recording
+        let video = video_status();
+        video["link"]["online"] == true && video["recording"] == false
     });
-    let video = record::status();
-    println!("OBS: format {}, {} pictures a second, readable while it grows: {}", video.format, video.video_frames_per_second, video.readable_while_recording);
-    assert!(video.readable_while_recording && video.video_frames_per_second > 0.0, "{video:?}");
-    let picture_seconds = 1.0 / video.video_frames_per_second;
+    let video = video_status();
+    let pictures_a_second = video["video_fps"].as_f64().unwrap_or(0.0);
+    println!("OBS: format {}, {pictures_a_second} pictures a second, readable while it grows: {}", video["format"], video["readable_while_recording"]);
+    assert!(video["readable_while_recording"] == true && pictures_a_second > 0.0, "{video}");
+    let picture_seconds = 1.0 / pictures_a_second;
     let obs_folder = PathBuf::from(obs::session(&url, &password, &[("GetRecordDirectory", Value::Null)]).unwrap()[0]["recordDirectory"].as_str().expect("OBS says where it records"));
     let before = files_in(&obs_folder);
     let (scene, flash) = flash_source(&url, &password);
@@ -206,8 +321,7 @@ fn the_key_records_sound_and_picture_together() {
     println!("A/V REC: the frame boundary is {lead:.3} s after the key");
     assert!((0.0..2.0).contains(&lead), "the clock of SPROCKETS is the clock of this computer: {lead}");
     wait_until("both record", Duration::from_secs(20), || {
-        state::stale();
-        route("/api/sprockets", None)["av"]["phase"] == "recording" && record::status().recording && route("/api/sprockets", None)["av"]["audio_file"].as_str().is_some_and(|file| !file.is_empty())
+        route("/api/sprockets", None)["av"]["phase"] == "recording" && video_status()["recording"] == true && route("/api/sprockets", None)["av"]["audio_file"].as_str().is_some_and(|file| !file.is_empty())
     });
     let new_file = || files_in(&obs_folder).into_iter().find(|file| !before.contains(file));
     wait_until("OBS made a file", Duration::from_secs(20), || new_file().is_some());
@@ -240,10 +354,7 @@ fn the_key_records_sound_and_picture_together() {
     // 5. stop, then both files whole
     route("/api/sprockets", Some(&json!({"av": false})));
     wait_until("the take is done", Duration::from_secs(20), || route("/api/sprockets", None)["av"]["running"] == false);
-    wait_until("OBS closed its file", Duration::from_secs(20), || {
-        state::stale();
-        !record::status().recording
-    });
+    wait_until("OBS closed its file", Duration::from_secs(20), || video_status()["recording"] == false);
     wait_until("the audio file is closed", Duration::from_secs(20), || route("/api/sprockets", None)["files"].as_array().is_some_and(|files| files.iter().all(|file| file["open"] != true)));
     let take = route("/api/sprockets", None)["av"].clone();
     println!("the take: {take}");

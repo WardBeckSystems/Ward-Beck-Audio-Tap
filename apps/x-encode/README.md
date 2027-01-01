@@ -51,7 +51,8 @@ settings and obs-websocket port (it needs `obs` and `xvfb-run`). Then, with `WBS
 `WBS_REAL_OBS_PASSWORD=<password>` set:
 
 - `cargo test -p wbs-x-encode -- --ignored --exact tests::real_obs`: REC, PAUSE, STOP, the SCENE ring.
-- `cargo test -p wbs-x-encode -- --ignored --exact tests::real_record::the_key_records_sound_and_picture_together --nocapture`:
+- `cargo test -p ward-beck-audio-tap --test av_record_real -- --ignored --exact the_key_records_sound_and_picture_together --nocapture`
+  (a test of the host, `host/tests/av_record_real.rs`, because it needs two plugins):
   the A/V record key of SPROCKETS (XTM.WBSps.ca#283), with the real SPROCKETS machine and the real X757 plugin in one
   process. It reads the video file with `ffprobe` while it grows, and after the stop it compares the Broadcast WAVE
   (its bext TimeReference and its length) with the video (its pictures, and the place of a white picture the test
