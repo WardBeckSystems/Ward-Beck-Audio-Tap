@@ -2,7 +2,7 @@
 
 - **Version:** `26.12.31`
 - **License:** `Apache-2.0`
-- **Generated (UTC):** `2026-12-31T22:06:02Z`
+- **Generated (UTC):** `2027-01-01T02:55:06Z`
 - **Format:** CycloneDX 1.5 (`sbom.cdx.json`)
 - **Total Components:** `774`
 
@@ -254,68 +254,68 @@
 
 | Component | Version | License |
 | --- | --- | --- |
-| `SUB MODULE - A566.WBSps.ca` | `e73361742ae5` | `UNSPECIFIED` |
+| `SUB MODULE - A566.WBSps.ca` | `3d9ac75a8244` | `UNSPECIFIED` |
 | `SUB MODULE - AES70.WBSps.ca` | `b51868b16f76` | `UNSPECIFIED` |
 | `SUB MODULE - Ambient-Compensator.WBSps.ca` | `66a8ff1ce9b1` | `UNSPECIFIED` |
 | `SUB MODULE - ANC.WBSps.ca` | `aba88e164496` | `UNSPECIFIED` |
 | `SUB MODULE - B-Chain-EQ.WBSps.ca` | `e73b0ffb1c62` | `UNSPECIFIED` |
 | `SUB MODULE - Browser.WBSps.ca` | `d1653689bece` | `UNSPECIFIED` |
-| `SUB MODULE - Captioner.WBSps.ca` | `d9941134feff` | `UNSPECIFIED` |
-| `SUB MODULE - Cart-Library.WBSps.ca` | `48000253c463` | `UNSPECIFIED` |
+| `SUB MODULE - Captioner.WBSps.ca` | `ef71402da994` | `UNSPECIFIED` |
+| `SUB MODULE - Cart-Library.WBSps.ca` | `876113b3803c` | `UNSPECIFIED` |
 | `SUB MODULE - Channel-Shuffler.WBSps.ca` | `5d88c05994fe` | `UNSPECIFIED` |
-| `SUB MODULE - Cinema-Processor.WBSps.ca` | `212124967ac4` | `UNSPECIFIED` |
-| `SUB MODULE - CLD.WBSps.ca` | `783298eaa390` | `UNSPECIFIED` |
-| `SUB MODULE - Codec-Link.WBSps.ca` | `def9c38d3070` | `UNSPECIFIED` |
+| `SUB MODULE - Cinema-Processor.WBSps.ca` | `5268983bca70` | `UNSPECIFIED` |
+| `SUB MODULE - CLD.WBSps.ca` | `9595a51a1516` | `UNSPECIFIED` |
+| `SUB MODULE - Codec-Link.WBSps.ca` | `2dcb9f80701b` | `UNSPECIFIED` |
 | `SUB MODULE - Computer.WBSps.ca` | `0d43adde50ef` | `UNSPECIFIED` |
-| `SUB MODULE - COMS.WBSps.ca` | `4748ec2727c8` | `UNSPECIFIED` |
-| `SUB MODULE - core` | `51da6037e933` | `UNSPECIFIED` |
+| `SUB MODULE - COMS.WBSps.ca` | `1b9d64f7bc7a` | `UNSPECIFIED` |
+| `SUB MODULE - core` | `6148511b1125` | `UNSPECIFIED` |
 | `SUB MODULE - Crossover.WBSps.ca` | `689d89cd2e19` | `UNSPECIFIED` |
-| `SUB MODULE - Distribution.WBSps.ca` | `d2e526d86903` | `UNSPECIFIED` |
+| `SUB MODULE - Distribution.WBSps.ca` | `8226d53803e2` | `UNSPECIFIED` |
 | `SUB MODULE - Ember-Plus.WBSps.ca` | `e4b31fe7ce2e` | `UNSPECIFIED` |
-| `SUB MODULE - ENGINE.PLACE.WBSps.ca` | `e4c634c1bc6b` | `UNSPECIFIED` |
+| `SUB MODULE - ENGINE.PLACE.WBSps.ca` | `28f2e21e24e3` | `UNSPECIFIED` |
 | `SUB MODULE - Expander.WBSps.ca` | `699df7760fb6` | `UNSPECIFIED` |
-| `SUB MODULE - Faders.WBSps.ca` | `50323dfd83f0` | `UNSPECIFIED` |
+| `SUB MODULE - Faders.WBSps.ca` | `8a303b6eed17` | `UNSPECIFIED` |
 | `SUB MODULE - Feedback-Suppressor.WBSps.ca` | `516676bfa511` | `UNSPECIFIED` |
 | `SUB MODULE - FIR-Filter.WBSps.ca` | `97eed942a351` | `UNSPECIFIED` |
 | `SUB MODULE - Flanger.WBSps.ca` | `680f93808f10` | `UNSPECIFIED` |
 | `SUB MODULE - Frequency-Shifter.WBSps.ca` | `8e659f3c047f` | `UNSPECIFIED` |
-| `SUB MODULE - Generators` | `c01c6645b339` | `UNSPECIFIED` |
+| `SUB MODULE - Generators` | `662972588652` | `UNSPECIFIED` |
 | `SUB MODULE - Graphic-EQ.WBSps.ca` | `ddbe21cb3e7b` | `UNSPECIFIED` |
 | `SUB MODULE - Leveler.WBSps.ca` | `7e43f4742566` | `UNSPECIFIED` |
 | `SUB MODULE - Long-Delay.WBSps.ca` | `b453f8bcef3d` | `UNSPECIFIED` |
 | `SUB MODULE - Loop-Player.WBSps.ca` | `206012ade7ac` | `UNSPECIFIED` |
 | `SUB MODULE - Loudness.WBSps.ca` | `c19d62678f5f` | `UNSPECIFIED` |
 | `SUB MODULE - LTC.WBSps.ca` | `42da01c96f5e` | `UNSPECIFIED` |
-| `SUB MODULE - Matrix-Mixer.WBSps.ca` | `3b1bb4406c12` | `UNSPECIFIED` |
-| `SUB MODULE - MIDI.WBSps.ca` | `88f5978873a3` | `UNSPECIFIED` |
-| `SUB MODULE - Monitor.WBSps.ca` | `251e5846018d` | `UNSPECIFIED` |
-| `SUB MODULE - MOS.WBSps.ca` | `44d69540a171` | `UNSPECIFIED` |
+| `SUB MODULE - Matrix-Mixer.WBSps.ca` | `31ff7d90bb33` | `UNSPECIFIED` |
+| `SUB MODULE - MIDI.WBSps.ca` | `51f6c2d2dc93` | `UNSPECIFIED` |
+| `SUB MODULE - Monitor.WBSps.ca` | `3b2d57a53866` | `UNSPECIFIED` |
+| `SUB MODULE - MOS.WBSps.ca` | `dec66cb4edf4` | `UNSPECIFIED` |
 | `SUB MODULE - Multi-Tap-Echo.WBSps.ca` | `3a666754f4d4` | `UNSPECIFIED` |
-| `SUB MODULE - MXL-Explorer.WBSps.ca` | `67a265b2f2b2` | `UNSPECIFIED` |
+| `SUB MODULE - MXL-Explorer.WBSps.ca` | `a7779e7f673a` | `UNSPECIFIED` |
 | `SUB MODULE - mxl-hands-on` | `e437053d3e6c` | `UNSPECIFIED` |
 | `SUB MODULE - MXL-SDK` | `a975b4e0edce` | `UNSPECIFIED` |
-| `SUB MODULE - NDI.WBSps.ca` | `b23afa73ece0` | `UNSPECIFIED` |
+| `SUB MODULE - NDI.WBSps.ca` | `7aba51479bb6` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-BCP-008.WBSps.ca` | `b17eb784f9d4` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-IS-04.WBSps.ca` | `778a1b2bb07d` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-IS-05.WBSps.ca` | `fc85126b5d15` | `UNSPECIFIED` |
-| `SUB MODULE - NMOS-IS-07.WBSps.ca` | `b8e816545831` | `UNSPECIFIED` |
+| `SUB MODULE - NMOS-IS-07.WBSps.ca` | `eb7360803d57` | `UNSPECIFIED` |
 | `SUB MODULE - NMOS-IS-12.WBSps.ca` | `d5f3b4568b77` | `UNSPECIFIED` |
 | `SUB MODULE - OBS` | `34f54f50030f` | `UNSPECIFIED` |
-| `SUB MODULE - OSC.WBSps.ca` | `973dca99b873` | `UNSPECIFIED` |
-| `SUB MODULE - P160.WBSps.ca` | `1f70eba1670d` | `UNSPECIFIED` |
-| `SUB MODULE - Paging-Router.WBSps.ca` | `767be0d4e99d` | `UNSPECIFIED` |
+| `SUB MODULE - OSC.WBSps.ca` | `3ac2768b9696` | `UNSPECIFIED` |
+| `SUB MODULE - P160.WBSps.ca` | `334fb3d59b26` | `UNSPECIFIED` |
+| `SUB MODULE - Paging-Router.WBSps.ca` | `d6ab48a57174` | `UNSPECIFIED` |
 | `SUB MODULE - Parametric-EQ.WBSps.ca` | `739231714a29` | `UNSPECIFIED` |
 | `SUB MODULE - Pitch-Shifter.WBSps.ca` | `1adca6abcf7b` | `UNSPECIFIED` |
 | `SUB MODULE - PLACE.STAGE.WBSps.ca` | `d39e55b281af` | `UNSPECIFIED` |
 | `SUB MODULE - PreMix.WBSps.ca` | `b3eaf2ab3d02` | `UNSPECIFIED` |
 | `SUB MODULE - PTP` | `4335d3ab5590` | `UNSPECIFIED` |
 | `SUB MODULE - RMS-Limiter.WBSps.ca` | `969ad51d63a1` | `UNSPECIFIED` |
-| `SUB MODULE - RPC.WBSps.ca` | `01f2e75675eb` | `UNSPECIFIED` |
+| `SUB MODULE - RPC.WBSps.ca` | `2a1eda1c97b5` | `UNSPECIFIED` |
 | `SUB MODULE - RTA.WBSps.ca` | `dd9c937e7f41` | `UNSPECIFIED` |
-| `SUB MODULE - Signal-Presence.WBSps.ca` | `8463c24039ad` | `UNSPECIFIED` |
+| `SUB MODULE - Signal-Presence.WBSps.ca` | `fff01129180f` | `UNSPECIFIED` |
 | `SUB MODULE - SMPTE-ST2138.WBSps.ca` | `1b8610043ac5` | `UNSPECIFIED` |
 | `SUB MODULE - SNMP.WBSps.ca` | `d12be51b5a64` | `UNSPECIFIED` |
-| `SUB MODULE - Sprockets.WBSps.ca` | `651758399ebd` | `UNSPECIFIED` |
+| `SUB MODULE - Sprockets.WBSps.ca` | `30d048ba6212` | `UNSPECIFIED` |
 | `SUB MODULE - Statebase.WBSps.ca` | `6ad9602ee3dc` | `UNSPECIFIED` |
 | `SUB MODULE - Stream-Deck.WBSps.ca` | `645a987fc86c` | `UNSPECIFIED` |
 | `SUB MODULE - Studio-Clock.WBSps.ca` | `cfbf757d5d00` | `UNSPECIFIED` |
