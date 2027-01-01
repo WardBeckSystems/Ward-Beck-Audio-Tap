@@ -52,7 +52,7 @@ impl Rig {
     /// Makes the worker for insert return `insert_channel` with the `inputs` routed to it.
     fn new(insert_channel: usize, inputs: &[&str]) -> Rig {
         assert!(std::path::Path::new(&engine().shared_memory_base_folder()).starts_with(std::env::temp_dir()), "never the rings of a running Tap");
-        let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] })));
+        let table: &'static Mutex<Router> = Box::leak(Box::new(Mutex::new(Router { outputs: vec![Output::default(); crate::PLACES] })));
         let time = media_now(SAMPLE_RATE);
         let mut rig = Rig { worker: Worker::new(table, wbs_rackio::dropouts::counter("router-test")), table, destination: OUTPUTS + insert_channel, revision: 0, time, start: time, started: Instant::now(), checked: time, closing: Vec::new() };
         assert!(insert_channel <= INSERT_CHANNELS);
@@ -320,4 +320,49 @@ fn a_wider_route_makes_the_flow_again_one_time() {
         assert_ne!(rig.output().channel_count, 2, "no flow at a width in between");
     }
     assert_eq!(rig.output().channel_count, 4);
+}
+
+/// A named source (sources.rs) has its flow while it is declared, 2 wide and silent with no input. An input that
+/// comes late is heard from its fifth channel, and the flow is the same flow: its width never follows the input. An
+/// input that is narrower than the first channel gives silence, and the table says why.
+#[test]
+fn a_named_source_takes_its_first_channel_and_waits_in_silence() {
+    let mut rig = Rig::new(1, &[]);
+    rig.destination = DESTINATIONS + 3;
+    {
+        let mut locked = lock(rig.table);
+        let output = &mut locked.outputs[rig.destination - 1];
+        (output.fixed_width, output.first_channel, output.label) = (2, 4, "HOST".into());
+    }
+    rig.revision += 1;
+    rig.run(20, &[]);
+    let declared = rig.output();
+    assert_eq!((declared.flow_id.as_str(), declared.channel_count), ("wbs-source-3", 2));
+    rig.check(&[&[0.0], &[0.0]]);
+    // the eight-channel box comes late: channel 5 is 0.5, channel 6 is 0.6
+    let stage_box = source("wbs-test-source-box", 8);
+    rig.route(&["wbs-test-source-box"]);
+    for _ in 0..200 {
+        write_planar_at(&stage_box, rig.time, &(0..8).map(|channel| vec![(channel + 1) as f64 / 10.0; STEP as usize]).collect::<Vec<_>>());
+        rig.run(1, &[]);
+    }
+    let found = rig.check(&[&[0.0, 0.5], &[0.0, 0.6]]);
+    assert!(found.contains(&0.5), "channel 5 of the input is channel 1 of the source: {found:?}");
+    assert!(Arc::ptr_eq(&declared, &rig.output()), "the flow was not made again when the input came");
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, "");
+    // a mono input cannot give channel 5: silence, 2 wide, and the cause
+    let mono = source("wbs-test-source-mono", 1);
+    rig.route(&["wbs-test-source-mono"]);
+    rig.run(100, &[(&mono, 0.25)]);
+    rig.skip();
+    rig.run(50, &[(&mono, 0.25)]);
+    rig.check(&[&[0.0], &[0.0]]);
+    assert!(Arc::ptr_eq(&declared, &rig.output()));
+    assert_eq!(lock(rig.table).outputs[rig.destination - 1].error, crate::worker::TOO_FEW_CHANNELS);
+    // not declared any more: the flow goes
+    lock(rig.table).outputs[rig.destination - 1] = Output::default();
+    rig.revision += 1;
+    rig.time += STEP;
+    rig.worker.pass(rig.revision, rig.time, Instant::now());
+    assert!(rig.worker.output(rig.destination).is_none());
 }

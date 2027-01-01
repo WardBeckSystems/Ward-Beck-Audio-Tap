@@ -917,6 +917,72 @@ back; neither changes a show that is ON AIR. While no show is declared, `mode` w
 `/api/tally/lamps`: a lamp device can follow a venue, `{"lamp": 4, "follow": "venue arena"}`, as its ON AIR light
 (XTM #450, [TALLY-LAMPS.md](TALLY-LAMPS.md)).
 
+**A held TEST (XTM #449).** Each body has `on` and an optional `holder`, the name of the window that holds the key.
+The page repeats the hold each second; without a repeat it ends after 3 seconds, and with no `holder` after 10
+seconds. The real state is kept and is back at the release. Nothing of a test is saved.
+
+| Route | Body | During the test |
+|---|---|---|
+| `/api/tally` | `{"test_lamp": 3, "on": true}` | The lamp is red, amber in rehearsal; all that it feeds follows. `lamps[n].test` |
+| `/api/tally/lamps` | `{"test": 4, "on": true}`, `{"walk": {"on": true, "seconds": 2}}` | [TALLY-LAMPS.md](TALLY-LAMPS.md) |
+| `/api/tally/tsl` | `{"test": "0.5", "on": true}`; without `on`: 3 seconds | Three red lamps and TEST, above a value set by hand, which returns. `displays[key].test` |
+| `/api/ndi` | `{"test": {"rx": 1, "on": true}}` | The receiver sends PROGRAM to its source. `rx[n].test` |
+| `/api/is07` | `{"test": {"path": "telephone/1/on_air", "on": true}}` | `true` by WebSocket, MQTT and the Events API; `GET`, LOGIC and SNMP read the real value. `tests` |
+
+### Clock source `/api/clock-source`
+
+Which clock the computer follows, and one alarm when it falls to a lower one (XTM #447). The Tap looks each 2 seconds,
+with no page open. It only reads: the time service (chrony or systemd-timesyncd), the PTP listener and its own probes
+of the network time server. It never sets a clock.
+
+`GET` gives `{"in_use": "network_time", "words": "NETWORK TIME", "first": "ptp", "chosen": false, "fallen": true,
+"since": 1798732800.0, "reason": "grandmaster 00-1d-c1 is not heard", "alarm": "CLOCK: PTP LOST, ON NETWORK TIME",
+"service": "chrony", "controls": false, "sources": [{"name": "ptp", "words": "PTP", "state": "lost", "held": false},
+…]}`. `in_use` is `ptp`, `reference_clock`, `network_time`, `internal`, or `unknown` when no time service can be
+read (then there is no alarm). A source `state` is `in_use`, `lost`, `ready` or `not_used`; internal is always last.
+
+`first` is the source that should be in use. While nobody chose it, it is the best source that was in use for 60
+seconds, so a site with only network time never gets a PTP alarm. A fall is a source below `first` at two looks, 2
+seconds apart. `POST {"first": "network_time"}` chooses it (PTP removed on purpose); internal cannot be first.
+
+`controls` is true only with chrony and the root job of `linux/clock-list` (installed by a person with
+`linux/clock-list/install-clock-list.sh`, never by the installer). Then a lost source is held: chrony does not take
+it back by itself, and `POST {"return": true}` ends the holds (409 `refused` while the source is not ready). Without
+the job the time service returns by itself, the fault leaves, and the log keeps both times.
+
+Kept in `clock-source.json` beside the log, not in snapshots. Parameters: `clock/source`, `clock/words`,
+`clock/fallen`, `clock/first`, `clock/return`.
+
+### Named sources `/api/sources`
+
+Studio aliases (XTM #443): up to 64 named sources. Each is a flow with a fixed address, `wbs-source-<n>`, 1 or 2
+channels wide. A strip points to the source; the list of the studio in use says what feeds it. USE of another studio
+changes only the inputs of the sources: no strip, level, EQ, bus or mute is written. A declared source has its flow
+always, silent while it waits, so a strip on it never says GONE.
+
+`GET` gives `{"sources": [{"number": 3, "name": "HOST", "show": "arena:hockey", "channels": 1, "flow":
+"wbs-source-3", "input": "wbs-rx9", "first_channel": 5, "gain_decibels": 3, "state": "patched", "why": "", "dbfs":
+[…]}], "studios": [{"studio": 2, "name": "STUDIO B", "venue": "studio", "room": 2, "entries": [{"name": "HOST",
+"input": "wbs-rx9", "first_channel": 5, "gain_decibels": 3}]}], "in_use": {"": 1, "arena:hockey": 2},
+"console_studio": 1, "states": […]}`. `state` is `patched` or `waiting`; `why` says the cause (no studio in use, no
+entry, the flow is not found, another rate, too few channels, a loop). `in_use` gives the studio of each show; `""`
+is the console, and a show without a studio uses the console's.
+
+`GET ?preview=2&show=arena:hockey` adds `"result": {"changed": 6, "waiting": ["GUEST 2"]}` and changes nothing.
+
+| `POST` body | What it does |
+|---|---|
+| `{"action": "source", "name": "HOST", "show": "arena:hockey", "channels": 1}` | Makes a source at the lowest free number (at most 64). With `number` it renames that source, and its entries with it (copied while another source has the old name). |
+| `{"action": "studio", "studio": 2, "name": "STUDIO B", "venue": "studio", "room": 2}` | Makes studio 1 … 16, or names it again. |
+| `{"action": "entry", "studio": 2, "name": "HOST", "input": "wbs-rx9", "first_channel": 5, "gain_decibels": 3}` | Says what the studio gives for a name. `first_channel` from 1; trim -96 … 20 dB. An empty `input` takes the entry away. An entry of the studio in use patches at once. A router output or another source is refused. |
+| `{"action": "use", "show": "arena:hockey", "studio": 2}` | Sets the studio in use of the show (no `show`: the console) and patches all its sources in one change. Adds `result`. Studio 0: the show uses the console's studio again. |
+| `{"action": "remove", "number": 3}` or `{"action": "remove", "studio": 2}` | Takes a source or a studio away. |
+
+The lists are kept in `sources.json` beside the log. They are in no snapshot, so RECALL never changes the studio.
+`GET /api/router` does not list the sources. Parameters: `sources/show/0/studio` (the console's studio) and
+`sources/<1-64>/state`. Not built yet: the studio of each show slot as a parameter, the rooms, the venue of the
+show, and the faces of the console.
+
 ### Camera follow `/api/camera-follow`
 
 `GET` gives AUTO, the shot, the eight microphones and the settings. `GET /api/camera-follow/log` gives the last 500 shots

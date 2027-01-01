@@ -74,6 +74,8 @@ mod plugin;
 pub use plugin::plug;
 
 mod discovery;
+pub mod source_routes;
+pub mod sources;
 mod store;
 mod worker;
 #[cfg(test)]
@@ -118,6 +120,11 @@ const FIRST_RETURNS_END: usize = OUTPUTS + INSERT_CHANNELS + INSERT_SUBGROUPS;
 /// The number of destinations: the twelve outputs, then the insert returns. Why: the state has one entry for each.
 pub const DESTINATIONS: usize = FIRST_RETURNS_END + 2 * INSERT_CHANNELS;
 
+/// The places of the route table: the destinations of the router, then the named sources (sources.rs, XTM issue
+/// WardBeckSystems/XTM.WBSps.ca#443). Why: GET /api/router, router.json and the snapshots stay at `DESTINATIONS`;
+/// the worker writes each place.
+pub(crate) const PLACES: usize = DESTINATIONS + sources::SOURCES;
+
 /// The kinds of insert return that a POST can name, each with its first destination less one and how many there are.
 const RETURN_KINDS: [(&str, usize, usize); 4] = [
     ("ins_ch", OUTPUTS, INSERT_CHANNELS),
@@ -130,6 +137,9 @@ const RETURN_KINDS: [(&str, usize, usize); 4] = [
 /// ("ins_pre_eq", strip) or ("ins_post", strip).
 /// Why: the status, the devices, the labels and the store name a destination by its kind.
 pub fn destination_kind(destination: usize) -> (&'static str, usize) {
+    if destination > DESTINATIONS {
+        return ("source", destination - DESTINATIONS);
+    }
     RETURN_KINDS
         .iter()
         .rev()
@@ -138,13 +148,14 @@ pub fn destination_kind(destination: usize) -> (&'static str, usize) {
 }
 /// Tells if destination `destination` is an insert return. Why: a return is written only while something is routed to it.
 fn is_return(destination: usize) -> bool {
-    destination > OUTPUTS
+    destination > OUTPUTS && destination <= DESTINATIONS
 }
 
 /// Gives the flow ID of destination `destination` (from 1). Why: the worker writes this flow; the devices give it.
 pub fn output_flow_id(destination: usize) -> String {
     match destination_kind(destination) {
         ("out", number) => format!("wbs-router-out-{number}"),
+        ("source", number) => format!("wbs-source-{number}"),
         ("ins_ch", number) => format!("wbs-router-ins-ch-{number}"),
         ("ins_pre_eq", number) => format!("wbs-router-ins-preeq-ch-{number}"),
         ("ins_post", number) => format!("wbs-router-ins-post-ch-{number}"),
@@ -169,6 +180,11 @@ struct Output {
     channels: usize,
     dbfs: Vec<f64>,
     error: String,
+    /// The fixed width of a named source, 1 or 2; 0 for a destination whose width follows its inputs, and for a
+    /// source that is not declared (no flow).
+    fixed_width: usize,
+    /// The first channel of the input that a named source takes, from 0.
+    first_channel: usize,
 }
 
 /// The route table: one `Output` for each destination. Why: one table for the whole Tap.
@@ -179,7 +195,7 @@ struct Router {
 /// Gives the route table. Why: the routes, the worker and the store share it.
 fn router() -> &'static Mutex<Router> {
     static ROUTER: OnceLock<Mutex<Router>> = OnceLock::new();
-    ROUTER.get_or_init(|| Mutex::new(Router { outputs: vec![Output::default(); DESTINATIONS] }))
+    ROUTER.get_or_init(|| Mutex::new(Router { outputs: vec![Output::default(); PLACES] }))
 }
 /// The revision of the route table. Why: the worker copies the table only when this number changes.
 static REVISION: AtomicU64 = AtomicU64::new(1);
@@ -192,6 +208,7 @@ fn label_of(destination: usize, output: &Output) -> String {
     }
     match destination_kind(destination) {
         ("out", number) => format!("ROUTER OUT {number}"),
+        ("source", number) => format!("SOURCE {number}"),
         ("ins_ch", number) => format!("INS CH {number}"),
         ("ins_pre_eq", number) => format!("PRE EQ INS CH {number}"),
         ("ins_post", number) => format!("POST INS CH {number}"),
@@ -206,6 +223,8 @@ pub fn status() -> Value {
     let outputs = lock(router()).outputs.clone();
     let output_list: Vec<Value> = outputs
         .iter()
+        // the named sources are not destinations of the router: GET /api/sources has them
+        .take(DESTINATIONS)
         .enumerate()
         .map(|(index, output)| {
             let (kind, number) = destination_kind(index + 1);
@@ -224,6 +243,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     let outputs = lock(router()).outputs.clone();
     outputs
         .iter()
+        .take(DESTINATIONS)
         .enumerate()
         .filter(|(index, output)| !is_return(index + 1) || !output.inputs.is_empty())
         .map(|(index, output)| {
@@ -360,6 +380,8 @@ pub fn start() {
         return;
     }
     restore();
+    // the named sources take their inputs again, as sources.json has them
+    source_routes::restore();
     REVISION.fetch_add(1, Ordering::AcqRel);
     std::thread::Builder::new().name("router".into()).spawn(worker).ok();
 }

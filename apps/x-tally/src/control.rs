@@ -18,15 +18,17 @@
 //! GET  /api/tally/tsl {inputs: [{number, name, on, protocol, port, address, priority, screen, packets, error,
 //!                      connections}], outputs: [{number, destination, address, screen, receiver, show, sender,
 //!                      display, sent, error}], displays: {"screen.index": {screen, index, text, left, text_lamp,
-//!                      right, brightness, source, stale, heard, picture, program_from, preview_from}},
+//!                      right, brightness, source, stale, heard, picture, program_from, preview_from, test}},
 //!                      stale_seconds, dropped}
 //! POST /api/tally/tsl {input, name?, on?, protocol?, port?, address?, priority?, screen? (-1: the packet's)} |
 //!                     {display: "0.5", text?, left?, text_lamp?, right?, brightness?, picture?, program_from?,
-//!                      preview_from?} | {display, release: true} | {display, forget: true} | {test: "0.5"} |
+//!                      preview_from?} | {display, release: true} | {display, forget: true} |
+//!                     {test: "0.5"} (3 seconds) | {test: "0.5", on: true|false, holder?: "window-7c1f"} (a held TEST:
+//!                      the page repeats it each second; it ends by itself, wbs_tally::holds) |
 //!                     {output, destination (0: removed), address?, screen?, receiver?, show?} | {stale_seconds}
 //! ```
 
-use crate::display::{key_of, key_text, Content, Key, Table, DISPLAYS, FOLLOWED, HAND};
+use crate::display::{key_of, key_text, Content, Key, Table, DISPLAYS, FOLLOWED, HAND, TESTED};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read as _, Write as _};
@@ -115,7 +117,8 @@ struct Control {
     declared: HashSet<Key>,
     /// What each tally was last written with.
     written: HashMap<String, Value>,
-    tests: Vec<(Key, Instant)>,
+    /// The displays under TEST, by "screen.index". Why: a TEST ends by itself (wbs_tally::holds).
+    tests: wbs_tally::holds::Holds,
 }
 
 impl Control {
@@ -130,7 +133,7 @@ impl Control {
             stale_seconds: 10,
             declared: HashSet::new(),
             written: HashMap::new(),
-            tests: Vec::new(),
+            tests: wbs_tally::holds::Holds::default(),
         }
     }
 
@@ -228,10 +231,7 @@ fn apply(control: &mut Control, body: &Map<String, Value>, now: Instant) -> Resu
     }
     if let Some(test) = text_in(body, "test")? {
         let key = key_of(&test).ok_or("test is screen.index")?;
-        let content = Content { left: Colour::Red, middle: Colour::Red, right: Colour::Red, brightness: 3, text: "TEST".into() };
-        control.table.report(key, HAND, 255, content, now, stale_after);
-        control.tests.push((key, now + TEST_TIME));
-        return Ok(None);
+        return hold_test(control, key, body, now);
     }
     if let Some(display) = text_in(body, "display")? {
         let key = key_of(&display).ok_or("display is screen.index")?;
@@ -244,7 +244,7 @@ fn apply(control: &mut Control, body: &Map<String, Value>, now: Instant) -> Resu
             control.bindings.remove(&key);
             return Ok(None);
         }
-        let mut content = control.table.shown(key, now, stale_after).map_or_else(|| Content { brightness: 3, ..Content::default() }, |shown| shown.content);
+        let mut content = control.table.real(key, now, stale_after).map_or_else(|| Content { brightness: 3, ..Content::default() }, |shown| shown.content);
         let mut by_hand = false;
         if let Some(text) = text_in(body, "text")? { content.text = text; by_hand = true; }
         for (field, lamp) in [("left", &mut content.left), ("text_lamp", &mut content.middle), ("right", &mut content.right)] {
@@ -271,6 +271,38 @@ fn apply(control: &mut Control, body: &Map<String, Value>, now: Instant) -> Resu
         return Ok(None);
     }
     Err("give input, output, display, test or stale_seconds".into())
+}
+
+/// Starts, repeats or ends the TEST of one display. Without `on` it shows for `TEST_TIME`, and a second TEST makes it
+/// last `TEST_TIME` again. With `on`, it is held for `holder` and ends by itself (wbs_tally::holds).
+///
+/// Why its own source: a value set by hand stays under the test and is back when the test ends.
+fn hold_test(control: &mut Control, key: Key, body: &Map<String, Value>, now: Instant) -> Result<Option<usize>, String> {
+    let holder = text_in(body, "holder")?.unwrap_or_default();
+    let name = key_text(key);
+    let lasts = match body.get("on") {
+        Some(Value::Bool(false)) => {
+            control.tests.release(&name, &holder, now);
+            return Ok(None);
+        }
+        Some(Value::Bool(true)) => wbs_tally::holds::lasts_for(&holder),
+        None => TEST_TIME,
+        Some(_) => return Err("on is true or false".into()),
+    };
+    if !control.tests.hold(&name, &holder, now, lasts) {
+        return Err("too many tests at one time".into());
+    }
+    let content = Content { left: Colour::Red, middle: Colour::Red, right: Colour::Red, brightness: 3, text: "TEST".into() };
+    let stale_after = control.stale_after();
+    control.table.report(key, TESTED, 255, content, now, stale_after);
+    Ok(None)
+}
+
+/// Ends the tests whose holds have passed: the display shows its real content again.
+fn settle_tests(control: &mut Control, now: Instant) {
+    for key in control.tests.settle(now).iter().filter_map(|name| key_of(name)) {
+        control.table.release(key, TESTED);
+    }
 }
 
 /// Takes the displays of one packet of input `place`.
@@ -424,12 +456,13 @@ fn reply(control: &Control, now: Instant) -> Value {
         let binding = control.bindings.get(&key).cloned().unwrap_or_default();
         let source = match shown.source {
             HAND => "HAND".to_string(),
+            TESTED => "TEST".to_string(),
             FOLLOWED => "IS-07".to_string(),
             number => control.inputs.get(number as usize - 1).map_or_else(String::new, |input| input.name.clone()),
         };
         (key_text(key), json!({"screen": key.0, "index": key.1, "text": shown.content.text, "left": colour_name(shown.content.left), "text_lamp": colour_name(shown.content.middle), "right": colour_name(shown.content.right),
             "brightness": shown.content.brightness, "source": source, "stale": shown.stale, "heard": since_epoch.saturating_sub(shown.age).as_secs(),
-            "picture": binding.picture, "program_from": binding.program_from, "preview_from": binding.preview_from}))
+            "picture": binding.picture, "program_from": binding.program_from, "preview_from": binding.preview_from, "test": control.table.tested(key)}))
     })).collect();
     json!({
         "inputs": control.inputs.iter().zip(&control.listening).enumerate().map(|(number, (input, listening))| json!({"number": number + 1, "name": input.name, "on": input.on, "protocol": if input.tcp { "tcp" } else { "udp" },
@@ -560,11 +593,7 @@ pub fn tick(sockets: &mut Sockets, lookup: &dyn Fn(&str) -> Option<String>) {
             (content.left, content.middle, content.right) = (lamp, lamp, lamp);
             control.table.report(key, FOLLOWED, 254, content, now, stale_after);
         }
-        let ended: Vec<Key> = control.tests.iter().filter(|(_, until)| *until <= now).map(|(key, _)| *key).collect();
-        control.tests.retain(|(_, until)| *until > now);
-        for key in ended {
-            control.table.release(key, HAND);
-        }
+        settle_tests(&mut control, now);
         for key in control.table.keys() {
             if !control.declared.contains(&key) {
                 // A display past the last place has no parameters and no tallies: each new one took places in the store

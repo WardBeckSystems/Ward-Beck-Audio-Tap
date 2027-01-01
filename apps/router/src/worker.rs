@@ -18,7 +18,7 @@ use wbs_rackio::{peaks_of_double_samples, Reader, MAXIMUM_BLOCK, MAXIMUM_CHANNEL
 
 use crate::discovery::{Discovery, Mail, Wanted};
 use crate::mix::factor_of;
-use crate::{apply_gain, is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
+use crate::{apply_gain, is_return, label_of, mix_into, output_flow_id, router, Output, Router, DESTINATIONS, PLACES, SAMPLE_RATE, REVISION, TICK_MILLISECONDS};
 
 /// An input whose head stands still this long is stalled: it no longer clocks its outputs, and it gives silence. Why: as
 /// the mixers (wbs_rackio::lead), longer than the 40 millisecond chunks of a browser (Ward-Beck-Audio-Tap#116).
@@ -56,6 +56,33 @@ struct Flowing {
     gain: Option<f64>,
     /// The error text of this pass, built here and copied to the state only when it changed.
     error: String,
+}
+
+/// Why a named source is silent when its input is narrower than its first channel. A fixed text: the pass must not allocate.
+pub(crate) const TOO_FEW_CHANNELS: &str = "the input has too few channels for the first channel of this source";
+
+/// Writes why a named source is silent when its narrowest open input (`narrowest`) does not reach its first channel.
+/// An error that is there already stays. Why: the pass says it one time, and allocates nothing.
+fn note_too_few_channels(output: &Output, error: &mut String, narrowest: Option<usize>) {
+    let too_few = narrowest.is_some_and(|channels| channels <= output.first_channel);
+    if output.first_channel > 0 && error.is_empty() && too_few {
+        error.push_str(TOO_FEW_CHANNELS);
+    }
+}
+
+/// Makes a block start at the channel `first_channel` of its input (microphone 5 of an eight-channel box). The channels
+/// before it go to the end, silent. Why: a named source starts at a chosen channel; the Vecs change places, so nothing
+/// is allocated.
+fn start_at_first_channel(block: &mut [Vec<f32>], first_channel: usize) {
+    if first_channel == 0 {
+        return;
+    }
+    let shift = first_channel.min(block.len());
+    block.rotate_left(shift);
+    let kept_channels = block.len() - shift;
+    for channel in block.iter_mut().skip(kept_channels) {
+        channel.fill(0.0);
+    }
 }
 
 /// One open input of the router: its reader, and what its head did lately.
@@ -167,7 +194,7 @@ impl Worker {
             discovery: Arc::new(Discovery::new()),
             retired: Vec::with_capacity(DESTINATIONS),
             routes_changed: false,
-            flows: (0..DESTINATIONS)
+            flows: (0..PLACES)
                 .map(|_| Flowing { flow: None, next: 0, held: Vec::new(), blocks: Vec::new(), mixed: Vec::new(), gain: None, error: String::new() })
                 .collect(),
             gone: Vec::new(),
@@ -310,6 +337,8 @@ impl Worker {
                 }
             }
             let open_inputs = || output.inputs.iter().filter_map(|flow_id| readers.get(flow_id));
+            // A named source whose input is narrower than its first channel is silent, and says why.
+            note_too_few_channels(output, &mut flowing.error, open_inputs().map(|open| open.reader.channels()).min());
             // The discovery has not answered yet for a routed input: it is not open and not told as missing. Until then
             // the destination keeps its flow and its width. Why: a change of input would close an insert return, or make
             // an output narrow, and then make the flow again a few passes later.
@@ -319,10 +348,17 @@ impl Worker {
             let end = open_inputs().filter(|open| open.moved.is_some()).map(|open| open.head).min().unwrap_or(now_absolute);
             // A stalled input keeps its width. Why: a new width makes the output flow again.
             let kept = flowing.flow.as_ref().filter(|_| waiting).map(|flow| flow.channel_count);
-            let width = kept.unwrap_or_else(|| open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAXIMUM_CHANNELS));
+            // A named source has a fixed width (sources.rs): a change of its input never makes its flow again.
+            let named_source = index >= DESTINATIONS;
+            let width = if output.fixed_width > 0 { output.fixed_width } else { kept.unwrap_or_else(|| open_inputs().map(|open| open.reader.channels()).max().unwrap_or(1).clamp(1, MAXIMUM_CHANNELS)) };
             // An insert return with no open input has no flow, so the insert passes dry. No flow is made while the
             // discovery has not answered for each input: the width is not known yet.
-            let without_flow = if waiting { flowing.flow.is_none() } else { is_return(index + 1) && open_inputs().next().is_none() };
+            // A declared source has its flow always, silent while it waits; a source that is not declared has none.
+            let without_flow = match (named_source, waiting) {
+                (true, _) => output.fixed_width == 0,
+                (false, true) => flowing.flow.is_none(),
+                (false, false) => is_return(index + 1) && open_inputs().next().is_none(),
+            };
             if without_flow {
                 if let Some(flow) = flowing.flow.take() {
                     wbs_mxl::unregister_flow(&flow.flow_id);
@@ -356,6 +392,7 @@ impl Worker {
                     flowing.blocks.push(Vec::new());
                 }
                 open.reader.read_into((flowing.next % open.reader.ring_length().max(1) as u64) as usize, frame_count, &mut flowing.blocks[block_count]);
+                start_at_first_channel(&mut flowing.blocks[block_count], output.first_channel);
                 for channel in flowing.blocks[block_count].iter_mut() {
                     let length = channel.len();
                     channel[..heard_range.start.min(length)].fill(0.0);

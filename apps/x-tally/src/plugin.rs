@@ -14,7 +14,8 @@ struct TallyPlugin;
 impl Plugin for TallyPlugin {
     wbs_plugin::endpoints!();
     fn quiet_post(&self, path: &str, body: &str) -> bool {
-        path == "/api/tally/lamps" && crate::lamps::quiet(body)
+        // a held TEST is repeated each second by the page: the repeats stay out of the log (XTM (Ward-Beck XTM console) #449)
+        (path == "/api/tally/lamps" && crate::lamps::quiet(body)) || (path.starts_with("/api/tally") && body.contains("\"holder\""))
     }
     fn name(&self) -> &'static str {
         "xtally"
@@ -59,6 +60,9 @@ pub fn params() -> Vec<Parameter> {
         Parameter::boolean(MODULE, "tally/test", "TALLY · TEST ALL").read(API, "/test").write(API, r#"{"test": $v}"#).on_air(),
     ];
     for lamp in 1..=LAMPS {
+        // a held TEST of one lamp: a momentary key, so Ember+ releases it when its connection closes (XTM #449)
+        parameters.push(Parameter::boolean(MODULE, format!("tally/lamp/{lamp}/test"), format!("TALLY · LAMP {lamp} · TEST"))
+            .read(API, format!("/lamps/{}/test", lamp - 1)).write(API, format!(r#"{{"test_lamp": {lamp}, "on": $v}}"#)).on_air().momentary().without_undo());
         parameters.push(Parameter::number(MODULE, format!("tally/lamp/{lamp}/source"), format!("TALLY · LAMP {lamp} · SOURCE"), 0.0, SOURCES as f64, "", 1.0)
             .read(API, format!("/map/{}", lamp - 1)).write(API, format!(r#"{{"lamp": {lamp}, "source": $v}}"#)));
         parameters.push(Parameter::number(MODULE, format!("tally/lamp/{lamp}/camera"), format!("TALLY · LAMP {lamp} · PTZ CAMERA"), 0.0, CAMERAS as f64, "", 1.0)
@@ -79,6 +83,11 @@ pub fn params() -> Vec<Parameter> {
         parameters.push(Parameter::text(MODULE, parameter_path("name"), label("NAME")).read(API, format!("/dests/{index}/name")).write(API, format!(r#"{{"dest": {destination}, "name": $v}}"#)));
         parameters.push(Parameter::boolean(MODULE, parameter_path("ok"), label("SENDING")).read(API, format!("/dests/{index}/ok")));
     }
+    // the held TEST of each lamp device (X749)
+    for device in 1..=crate::lamps::DEVICES {
+        parameters.push(Parameter::boolean(MODULE, format!("tally/device/{device}/test"), format!("TALLY LAMP {device} · TEST"))
+            .read("/api/tally/lamps", format!("/tested/{}", device - 1)).write("/api/tally/lamps", format!(r#"{{"test": {device}, "on": $v}}"#)).on_air().momentary().without_undo());
+    }
     parameters
 }
 
@@ -87,11 +96,12 @@ mod tests {
     /// Every parameter reads a value in GET, every write is JSON (JavaScript Object Notation), every path once.
     #[test]
     fn parameters_read_and_write() {
-        let status = crate::status();
+        let (master, lamp_devices) = (crate::status(), crate::lamps::status());
         let mut seen = std::collections::HashSet::new();
         for parameter in super::params() {
             assert!(seen.insert(parameter.path.clone()), "{} twice", parameter.path);
-            if let Some((_, pointer)) = &parameter.get {
+            if let Some((route, pointer)) = &parameter.get {
+                let status = if route == "/api/tally/lamps" { &lamp_devices } else { &master };
                 assert!(status.pointer(pointer).is_some(), "{} reads nothing at {pointer}", parameter.path);
             }
             if let Some((_, body)) = &parameter.set {

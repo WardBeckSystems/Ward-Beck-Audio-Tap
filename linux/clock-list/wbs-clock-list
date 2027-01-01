@@ -1,0 +1,66 @@
+#!/bin/sh
+# Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+# The root job of the clock list (XTM (Ward-Beck XTM console) issue WardBeckSystems/XTM.WBSps.ca#447, Part 2): it tells chrony, the time
+# service, which clock source to prefer and which to leave alone. The Audio Tap sets no clock itself; it only writes
+# the words that this job reads.
+#
+# Usage: wbs-clock-list WORDS_FILE
+#
+# The words file has one pair of fixed words on each line, and nothing else:
+#     first ptp | first reference_clock | first network_time     the source that chrony prefers
+#     hold ptp  | hold reference_clock  | hold network_time      a source that chrony must not select until RETURN
+# Any other line refuses the whole file: rights over chrony are nearly root rights, so nothing from the file is ever
+# given to a command. Only the names that chrony itself lists are passed on, and only when they are plain names.
+#
+# What it does: for each source of `chronyc -c sources` it sets `selectopts` (a reference clock, `#`, counts as ptp
+# and reference_clock; a server or a peer, `^` or `=`, as network_time), then `reselect`, then it makes the ready
+# file that tells the Audio Tap that the list is in control.
+#
+# Environment (for the test): CHRONYC (default chronyc), WBS_CLOCK_LIST_READY (default /run/wbs-clock-list/ready).
+set -u
+
+words_file="${1:-}"
+chronyc="${CHRONYC:-chronyc}"
+ready_file="${WBS_CLOCK_LIST_READY:-/run/wbs-clock-list/ready}"
+
+[ -n "$words_file" ] || { echo "wbs-clock-list: give the words file" >&2; exit 2; }
+
+first=""
+hold_time_source=no
+hold_network_time=no
+if [ -f "$words_file" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "") ;;
+      "first ptp" | "first reference_clock") first=time_source ;;
+      "first network_time") first=network_time ;;
+      "hold ptp" | "hold reference_clock") hold_time_source=yes ;;
+      "hold network_time") hold_network_time=yes ;;
+      *) echo "wbs-clock-list: refused, a line that is not one of the fixed words" >&2; exit 2 ;;
+    esac
+  done < "$words_file"
+fi
+
+sources="$("$chronyc" -c sources)" || { echo "wbs-clock-list: chrony does not answer" >&2; exit 1; }
+
+echo "$sources" | while IFS=, read -r mode state name rest; do
+  case "$mode" in
+    "#") kind=time_source; held=$hold_time_source ;;
+    "^" | "=") kind=network_time; held=$hold_network_time ;;
+    *) continue ;;
+  esac
+  # only a plain name goes to chronyc: letters, digits, dot, colon, hyphen, underscore
+  case "$name" in
+    "" | *[!A-Za-z0-9.:_-]*) continue ;;
+  esac
+  if [ "$held" = yes ]; then
+    "$chronyc" selectopts "$name" +noselect -prefer
+  elif [ "$first" = "$kind" ]; then
+    "$chronyc" selectopts "$name" -noselect +prefer
+  else
+    "$chronyc" selectopts "$name" -noselect -prefer
+  fi
+done
+
+"$chronyc" reselect
+mkdir -p "$(dirname "$ready_file")" && : > "$ready_file"

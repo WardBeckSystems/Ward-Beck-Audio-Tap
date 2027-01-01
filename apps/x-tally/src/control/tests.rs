@@ -19,8 +19,8 @@ fn wait_for(what: impl Fn(&Value) -> bool) -> Value {
     panic!("not reached: {}", status());
 }
 
-/// The whole way with real sockets: a test sender over UDP and TCP makes displays, which are IS-12 parameters and
-/// IS-07 tallies; a set of a parameter reaches a TSL receiver; a route follows the picture of a receiver.
+/// The whole way with real sockets: a test sender over UDP (User Datagram Protocol) and TCP (Transmission Control Protocol) makes displays, which are IS-12 parameters and
+/// IS-07 tallies; a set of a parameter reaches a TSL (Television Systems Limited tally protocol) receiver; a route follows the picture of a receiver.
 #[test]
 fn a_sender_makes_displays_and_a_set_reaches_a_receiver() {
     let state = set(json!({"input": 1, "address": "127.0.0.1", "port": 0, "on": true, "priority": 2}));
@@ -139,6 +139,40 @@ fn the_last_word_for_every_display_counts_and_the_pictures_have_a_limit() {
     let mut bind = |index: usize| apply(&mut control, json!({"display": format!("2.{index}"), "picture": "a"}).as_object().unwrap(), now);
     assert!((0..DISPLAYS).all(|index| bind(index).is_ok()));
     assert!(bind(DISPLAYS).is_err() && bind(0).is_ok());
+}
+
+/// A TEST gives back a value set by hand, a second TEST lasts its whole time, and a held TEST ends when the page
+/// stops repeating it (XTM (Ward-Beck XTM console) issue 449).
+#[test]
+fn a_test_returns_the_hand_and_ends_by_itself() {
+    let (mut control, start) = (Control::new(), Instant::now());
+    let at = |milliseconds: u64| start + Duration::from_millis(milliseconds);
+    let send = |control: &mut Control, body: Value, now: Instant| apply(control, body.as_object().unwrap(), now).unwrap();
+    let shown_at = |control: &Control, now: Instant| reply(control, now)["displays"]["0.5"].clone();
+    send(&mut control, json!({"display": "0.5", "text": "BY HAND", "left": "green"}), at(0));
+    send(&mut control, json!({"test": "0.5"}), at(100));
+    let shown = shown_at(&control, at(200));
+    assert_eq!((shown["text"].as_str(), shown["source"].as_str(), shown["test"].as_bool()), (Some("TEST"), Some("TEST"), Some(true)));
+    // a second TEST 2 seconds later: the first end time (3.1 seconds) no longer ends it
+    send(&mut control, json!({"test": "0.5"}), at(2_100));
+    settle_tests(&mut control, at(3_200));
+    assert_eq!(shown_at(&control, at(3_200))["text"], "TEST");
+    settle_tests(&mut control, at(5_100));
+    let shown = shown_at(&control, at(5_100));
+    assert_eq!((shown["text"].as_str(), shown["left"].as_str(), shown["source"].as_str(), shown["test"].as_bool()), (Some("BY HAND"), Some("green"), Some("HAND"), Some(false)));
+    // held by a page: repeated each second it stays, without a repeat it ends after 3 seconds
+    send(&mut control, json!({"test": "0.5", "on": true, "holder": "window-1"}), at(6_000));
+    send(&mut control, json!({"test": "0.5", "on": true, "holder": "window-1"}), at(7_000));
+    settle_tests(&mut control, at(9_900));
+    assert_eq!(shown_at(&control, at(9_900))["test"], true);
+    settle_tests(&mut control, at(10_000));
+    assert_eq!(shown_at(&control, at(10_000))["text"], "BY HAND");
+    // released by the hand: at once (it had shown for more than half a second)
+    send(&mut control, json!({"test": "0.5", "on": true, "holder": "window-1"}), at(11_000));
+    send(&mut control, json!({"test": "0.5", "on": false, "holder": "window-1"}), at(12_000));
+    settle_tests(&mut control, at(12_000));
+    assert_eq!(shown_at(&control, at(12_000))["test"], false);
+    assert!(apply(&mut control, json!({"test": "0.5", "on": 3}).as_object().unwrap(), at(0)).is_err());
 }
 
 #[test]

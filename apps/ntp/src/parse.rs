@@ -60,6 +60,21 @@ pub fn active_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Reads the lines of `chronyc -c sources`: the mode, the state and the name of each source. A line with fewer than
+/// three fields, or with an empty mode or state, is left out.
+///
+/// Why: source.rs must know which source chrony selected (`*`), and whether it is a reference clock (`#`) or a server
+/// (`^`). `status()` kept only the names.
+pub fn parse_chrony_sources(csv: &str) -> Vec<crate::source::ChronySource> {
+    csv.lines()
+        .filter_map(|line| {
+            let mut fields = line.trim().split(',');
+            let (mode, state, name) = (fields.next()?, fields.next()?, fields.next()?);
+            Some(crate::source::ChronySource { mode: mode.chars().next()?, state: state.chars().next()?, name: name.to_string() })
+        })
+        .collect()
+}
+
 /// Changes the CSV (Comma-Separated Values) of `chronyc -c tracking` into the status fields. Fewer than 14 fields give an empty map.
 ///
 /// Why: `status()` gives the same fields for chrony as for timesyncd, so that the XTM (Ward-Beck XTM console) reads one shape.

@@ -101,3 +101,21 @@ A lamp can prove that it took a change: it says what it shows. The Tap then know
   `not_received`. The same word is the tally `tally/device/<n>/receipt`.
 - `GET /api/is07/receipts` lists every followed tally with its receivers. `POST /api/is07/receipts
   {"remove": "lamp-2"}` takes a receiver out of the list.
+
+## TEST and WALK
+
+One press proves a lamp at the far end (XTM #449).
+
+- **TEST** of one lamp: `POST /api/tally/lamps {"test": 4, "on": true, "holder": "window-7c1f"}`. While it is held
+  the lamp shows `programme` in red, and amber with the state `rehearse` while its show or venue is in REHEARSE. The
+  MQTT state message adds `"test": true`. The page repeats the hold each second. Without a repeat the test ends after
+  3 seconds, so a closed tab or a pulled cable ends it; without a `holder` (LOGIC, a control protocol) it lasts 10
+  seconds. `{"test": 4, "on": false, "holder": "window-7c1f"}` ends it. A test shows for at least half a second.
+- The real state is kept during the test and is back at the release, also when it changed meanwhile.
+  `tally/device/<n>/state` stays the real state. TEST wins over IDENTIFY. A restart of the Tap ends every test.
+- **WALK**: `{"walk": {"on": true, "seconds": 2}}` tests each lamp in number order, one pass, 1 to 30 seconds each.
+  It runs in the Tap: no page has to stay open. `{"walk": {"on": false}}` is STOP. `GET` gives
+  `"walk": {"lamp", "position", "count", "seconds", "running", "not_received": [numbers]}`. A lamp is in
+  `not_received` when it never reported its health or its reports have stopped at the end of its step.
+- `GET` gives `test` for each lamp and `tested`, 32 booleans by lamp number. The parameter of each is
+  `tally/device/<n>/test`.

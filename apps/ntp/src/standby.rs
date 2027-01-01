@@ -22,6 +22,31 @@ pub(crate) const NTP_EPOCH: f64 = 2_208_988_800.0;
 /// The last answer of each server, by name. Why: `report()` gives them to GET /api/ntp as `probes`.
 pub(crate) static PROBES: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
 
+/// The failed probes in a row of each server, by name. Why: source.rs says that network time is lost after three.
+static FAILED: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
+
+/// Notes the answer of one probe, and gives the failed probes in a row of that server. An answer with the state
+/// "standby" is a good one.
+pub(crate) fn note_probe(name: &str, answer: &Value) -> u64 {
+    let mut failed = FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let counts = failed.get_or_insert_with(Map::new);
+    let count = if answer["state"] == "standby" { 0 } else { counts.get(name).and_then(Value::as_u64).unwrap_or(0) + 1 };
+    counts.insert(name.to_string(), json!(count));
+    count
+}
+
+/// Gives the failed probes in a row of the server whose name starts `server` or holds it; 0 when it was never asked.
+///
+/// Why: the status names a server by its name, by its address, or as "address (name)".
+pub(crate) fn failed_in_a_row(server: &str) -> u32 {
+    if server.is_empty() {
+        return 0;
+    }
+    let failed = FAILED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let found = failed.as_ref().and_then(|counts| counts.iter().find(|(name, _)| name.contains(server) || server.contains(name.as_str())).and_then(|(_, count)| count.as_u64()));
+    found.unwrap_or(0) as u32
+}
+
 /// Gives each server named in the status (timesyncd's lists, chrony's sources), one time each.
 ///
 /// Why: `probes_loop` asks each server that the clock can use.
@@ -148,6 +173,7 @@ pub fn probes_loop() {
         }
         for name in names {
             let answer = probe(&name);
+            note_probe(&name, &answer);
             if let Some(problem) = answer["state"].as_str().filter(|state| *state != "standby") {
                 wbs_log::information("ntp", &format!("standby {name}: {problem}"));
             }

@@ -25,13 +25,17 @@ impl Plugin for RouterPlugin {
     }
     /// Gives the outputs and the routed insert returns. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
-        crate::devices()
+        let mut devices = crate::devices();
+        devices.extend(crate::source_routes::devices());
+        devices
     }
 
     /// Answers GET /api/router. Why: the XTM (Ward-Beck XTM console) ROUTER polls it.
-    fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
+    fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         match path {
             "/api/router" => Some(Ok(json_reply(&crate::status()))),
+            // the named sources and the lists of the studios (source_routes.rs)
+            "/api/sources" => Some(Ok(json_reply(&sources_status(query)))),
             _ => None,
         }
     }
@@ -40,13 +44,23 @@ impl Plugin for RouterPlugin {
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         match path {
             "/api/router" => Some(loads_object(body).and_then(|fields| crate::post(&fields)).map(|answer| json_reply(&answer))),
+            "/api/sources" => Some(loads_object(body).and_then(|fields| crate::source_routes::post(&fields)).map(|answer| json_reply(&answer))),
             _ => None,
         }
     }
 }
 
 /// The application, as it declares itself (wbs_plugin::shape). Why: the router outputs and the insert returns are its flows.
-static APP: wbs_plugin::shape::App = wbs_plugin::shape::App { name: "ROUTER", model: "POD02", domain: wbs_plugin::shape::Domain::Inputs, flows: &["wbs-router-"] };
+static APP: wbs_plugin::shape::App = wbs_plugin::shape::App { name: "ROUTER", model: "POD02", domain: wbs_plugin::shape::Domain::Inputs, flows: &["wbs-router-", "wbs-source-"] };
+
+/// Gives GET /api/sources, with the preview of USE when the query asks: `?preview=2&show=arena:hockey`.
+fn sources_status(query: &str) -> serde_json::Value {
+    let value_of = |key: &str| query.split('&').find_map(|pair| pair.strip_prefix(key).and_then(|rest| rest.strip_prefix('='))).map(wbs_plugin::reply::unquote_plus);
+    match value_of("preview").and_then(|studio| studio.parse::<usize>().ok()) {
+        Some(studio) => crate::source_routes::preview(&value_of("show").unwrap_or_default(), studio),
+        None => crate::source_routes::status(),
+    }
+}
 
 /// Plugs the router into the host, offers the router service and the path step, and starts the router after 3 s.
 /// Why: the host calls each crate's `plug` when it starts.
@@ -54,6 +68,7 @@ pub fn plug() {
     wbs_plugin::register(&RouterPlugin);
     wbs_plugin::services::provide_router(Box::new(RouterPlugin));
     wbs_plugin::path::provide(hop);
+    wbs_plugin::params::declare(crate::source_routes::parameters());
     wbs_plugin::shape::declare(&APP);
     // The outputs are written when the MXL (Media eXchange Layer) engine is up.
     wbs_common::spawn_named("router-start", || {
@@ -69,6 +84,9 @@ pub fn plug() {
 /// they have a hop as well (else they show as islands on the signal map, XTM #25).
 pub(crate) fn hop(flow: &str) -> Option<wbs_plugin::path::Hop> {
     use wbs_plugin::path::Hop;
+    if flow.starts_with("wbs-source-") {
+        return crate::source_routes::hop(flow);
+    }
     let destination = (1..=crate::DESTINATIONS).find(|candidate| crate::output_flow_id(*candidate) == flow)?;
     let state = crate::status();
     let output = &state["outputs"][destination - 1];
@@ -102,7 +120,8 @@ mod tests {
         let device_list = super::RouterPlugin.devices();
         // The insert returns follow only while they are routed (the other tests route some).
         let ids: Vec<String> = device_list.iter().take(crate::OUTPUTS).map(|device| device.id.clone()).collect();
-        assert!(device_list[crate::OUTPUTS..].iter().all(|device| device.kind == "insert-return" && device.on));
+        // the named sources follow the returns (source_routes.rs; another test declares some)
+        assert!(device_list[crate::OUTPUTS..].iter().all(|device| (device.kind == "insert-return" && device.on) || device.kind == "named-source"));
         assert_eq!(ids, (1..=crate::OUTPUTS).map(|number| format!("rtr{number}")).collect::<Vec<_>>());
         assert_eq!((device_list[0].kind.as_str(), device_list[0].writes[0].as_str(), device_list[0].label.as_str()), ("router-output", "wbs-router-out-1", "ROUTER OUT 1"));
         assert!(!device_list[11].on && device_list[11].reads.is_empty());

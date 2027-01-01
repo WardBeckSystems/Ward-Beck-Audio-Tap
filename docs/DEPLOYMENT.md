@@ -352,6 +352,7 @@ receiver from it.
 | `WBS_REAL_INTERCOM_TSL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the address that takes the TSL tally of the intercom bridge. |
 | `WBS_REAL_TALKTOME_URL` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the TalkToMe server. |
 | `WBS_REAL_TALKTOME_KEY` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the API key of that TalkToMe server. |
+| `WBS_CLOCK_LIST_READY` | `/run/wbs-clock-list/ready` | The file that the root job of the clock list (`linux/clock-list`, XTM #447) makes at each run. While it is there and chrony is the time service, the Tap holds a lost clock source until RETURN. Set it only for a test. |
 | `WBS_COMPANIONS_DIR` | `~/.local/share/ward-beck-audio-tap/companions` | The folder of the imported Companion plugins. |
 | `WBS_NODE` | newest Node of nvm, else `node` | The Node program that runs the Companion plugins. |
 | `WBS_COMPANIONS_REFUSED_PORTS` | the Tap port and the panel ports | Set by the Tap for the Node manager of the Companion plugins, not by a person: the ports of this Tap, which a plugin may not connect to ([HTTP-API.md](HTTP-API.md#companions-apicompanions)). |

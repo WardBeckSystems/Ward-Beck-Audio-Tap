@@ -22,7 +22,7 @@
 //! ```text
 //! GET  /api/tally   {mode, test, map, cams, sources: [{n, name}], lamps: [{n, source, camera, name, colour}], `dests`: [{n, name, host,
 //!                      port, `proto`, version, address, screen, on, sent, error}], vmix: boolean (the mixer's tallies are there)}
-//! POST /api/tally   {mode: "live"|"reh"} | {test: boolean} | {lamp, source?, camera?} | {`dest`, name|host|port|`proto`|version|
+//! POST /api/tally   {mode: "live"|"reh"} | {test: boolean} | {test_lamp, on, holder?} (a held TEST of one lamp) | {lamp, source?, camera?} | {`dest`, name|host|port|`proto`|version|
 //!                      address|screen|on}. The reply is the new GET. (camera: the PTZ camera the lamp lights, 0 none)
 //! ```
 //!
@@ -36,6 +36,7 @@ pub mod lamps;
 mod master;
 mod mqtt;
 mod plugin;
+mod walk;
 pub use wbs_tsl as tsl;
 
 pub use master::{CAMERAS, DESTINATIONS, LAMPS, SHOW_SLOTS, SOURCES};
@@ -76,6 +77,9 @@ struct State {
     ptz_at: Option<Instant>,
     /// a LIVE or REH key was passed to the shows: the lamps wait for these states to change, at most until this time
     hold: Option<(master::ShowStates, Instant)>,
+    /// The lamps under a held TEST, by their number as text. Why: a TEST of one lamp ends by itself, and is never
+    /// saved (wbs_tally::holds, XTM #449).
+    tests: wbs_tally::holds::Holds,
 }
 
 /// The one state, from tally.json. Why: the API, the loop and the tallies share it.
@@ -83,7 +87,7 @@ fn lock() -> MutexGuard<'static, State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(|| {
         let master = std::fs::read_to_string(path()).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).map(|saved| master::from_json(&saved)).unwrap_or_default();
-        Mutex::new(State { master, out: Default::default(), last: Vec::new(), at: None, vmix: false, ptz: BTreeMap::new(), ptz_at: None, hold: None })
+        Mutex::new(State { master, out: Default::default(), last: Vec::new(), at: None, vmix: false, ptz: BTreeMap::new(), ptz_at: None, hold: None, tests: wbs_tally::holds::Holds::default() })
     })
     .lock()
     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -132,16 +136,60 @@ fn name_of(mixer: &HashMap<String, Value>, source: usize) -> String {
     mixer.get(&format!("vmix/src/{source}/name")).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| format!("SRC {source}"))
 }
 
-/// Gives the lamps now. Why: GET and the loop.
-fn lamps_now(master: &Master, mixer: &HashMap<String, Value>) -> (Vec<Lamp>, bool) {
+/// Gives the lamps now, with the held tests laid over them. Why: GET and the loop.
+fn lamps_now(master: &Master, mixer: &HashMap<String, Value>, tested: &[usize]) -> (Vec<Lamp>, bool) {
     let (program, preview, found) = on_air(mixer);
-    (master.lamps(&program, &preview, &|source| name_of(mixer, source)), found)
+    let mut lamps = master.lamps(&program, &preview, &|source| name_of(mixer, source));
+    // a tested lamp shows what TEST ALL shows: red, amber in rehearsal. All that the lamp feeds follows.
+    for number in tested {
+        if let Some(lamp) = lamps.get_mut(number - 1) {
+            lamp.colour = if master.rehearse[number - 1] { tsl::Colour::Amber } else { tsl::Colour::Red };
+        }
+    }
+    (lamps, found)
+}
+
+/// Tells if the show of lamp `number` (1 …) is in REHEARSE. Why: the TEST of a lamp device that follows it is amber then.
+pub(crate) fn rehearses(number: usize) -> bool {
+    number.checked_sub(1).and_then(|index| lock().master.rehearse.get(index).copied()).unwrap_or(false)
+}
+
+/// Ends the lamp tests whose holds have passed, and gives the numbers of the lamps still under TEST.
+fn tested_lamps(state: &mut State) -> Vec<usize> {
+    state.tests.settle(Instant::now());
+    state.tests.held().iter().filter_map(|number| number.parse().ok()).collect()
+}
+
+/// Holds or releases the TEST of one lamp: `{"test_lamp": 3, "on": true, "holder": "window-7c1f"}`.
+///
+/// Why not `{"lamp": 3, "test": true}`: that body turns TEST ALL on. The page repeats the hold each second; without a
+/// holder (LOGIC, a control protocol) it lasts 10 seconds.
+fn test_lamp(request: &Map<String, Value>) -> Result<(), String> {
+    let number = request.get("test_lamp").and_then(Value::as_u64).filter(|number| (1..=LAMPS as u64).contains(number)).ok_or(format!("test_lamp: 1 … {LAMPS}"))?;
+    let on = request.get("on").and_then(Value::as_bool).ok_or("on: true or false")?;
+    let holder = request.get("holder").and_then(Value::as_str).unwrap_or(wbs_tally::holds::NOBODY);
+    if holder.len() > 64 {
+        return Err("holder: at most 64 characters".into());
+    }
+    let mut state = lock();
+    let now = Instant::now();
+    if on {
+        state.tests.hold(&number.to_string(), holder, now, wbs_tally::holds::lasts_for(holder));
+    } else {
+        state.tests.release(&number.to_string(), holder, now);
+    }
+    state.at = None; // send at once
+    Ok(())
 }
 
 /// GET /api/tally.
 pub fn status() -> Value {
     let mixer = mixer_tallies();
-    let (lamps, found) = lamps_now(&lock().master, &mixer);
+    let (master, tested) = {
+        let mut state = lock();
+        (state.master.clone(), tested_lamps(&mut state))
+    };
+    let (lamps, found) = lamps_now(&master, &mixer, &tested);
     let state = lock();
     reply(&state, &lamps, found, &mixer)
 }
@@ -151,7 +199,7 @@ fn reply(state: &State, lamps: &[Lamp], found: bool, mixer: &HashMap<String, Val
     json!({
         "mode": if master.mode == master::Mode::Reh { "reh" } else { "live" }, "test": master.test, "map": master.map, "cams": master.cams, "shows": master.shows, "vmix": found,
         "sources": (1..=SOURCES).map(|number| json!({"n": number, "name": name_of(mixer, number)})).collect::<Vec<_>>(),
-        "lamps": lamps.iter().enumerate().map(|(index, lamp)| json!({"n": index + 1, "source": lamp.source, "camera": master.cams[index], "show": master.shows[index], "name": lamp.name, "colour": lamp.colour.name()})).collect::<Vec<_>>(),
+        "lamps": lamps.iter().enumerate().map(|(index, lamp)| json!({"n": index + 1, "source": lamp.source, "camera": master.cams[index], "show": master.shows[index], "name": lamp.name, "colour": lamp.colour.name(), "test": state.tests.active(&(index + 1).to_string())})).collect::<Vec<_>>(),
         "dests": master.destinations.iter().enumerate().map(|(index, destination)| json!({"n": index + 1, "name": destination.name, "host": destination.host, "port": destination.port,
             "proto": if destination.tcp { "tcp" } else { "udp" }, "version": if destination.version == Version::V31 { "3.1" } else { "5" },
             "address": destination.address, "screen": destination.screen, "on": destination.on, "sent": state.out[index].sent, "error": state.out[index].error,
@@ -229,6 +277,11 @@ fn follow_shows() {
 
 /// POST /api/tally. Why: each key of the two faces, each parameter.
 pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
+    if request.contains_key("test_lamp") {
+        test_lamp(request)?;
+        tick(&mut sender());
+        return Ok(status());
+    }
     let mut request = request.clone();
     let asked_mode = match request.get("mode").and_then(Value::as_str) {
         Some("live") => Some(master::Mode::Live),
@@ -410,8 +463,11 @@ fn push_ptz(master: &Master, lamps: &[Lamp]) {
 /// or a second has passed. Why: the loop and each POST call it.
 fn tick(sockets: &mut Sender) {
     follow_shows();
-    let master = lock().master.clone();
-    let (lamps, found) = lamps_now(&master, &mixer_tallies());
+    let (master, tested) = {
+        let mut state = lock();
+        (state.master.clone(), tested_lamps(&mut state))
+    };
+    let (lamps, found) = lamps_now(&master, &mixer_tallies(), &tested);
     if publish_due(&master, &lamps) {
         publish(&master, &lamps);
         // with the lamps, so at each change and each 2 seconds: a store that started later learns them
@@ -572,6 +628,28 @@ mod tests {
         send_destination(0, &destination, &lamps(), &mut sender).unwrap();
         handle.join().unwrap();
         assert_eq!(&packets(&destination, &lamps()).unwrap()[0][..2], &[0xFE, 0x02]);
+    }
+
+    /// A held TEST of one lamp: red while held, and the real state is back at release, also when it changed meanwhile.
+    /// Without a repeat it ends by itself (XTM #449).
+    #[test]
+    fn a_lamp_test_lies_over_the_real_state() {
+        let mixer: HashMap<String, Value> = [("vmix/src/9/preview".to_string(), json!(true))].into_iter().collect();
+        let mut master = Master::default();
+        let (lamps, _) = lamps_now(&master, &mixer, &[9, 12]);
+        assert_eq!((lamps[8].colour, lamps[11].colour, lamps[9].colour), (Colour::Red, Colour::Red, Colour::Off));
+        assert_eq!(lamps_now(&master, &mixer, &[]).0[8].colour, Colour::Green, "the real state is back");
+        master.rehearse[8] = true;
+        assert_eq!(lamps_now(&master, &mixer, &[9]).0[8].colour, Colour::Amber, "nothing red in rehearsal");
+        // through the API: lamp 14 is held, GET says so, the release ends it after the half second
+        let held = post(json!({"test_lamp": 14, "on": true, "holder": "window-1"}).as_object().unwrap()).unwrap();
+        assert_eq!((held["lamps"][13]["test"].as_bool(), held["lamps"][13]["colour"].as_str(), held["test"].as_bool()), (Some(true), Some("red"), Some(false)));
+        assert_eq!(wbs_tally::value("tally/lamp/14/program"), Some(json!(true)), "all that the lamp feeds follows");
+        std::thread::sleep(wbs_tally::holds::SHOWN_AT_LEAST);
+        let released = post(json!({"test_lamp": 14, "on": false, "holder": "window-1"}).as_object().unwrap()).unwrap();
+        assert_eq!((released["lamps"][13]["test"].as_bool(), released["lamps"][13]["colour"].as_str()), (Some(false), Some("off")));
+        assert!(post(json!({"test_lamp": 17, "on": true}).as_object().unwrap()).is_err());
+        assert!(post(json!({"test_lamp": 3}).as_object().unwrap()).is_err());
     }
 
     /// The lamps follow the mixer's tallies in the store; the IS-07 lamp tallies are set.

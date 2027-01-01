@@ -14,6 +14,8 @@
 //! - parse.rs: the parsers for command and configuration text.
 //! - receipts.rs: the log of NTP answers.
 //! - standby.rs: the SNTP (Simple Network Time Protocol) probes (cold standby).
+//! - source.rs: which clock the computer follows, and the one alarm when it falls (GET /api/clock-source).
+//! - clock_source.rs: the evidence for source.rs, its thread and its file.
 //! - plugin.rs: the host plugin.
 
 // The host plugin: the routes, the services and the start (plugin.rs).
@@ -25,10 +27,12 @@ mod nrc;
 mod parse;
 mod receipts;
 mod standby;
+pub mod clock_source;
+pub mod source;
 
 pub use fix::{nrc_fix, poll_fix, POLL_WANTED_SECONDS};
 pub use nrc::{is_nrc, nrc_addresses, uses_nrc, NRC_SERVERS};
-pub use parse::{active_lines, parse_chrony_tracking, parse_colon, parse_key_values, parse_timespan};
+pub use parse::{active_lines, parse_chrony_sources, parse_chrony_tracking, parse_colon, parse_key_values, parse_timespan};
 pub use receipts::{receipt_key, receipt_of, receipts_loop};
 pub use standby::{parse_sntp, probe, probes_loop, server_names};
 
@@ -254,6 +258,33 @@ mod tests {
         assert_eq!(answer["offset"], "+0.000ms");
         assert_eq!(answer["refid"], "132.246.11.229");
         assert_eq!(server_names(&json!({"servers": {"a": ["x", "y"], "b": ["y", "z"]}})), vec!["x", "y", "z"]);
+    }
+
+    /// The answer of `chronyc -c sources` keeps the mode, the selection and the name of each source: a reference
+    /// clock that is selected, a server that is a candidate, a server that cannot be reached.
+    #[test]
+    fn chrony_sources_keep_mode_selection_and_name() {
+        let answer = "#,*,PHC0,0,4,377,13,0.000000112,0.000000097,0.000000351\n^,+,132.246.11.229,2,6,377,35,-0.000012345,-0.000023456,0.000345678\n^,?,time.example.net,0,10,0,-,0.0,0.0,0.0\n\nbad line\n";
+        let sources = parse_chrony_sources(answer);
+        let shown: Vec<(char, char, &str)> = sources.iter().map(|source| (source.mode, source.state, source.name.as_str())).collect();
+        assert_eq!(shown, vec![('#', '*', "PHC0"), ('^', '+', "132.246.11.229"), ('^', '?', "time.example.net")]);
+        let evidence = source::Evidence { service: "chrony".into(), chrony: sources, ptp_state: "locked".into(), ..source::Evidence::default() };
+        assert_eq!(source::in_use(&evidence), source::Source::Ptp);
+        assert!(parse_chrony_sources("").is_empty());
+    }
+
+    /// Three failed probes in a row of the server say that network time is lost; one good answer starts again.
+    #[test]
+    fn failed_probes_are_counted_in_a_row() {
+        let name = "time.lost.example";
+        assert_eq!(standby::failed_in_a_row(name), 0);
+        for wanted in 1..=3 {
+            assert_eq!(standby::note_probe(name, &json!({"state": "no answer"})), wanted);
+        }
+        assert_eq!(standby::failed_in_a_row("192.0.2.7 (time.lost.example)"), 3, "the status names it with its address");
+        assert_eq!(standby::note_probe(name, &json!({"state": "standby"})), 0);
+        assert_eq!(standby::failed_in_a_row(name), 0);
+        assert_eq!(standby::failed_in_a_row(""), 0);
     }
 
     /// Checks that the CSV (Comma-Separated Values) of `chronyc -c tracking` gives the server, the offset and the leap state.

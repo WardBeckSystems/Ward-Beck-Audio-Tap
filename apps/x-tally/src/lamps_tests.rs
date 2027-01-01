@@ -117,6 +117,61 @@ fn a_stand_in_lamp_follows_the_map() {
     post(json!({"lamp": 1, "follow": ""}).as_object().unwrap()).unwrap();
 }
 
+/// TEST of a lamp device: red while held, the real state kept and back at release, also when it changed meanwhile;
+/// amber in rehearsal; above IDENTIFY; MQTT says `test`. Then WALK lights each lamp in turn (XTM issue 449).
+#[test]
+fn a_test_lies_over_the_real_state_and_ends_by_itself() {
+    let (mut lamps, start) = (Lamps::new(), Instant::now());
+    let at = |milliseconds: u64| start + Duration::from_millis(milliseconds);
+    set(&mut lamps, json!({"lamp": 2, "follow": "lamp 3"}));
+    set(&mut lamps, json!({"lamp": 5, "follow": "venue arena"}));
+    assert!(apply(&mut lamps, json!({"test": 9, "on": true}).as_object().unwrap(), start).is_err(), "no such lamp");
+    // dark, then TEST
+    apply(&mut lamps, json!({"test": 2, "on": true, "holder": "window-1"}).as_object().unwrap(), at(0)).unwrap();
+    assert_eq!(shown_light(&lamps, 2), Light { state: State::Programme, left: [255, 0, 0], right: [255, 0, 0] });
+    let message: Value = serde_json::from_str(&state_message(&lamps, 2, at(0)).unwrap()).unwrap();
+    assert_eq!((message["state"].as_str(), message["test"].as_bool(), message["fail_safe"].as_str()), (Some("programme"), Some(true), Some("off")));
+    // the real state changes to preview meanwhile: kept, not shown
+    lamps.lights.insert(2, light_of(Colour::Green, Colour::Green, false));
+    assert_eq!(shown_light(&lamps, 2).state, State::Programme);
+    let shown = reply(&lamps, at(0));
+    assert_eq!((shown["lamps"][0]["state"].as_str(), shown["lamps"][0]["test"].as_bool(), shown["tested"][1].as_bool(), shown["tested"][4].as_bool()), (Some("programme"), Some(true), Some(true), Some(false)));
+    // TEST wins over IDENTIFY
+    set(&mut lamps, json!({"identify": 2}));
+    assert!(lamps.identifying(2, at(100)) && tested(&lamps, 2));
+    // release: green at once (it had shown for more than half a second)
+    apply(&mut lamps, json!({"test": 2, "on": false, "holder": "window-1"}).as_object().unwrap(), at(900)).unwrap();
+    settle_tests(&mut lamps, at(900));
+    assert_eq!(shown_light(&lamps, 2), light_of(Colour::Green, Colour::Green, false));
+    assert!(!state_message(&lamps, 2, at(900)).unwrap().contains("test"));
+    // the page goes away while holding: the test ends after 3 seconds
+    apply(&mut lamps, json!({"test": 2, "on": true, "holder": "window-1"}).as_object().unwrap(), at(1_000)).unwrap();
+    settle_tests(&mut lamps, at(3_900));
+    assert!(tested(&lamps, 2));
+    settle_tests(&mut lamps, at(4_000));
+    assert!(!tested(&lamps, 2));
+    // a venue in REHEARSE: the test is amber and says rehearse, never red or programme
+    lamps.rehearsal.insert(5, true);
+    apply(&mut lamps, json!({"test": 5, "on": true}).as_object().unwrap(), at(5_000)).unwrap();
+    assert_eq!(shown_light(&lamps, 5), Light { state: State::Rehearse, left: [255, 160, 0], right: [255, 160, 0] });
+    settle_tests(&mut lamps, at(15_000));
+    assert!(!tested(&lamps, 5), "without a holder it lasts 10 seconds");
+    // WALK: lamp 2, then lamp 5, each 1 second; lamp 5 reports, lamp 2 never did
+    lamps.rehearsal.clear();
+    apply(&mut lamps, json!({"walk": {"on": true, "seconds": 1}}).as_object().unwrap(), at(20_000)).unwrap();
+    take_health(&mut lamps, 5, &Map::new(), at(20_000)).unwrap();
+    assert!(tested(&lamps, 2) && !tested(&lamps, 5));
+    settle_tests(&mut lamps, at(21_000));
+    assert!(!tested(&lamps, 2) && tested(&lamps, 5));
+    assert_eq!(reply(&lamps, at(21_000))["walk"], json!({"lamp": 5, "position": 2, "count": 2, "seconds": 1, "running": true, "not_received": [2]}));
+    settle_tests(&mut lamps, at(22_000));
+    assert_eq!(reply(&lamps, at(22_000))["walk"], json!({"lamp": 0, "position": 0, "count": 2, "seconds": 1, "running": false, "not_received": [2]}));
+    apply(&mut lamps, json!({"walk": {"on": true}}).as_object().unwrap(), at(23_000)).unwrap();
+    apply(&mut lamps, json!({"walk": {"on": false}}).as_object().unwrap(), at(23_100)).unwrap();
+    assert!(!tested(&lamps, 2), "STOP gives the real state back");
+    assert_eq!(saved(&lamps).to_string().contains("test"), false, "a restart ends every test: nothing of it is saved");
+}
+
 const MINIMUM: Duration = Duration::from_millis(30);
 
 /// Holds the one lamp table of the crate for one test. Why: two tests that change the broker's settings at the

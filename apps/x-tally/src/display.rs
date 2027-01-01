@@ -18,6 +18,9 @@ pub const DISPLAYS: usize = 512;
 pub const HAND: u8 = 0;
 /// The source of lamps that follow an IS-07 tally. Never stale; inputs are 1 … 8.
 pub const FOLLOWED: u8 = 9;
+/// The source of a TEST. Never stale, and it shows above every other source, also above a value set by hand, so that
+/// the value set by hand is still there when the test ends (XTM issue WardBeckSystems/XTM.WBSps.ca#449).
+pub const TESTED: u8 = 10;
 
 /// A display: (screen, index).
 pub type Key = (u16, u16);
@@ -69,7 +72,7 @@ pub struct Table {
 }
 
 fn is_stale(source: u8, report: &Report, now: Instant, stale_after: Duration) -> bool {
-    source != HAND && source != FOLLOWED && now.saturating_duration_since(report.heard) > stale_after
+    source != HAND && source != FOLLOWED && source != TESTED && now.saturating_duration_since(report.heard) > stale_after
 }
 
 impl Table {
@@ -106,8 +109,24 @@ impl Table {
 
     /// Gives what shows on a display.
     pub fn shown(&self, key: Key, now: Instant, stale_after: Duration) -> Option<Shown> {
+        self.best(key, now, stale_after, true)
+    }
+
+    /// Gives what a display shows when no TEST lies over it. Why: a value set by hand during a test starts from the
+    /// real content, not from the three red lamps of the test.
+    pub fn real(&self, key: Key, now: Instant, stale_after: Duration) -> Option<Shown> {
+        self.best(key, now, stale_after, false)
+    }
+
+    /// Tells if a TEST lies over the display.
+    pub fn tested(&self, key: Key) -> bool {
+        self.entries.get(&key).is_some_and(|reports| reports.contains_key(&TESTED))
+    }
+
+    fn best(&self, key: Key, now: Instant, stale_after: Duration, with_test: bool) -> Option<Shown> {
         let reports = self.entries.get(&key)?;
-        let (source, report) = reports.iter().max_by_key(|(source, report)| (!is_stale(**source, report, now, stale_after), report.priority, report.heard))?;
+        let (source, report) = reports.iter().filter(|(source, _)| with_test || **source != TESTED)
+            .max_by_key(|(source, report)| (**source == TESTED, !is_stale(**source, report, now, stale_after), report.priority, report.heard))?;
         Some(Shown { content: report.content.clone(), source: *source, stale: is_stale(*source, report, now, stale_after), age: now.saturating_duration_since(report.heard) })
     }
 
@@ -142,6 +161,23 @@ mod tests {
         assert_eq!(table.shown((0, 1), at(600), STALE).unwrap().content.text, "HAND");
         table.release((0, 1), HAND);
         assert_eq!(table.shown((0, 1), at(600), STALE).unwrap().content.text, "MAIN");
+    }
+
+    /// A TEST lies over a value set by hand; when it ends the value set by hand is back, also one set meanwhile.
+    #[test]
+    fn a_test_lies_over_the_hand_and_gives_it_back() {
+        let (mut table, start) = (Table::default(), Instant::now());
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        table.report((0, 5), HAND, 255, text("BY HAND"), at(0), STALE);
+        table.report((0, 5), TESTED, 255, text("TEST"), at(1), STALE);
+        assert_eq!(table.shown((0, 5), at(2), STALE).unwrap().content.text, "TEST");
+        assert!(table.tested((0, 5)));
+        table.report((0, 5), HAND, 255, text("NEW BY HAND"), at(3), STALE);
+        assert_eq!(table.shown((0, 5), at(600), STALE).unwrap().content.text, "TEST", "the test stays above a later hand");
+        assert_eq!(table.real((0, 5), at(4), STALE).unwrap().content.text, "NEW BY HAND");
+        table.release((0, 5), TESTED);
+        assert_eq!(table.shown((0, 5), at(5), STALE).unwrap().content.text, "NEW BY HAND");
+        assert!(!table.tested((0, 5)));
     }
 
     #[test]

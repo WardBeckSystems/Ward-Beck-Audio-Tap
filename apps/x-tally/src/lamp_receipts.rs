@@ -19,7 +19,7 @@
 //! Why a separate file: lamps.rs lights the lamps; this file is what the receipts need of them. It is a part of
 //! lamps.rs (`mod lamp_receipts` there), so that it reads the lamp table under the same lock.
 
-use super::{lock, save, saved, venue_of, Lamps, Light};
+use super::{lock, save, saved, shown_light, venue_of, Lamps, Light};
 use crate::display::key_of;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -103,7 +103,8 @@ pub(super) fn confirms_of(body: &Map<String, Value>, before: bool) -> Result<boo
 /// `changed_at`, or (when the lamp gives none) a report that came after the change.
 pub(super) fn shows_its_light(lamps: &Lamps, number: usize) -> bool {
     let Some((shown, shown_changed_at, heard)) = lamps.health.get(&number).and_then(|health| health.shown.as_ref()) else { return false };
-    let light = lamps.lights.get(&number).copied().unwrap_or_default();
+    // while a TEST or the WALK lies over the light, the lamp shows the test: with the right `changed_at` it took the change
+    let light = shown_light(lamps, number);
     let current = match (shown_changed_at, lamps.changed.get(&number)) {
         (Some(text), _) => text == changed_at(lamps, number),
         (None, Some((_, changed))) => heard > changed,
