@@ -12,7 +12,7 @@ use crate::ravenna::{bonjour_register, bonjour_unregister, RTSP};
 use crate::sap::{ensure_sap_thread, send_sap, GOODBYE};
 use crate::sdp::information_line;
 use crate::sender::{sender, Counters};
-use crate::transmitters::{adopt, state, State, Transmitter};
+use crate::transmitters::{adopt, finished_status, state, Describer, State, Transmitter};
 use crate::{dry_run, no_bonjour, on_demand, port, ptime_text, sanitize_name, sap_on, SAP_GROUP, SAP_PORT};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
@@ -61,6 +61,13 @@ pub struct Pick {
 }
 
 impl Pick {
+    /// Gives the pick of a caller that reads no SDP and no signal path: the keys that say what each transmitter is and
+    /// does. Why: the answer to another plugin (plugin.rs, `control`).
+    pub fn short() -> Pick {
+        let keys = ["flow_id", "name", "version", "running", "idle", "blocked", "multicast_ip", "port", "error"];
+        Pick { fields: Some(keys.iter().map(|key| key.to_string()).collect()), flows: None }
+    }
+
     /// Reads `fields` and `flow` from a query. Why: GET /api/aes67.
     pub fn from_query(query: &str) -> Pick {
         Pick { fields: wbs_plugin::reply::query_list(query, "fields"), flows: wbs_plugin::reply::query_list(query, "flow") }
@@ -92,15 +99,19 @@ pub fn status() -> Value {
 /// Why: a reader that needs a few keys asks for them alone (XTM#42).
 pub fn status_pick(pick: &Pick) -> Value {
     let leader = services::aoip().ptp_leader();
-    let mut state_table = state().lock().unwrap();
-    adopt(&mut state_table);
     let fields = pick.fields.as_deref();
-    let transmitter_list: Vec<Value> = state_table
-        .transmitters
-        .iter()
-        .filter(|transmitter| pick.flows.as_ref().is_none_or(|flows| flows.iter().any(|flow| flow == transmitter.id())))
-        .map(|transmitter| transmitter.json(fields))
-        .collect();
+    // The table is held for the copy only: the SDPs and the paths are made after it (transmitters.rs, `Describer`).
+    let parts: Vec<(Value, Option<Describer>)> = {
+        let mut state_table = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        adopt(&mut state_table);
+        state_table
+            .transmitters
+            .iter()
+            .filter(|transmitter| pick.flows.as_ref().is_none_or(|flows| flows.iter().any(|flow| flow == transmitter.id())))
+            .map(|transmitter| transmitter.status_parts(fields))
+            .collect()
+    };
+    let transmitter_list: Vec<Value> = parts.into_iter().map(|(status, describer)| finished_status(status, describer, fields)).collect();
     json!({
         // The PTP leader that the SDPs name (ts-refclk), or null: the Tap hears no PTP.
         "ptp_leader": leader.map(|(grandmaster, domain)| json!({"identity": grandmaster.to_uppercase().replace(':', "-"), "domain": domain})),

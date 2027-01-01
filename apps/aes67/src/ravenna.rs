@@ -216,12 +216,16 @@ pub fn rtsp_reply(text: &str, lookup: impl Fn(&RtspTarget) -> Option<String>) ->
 
 /// Gives the SDP of the running transmitter that an RTSP URL names. Why: the `lookup` of the live responder.
 fn rtsp_lookup(target: &RtspTarget) -> Option<String> {
-    let state_table = state().lock().unwrap();
-    let transmitter = match target {
-        RtspTarget::ById(number) => state_table.transmitters.iter().find(|candidate| candidate.specification.index + 1 == *number),
-        RtspTarget::ByName(name) => state_table.transmitters.iter().find(|candidate| &candidate.name == name),
+    // The table is held for the copy only: the SDP is made after it (transmitters.rs, `Describer`).
+    let describer = {
+        let state_table = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let transmitter = match target {
+            RtspTarget::ById(number) => state_table.transmitters.iter().find(|candidate| candidate.specification.index + 1 == *number),
+            RtspTarget::ByName(name) => state_table.transmitters.iter().find(|candidate| &candidate.name == name),
+        }?;
+        transmitter.running.load(Ordering::Acquire).then(|| transmitter.describer())
     }?;
-    transmitter.running.load(Ordering::Acquire).then(|| transmitter.sdp())
+    Some(describer.sdp())
 }
 
 /// Serves one RTSP client: one request after the other, until it disconnects (or sends nothing for 60 s).
