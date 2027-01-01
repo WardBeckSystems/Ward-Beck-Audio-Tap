@@ -367,6 +367,7 @@ mod tests {
     /// Only a generator that runs carries tone (XTM issue 403): a stopped POD-33 tone is idle and has no mark.
     #[test]
     fn only_running_generators_carry_tone() {
+        let _one = crate::reftones::ONE_TONE_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let running = hop("wbs-flow-ref-tone-3").unwrap();
         assert_eq!(running.carries, ["tone"]);
         assert!(!running.idle);

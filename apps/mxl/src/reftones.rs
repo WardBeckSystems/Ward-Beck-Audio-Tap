@@ -189,6 +189,11 @@ impl ToneGenerator {
     }
 }
 
+/// The tests that switch a reference tone hold this lock. Why: the tones are one state of the process, and the tests run
+/// at the same time.
+#[cfg(test)]
+pub(crate) static ONE_TONE_TEST: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +202,7 @@ mod tests {
     /// Checks that each reference tone plays its own setting. Why: the reference tones must not work together.
     #[test]
     fn each_reference_tone_its_own() {
+        let _one = ONE_TONE_TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         set(1, Some(json!({"freq": 400, "level_db": -20})));
         set(2, None);
         let (mut left, mut right) = (vec![0.0; 4800], vec![0.0; 4800]);
@@ -211,6 +217,9 @@ mod tests {
         first_generator.fill(0, &mut left, &mut right);
         let first_peak = left.iter().fold(0f64, |peak_so_far, sample| peak_so_far.max(sample.abs()));
         assert!((first_peak - 0.1259).abs() < 0.002, "REF 1 untouched by REF 2: {first_peak}");
+        // as at the start, for the next test
+        set(1, Some(json!({})));
+        set(2, Some(json!({})));
     }
 
     /// Checks the flow under a pattern: the gaps of the table, on the clock, and an old body with no pattern.
