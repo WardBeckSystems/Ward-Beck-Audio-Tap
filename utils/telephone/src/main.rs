@@ -3,13 +3,15 @@
 //! says how loud the far tone arrives.
 //!
 //! Usage: WBS_SIP_PASSWORD=... wbs-telephone EXCHANGE:PORT USER [--dial NUMBER] [--answer] [--tone HERTZ]
-//!        [--listen HERTZ] [--seconds SECONDS]
+//!        [--listen HERTZ] [--seconds SECONDS] [--secure] [--authorities FILE]
+//! --secure: encrypted signalling and audio (the port is then the exchange's TLS (Transport Layer Security) port,
+//! usually 5061); --authorities: a file of certificate authorities to trust besides the public ones.
 //! The password comes from the environment only, so that it does not show in the process list.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wbs_telephone::audio::Audio;
-use wbs_telephone::{Account, Command, Event, Line};
+use wbs_telephone::{Account, Command, Event, Line, Security};
 
 /// Sends a sine and measures the level of one frequency in what comes back (the Goertzel method).
 struct Tone {
@@ -45,11 +47,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let value = |name: &str| arguments.iter().position(|argument| argument == name).and_then(|place| arguments.get(place + 1));
     let (Some(exchange), Some(user)) = (arguments.first(), arguments.get(1)) else {
-        return Err("usage: wbs-telephone EXCHANGE:PORT USER [--dial NUMBER] [--answer] [--tone HERTZ] [--listen HERTZ] [--seconds SECONDS]".into());
+        return Err("usage: wbs-telephone EXCHANGE:PORT USER [--dial NUMBER] [--answer] [--tone HERTZ] [--listen HERTZ] [--seconds SECONDS] [--secure] [--authorities FILE]".into());
     };
     let seconds: u64 = value("--seconds").map(|text| text.parse()).transpose()?.unwrap_or(30);
     let send_hertz: f64 = value("--tone").map(|text| text.parse()).transpose()?.unwrap_or(1000.0);
     let listen_hertz: f64 = value("--listen").map(|text| text.parse()).transpose()?.unwrap_or(1000.0);
+    let security = match arguments.iter().any(|argument| argument == "--secure") {
+        true => Some(Security {
+            server_name: exchange.rsplit_once(':').map_or(exchange.as_str(), |(host, _)| host).trim_matches(['[', ']']).to_string(),
+            authorities: value("--authorities").map(std::fs::read).transpose()?.unwrap_or_default(),
+        }),
+        false => None,
+    };
     let account = Account {
         exchange: tokio::net::lookup_host(exchange.as_str()).await?.next().ok_or("the exchange has no address")?,
         user: user.clone(),
@@ -57,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         registration_seconds: 120,
         answer_by_itself: arguments.iter().any(|argument| argument == "--answer"),
         longest_call: Duration::from_secs(4 * 3600),
+        security,
     };
     let loudest = Arc::new(Mutex::new(0.0));
     let heard = loudest.clone();

@@ -536,8 +536,9 @@ fn is12_devices(port: u16) -> Vec<serde_json::Value> {
 
 /// Gives every object of every IS-12 device of the Tap on `port`: "<module> <uuid> <oid> <role>" (not the BCP-008
 /// (Best Current Practice) monitors, which come and go with the streams: they are in blocks of their own), once the
-/// list stands still for 30 seconds (the parameters of the other processes come after the devices). Why: the handles
-/// must be the same too.
+/// list of devices stands still for 30 seconds and then the list of objects for 60 seconds. Why: the handles must be
+/// the same too, and the parameters come after the devices: the states of the inputs are found every 10 seconds, and
+/// those of the AES67 flows came 40 seconds after the others in a Tap of one process.
 fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
     let (mut last, mut since) = (Vec::new(), Instant::now());
     let list = wait(300, || {
@@ -548,6 +549,21 @@ fn is12_objects(port: u16, node: u16) -> std::collections::BTreeSet<String> {
         (!last.is_empty() && since.elapsed() > Duration::from_secs(30)).then(|| last.clone())
     })
     .expect("the IS-12 device list stands still");
+    let (mut objects, mut unchanged_since) = (is12_objects_now(&list, node), Instant::now());
+    wait(420, || {
+        std::thread::sleep(Duration::from_secs(5));
+        let now = is12_objects_now(&list, node);
+        if now != objects {
+            (objects, unchanged_since) = (now, Instant::now());
+        }
+        (unchanged_since.elapsed() > Duration::from_secs(60)).then_some(())
+    })
+    .expect("the IS-12 object list stands still");
+    objects
+}
+
+/// Gives the objects that the devices of `list` hold at this moment. Why: the list is read until it stands still.
+fn is12_objects_now(list: &[serde_json::Value], node: u16) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     for device in list {
         let module = device["module"].as_str().unwrap();

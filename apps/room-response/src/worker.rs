@@ -4,6 +4,10 @@
 //!
 //! Why a separate file: the clock and the rings are one job, apart from the state and the API (Application Programming Interface, lib.rs). Any error ends
 //! the take, and with it the sweep, in the pass that finds it.
+//!
+//! A pass with no take, and a pass of a take that runs, allocate nothing and open no file: the block and the samples
+//! that were read are kept from pass to pass (allocation_tests.rs, WardBeckSystems/WBSps.ca-Site-building-tools#64).
+//! The start and the end of a take do: they open the input, make the sweep and compute the response.
 
 use crate::response::{self, CLIPPING, CLIPS, NOT_NUMBERS, RATE};
 use crate::{lock, Stage, SWEEP_FLOW};
@@ -53,6 +57,8 @@ struct Take {
     heard: Instant,
     /// the gaps of the input when it was heard to run
     gaps: Option<u32>,
+    /// what the last pass read from the input, kept so that a pass allocates nothing
+    read: Vec<Vec<f32>>,
 }
 
 impl Take {
@@ -60,7 +66,7 @@ impl Take {
         let reader = Reader::open(input).filter(|reader| reader.rate() as usize == RATE).ok_or("the input is not there, or is not at 48 kilohertz")?;
         let played = response::sweep(seconds, level_decibels);
         let wanted = played.len() + (TAIL_SECONDS * RATE as f64) as usize;
-        Ok(Take { run, reader, cursor: None, first_head: None, played, sent: 0, recorded: Vec::with_capacity(wanted + MAXIMUM_BLOCK), wanted, began: now, heard: now, gaps: None })
+        Ok(Take { run, reader, cursor: None, first_head: None, played, sent: 0, recorded: Vec::with_capacity(wanted + MAXIMUM_BLOCK), wanted, began: now, heard: now, gaps: None, read: vec![Vec::with_capacity(MAXIMUM_BLOCK)] })
     }
 
     /// Adds what the input has written since the last call. An error says why the sweep must stop.
@@ -79,8 +85,8 @@ impl Take {
             return Err("the input jumped, so the recording is not in one piece: measure again".into());
         }
         let count = available.min(MAXIMUM_BLOCK);
-        let channels = self.reader.read(cursor, count);
-        let block = channels.first().filter(|block| block.len() == count).ok_or("the input is gone: no sound comes from it")?;
+        self.reader.read_into(cursor, count, &mut self.read);
+        let block = self.read.first().filter(|block| block.len() == count).ok_or("the input is gone: no sound comes from it")?;
         if block.iter().any(|sample| sample.is_nan()) {
             return Err(NOT_NUMBERS.into());
         }
@@ -106,14 +112,17 @@ impl Take {
         if now.duration_since(self.began) > INPUT_WAIT { Err("the input gives no sound".into()) } else { Ok(()) }
     }
 
-    /// The next `frame_count` samples of the sweep, then silence. Silence also while the input is not yet heard to run.
-    fn next_block(&mut self, frame_count: usize) -> Vec<f64> {
+    /// Puts the next samples of the sweep in `block`, then silence. Silence also while the input is not yet heard to
+    /// run.
+    fn next_block(&mut self, block: &mut [f64]) {
         if self.cursor.is_none() {
-            return vec![0.0; frame_count];
+            block.fill(0.0);
+            return;
         }
-        let block = (0..frame_count).map(|position| self.played.get(self.sent + position).map_or(0.0, |&sample| f64::from(sample))).collect();
-        self.sent += frame_count;
-        block
+        for (position, sample) in block.iter_mut().enumerate() {
+            *sample = self.played.get(self.sent + position).map_or(0.0, |&played| f64::from(played));
+        }
+        self.sent += block.len();
     }
 
     /// Tells if the recording is whole. An error: it is not in one piece.
@@ -139,6 +148,8 @@ struct Worker {
     /// what is left of the last pass, in samples times a thousand million
     remainder: u128,
     take: Option<Take>,
+    /// the block of one pass, as the one channel of the flow; kept so that a pass allocates nothing
+    block: [Vec<f64>; 1],
 }
 
 impl Worker {
@@ -147,7 +158,7 @@ impl Worker {
         let engine = wbs_mxl::engine();
         let flow = Arc::new(wbs_mxl::MxlFlow::new(&engine.shared_memory_base_folder(), &engine.domain_id(), SWEEP_FLOW, "ROOM SWEEP", RATE as u32, 1, RATE * RING_SECONDS, 256, "rack"));
         wbs_mxl::register_flow(flow.clone());
-        Worker { flow, last: now, remainder: 0, take: None }
+        Worker { flow, last: now, remainder: 0, take: None, block: [Vec::with_capacity(MAXIMUM_BLOCK)] }
     }
 
     /// Gives the number of samples from the last pass to `now`.
@@ -170,8 +181,13 @@ impl Worker {
         self.follow_state(now);
         let frame_count = due.min(MAXIMUM_BLOCK);
         if frame_count > 0 {
-            let block = self.take.as_mut().map_or_else(|| vec![0.0; frame_count], |take| take.next_block(frame_count));
-            wbs_mxl::write_planar(&self.flow, &[block]);
+            let block = &mut self.block[0];
+            block.clear();
+            block.resize(frame_count, 0.0);
+            if let Some(take) = self.take.as_mut() {
+                take.next_block(block);
+            }
+            wbs_mxl::write_planar(&self.flow, &self.block);
         }
         self.record(now);
         match &self.take {
@@ -183,14 +199,19 @@ impl Worker {
 
     /// Drops a take that was stopped, and opens the one that was started.
     fn follow_state(&mut self, now: Instant) {
-        let (running, run, input, seconds, level_decibels) = {
+        let (running, run) = {
             let state = lock();
-            (state.stage == Stage::Running, state.run, state.input.clone(), state.seconds, state.level_decibels)
+            (state.stage == Stage::Running, state.run)
         };
         if self.take.as_ref().is_some_and(|take| !running || take.run != run) {
             self.end_take();
         }
         if running && self.take.is_none() {
+            // the name of the input is copied only here, at the start of a take
+            let (input, seconds, level_decibels) = {
+                let state = lock();
+                (state.input.clone(), state.seconds, state.level_decibels)
+            };
             match Take::open(run, &input, seconds, level_decibels, now) {
                 Ok(take) => {
                     // a page that closes must not put the Tap to sleep in the middle of a sweep
@@ -294,6 +315,11 @@ fn compute(take: Take) {
 #[path = "recording_tests.rs"]
 mod recording_tests;
 
+/// The proof that a pass allocates nothing and opens no file.
+#[cfg(test)]
+#[path = "allocation_tests.rs"]
+mod allocation_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,8 +348,8 @@ mod tests {
         wbs_mxl::write_planar(&flow, &[vec![0.25; 4800]]);
         assert_eq!(loudest(&flow), 0.25);
         let now = Instant::now();
-        let take = Take { run: 1, reader: Reader::Own(flow.clone()), cursor: None, first_head: None, played: Vec::new(), sent: 0, recorded: Vec::new(), wanted: 1, began: now, heard: now, gaps: None };
-        let mut worker = Worker { flow: flow.clone(), last: now, remainder: 0, take: Some(take) };
+        let take = Take { run: 1, reader: Reader::Own(flow.clone()), cursor: None, first_head: None, played: Vec::new(), sent: 0, recorded: Vec::new(), wanted: 1, began: now, heard: now, gaps: None, read: Vec::new() };
+        let mut worker = Worker { flow: flow.clone(), last: now, remainder: 0, take: Some(take), block: [Vec::new()] };
         assert!(worker.end_take().is_some() && worker.take.is_none());
         assert_eq!(loudest(&flow), 0.0);
         let _ = std::fs::remove_dir_all(base);

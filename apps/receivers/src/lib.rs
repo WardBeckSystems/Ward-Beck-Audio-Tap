@@ -42,6 +42,7 @@ mod publish;
 mod remembered;
 mod ring;
 mod rtp;
+mod sender_rate;
 pub use mxl_reader::MXL_STALL;
 pub use pipewire::{parse_graph_quantum, resolve_pipewire_in, PipewireTarget};
 pub use plugin::plug;
@@ -609,7 +610,7 @@ mod tests {
             keys,
             vec![
                 "kind", "ref", "label", "source", "status", "error", "hint", "fix", "sample_rate", "channel_count",
-                "packet_frames", "packet_ms", "ring_frames", "ring_ms", "packets", "lost_packets"
+                "packet_frames", "packet_ms", "ring_frames", "ring_ms", "packets", "lost_packets", "sender_drift_parts_per_million"
             ]
         );
         assert_eq!(information["status"], "error");
@@ -716,7 +717,7 @@ mod tests {
             keys,
             vec![
                 "kind", "ref", "label", "source", "status", "error", "hint", "fix", "sample_rate", "channel_count",
-                "packet_frames", "packet_ms", "ring_frames", "ring_ms", "packets", "lost_packets", "flow_id",
+                "packet_frames", "packet_ms", "ring_frames", "ring_ms", "packets", "lost_packets", "sender_drift_parts_per_million", "flow_id",
                 "slot", "buffer_length", "write_head", "meter_head", "write_seq", "channels"
             ]
         );

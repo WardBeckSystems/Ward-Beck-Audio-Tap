@@ -20,6 +20,7 @@ Module (device name): `xtally`.
 | `tally/test` | TALLY · TEST ALL | bool | yes | yes (on air) | `GetTallyTest`, `SetTallyTest` |
 | `tally/lamp/<n>/source` | TALLY · LAMP <n> · SOURCE | number 0 … 28, step 1 | yes | yes | `GetTallyLamp1Source`, `SetTallyLamp1Source` (first of 16) |
 | `tally/lamp/<n>/camera` | TALLY · LAMP <n> · PTZ CAMERA | number 0 … 64, step 1 | yes | yes | `GetTallyLamp1Camera`, `SetTallyLamp1Camera` (first of 16) |
+| `tally/lamp/<n>/show` | TALLY · LAMP <n> · SHOW | number 0 … 24, step 1 | yes | yes | `GetTallyLamp1Show`, `SetTallyLamp1Show` (first of 16) |
 | `tally/tsl/<n>/on` | TSL OUT <n> · ON | bool | yes | yes | `GetTallyTsl1On`, `SetTallyTsl1On` (first of 8) |
 | `tally/tsl/<n>/version` | TSL OUT <n> · VERSION | enum: 3.1, 5 | yes | yes | `GetTallyTsl1Version`, `SetTallyTsl1Version` (first of 8) |
 | `tally/tsl/<n>/proto` | TSL OUT <n> · PROTOCOL | enum: udp, tcp | yes | yes | `GetTallyTsl1Proto`, `SetTallyTsl1Proto` (first of 8) |

@@ -8,7 +8,7 @@
 use crate::quality::Quality;
 use crate::sap::send_sap;
 use crate::sdp::{channel_lines, SdpInformation};
-use crate::transmitters::{state, Specification};
+use crate::transmitters::{state, Describer, Specification, Transmitter};
 use crate::{receiver_fold_flow, ENGINE_FLOWS, LOOP_OUTPUTS, RECEIVER_FOLD_OUTPUTS};
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, OnceLock};
@@ -192,16 +192,24 @@ pub(crate) fn ensure_information_watch() {
                 }
                 let now = now_playing();
                 *song().lock().unwrap() = now;
-                let mut state_table = state().lock().unwrap();
-                for transmitter in state_table.transmitters.iter_mut().filter(|transmitter| transmitter.running.load(Ordering::Acquire)) {
-                    let information = sdp_information(&transmitter.specification, Quality::from_number(transmitter.quality.load(Ordering::Relaxed)));
-                    if information == transmitter.information {
+                // The table is held for the copy, and again for the change: the information of each transmitter is made
+                // between the two, because it asks the plugins on the signal path (transmitters.rs, `Describer`).
+                let copies: Vec<Describer> = {
+                    let state_table = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state_table.transmitters.iter().filter(|transmitter| transmitter.running.load(Ordering::Acquire)).map(Transmitter::describer).collect()
+                };
+                let made: Vec<(Describer, SdpInformation)> = copies.into_iter().map(|describer| { let information = describer.information(); (describer, information) }).collect();
+                let mut state_table = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                for (describer, information) in made {
+                    // A transmitter that stopped, or whose name or quality changed meanwhile, is left for the next look.
+                    let Some(transmitter) = state_table.transmitters.iter_mut().find(|transmitter| transmitter.id() == describer.id()) else { continue };
+                    if !transmitter.running.load(Ordering::Acquire) || !describer.is_of(transmitter) || information == transmitter.information {
                         continue;
                     }
                     send_sap(transmitter.id(), transmitter.version, &transmitter.sdp_with(&transmitter.information), true);
                     transmitter.information = information;
                     transmitter.version = transmitter.version.wrapping_add(1);
-                    send_sap(transmitter.id(), transmitter.version, &transmitter.sdp(), false);
+                    send_sap(transmitter.id(), transmitter.version, &transmitter.sdp_with(&transmitter.information), false);
                     println!("[AES67] TX {} SDP info: {}", transmitter.id(), transmitter.information.session);
                 }
                 // A new version must survive a restart: a receiver must not see it go back.

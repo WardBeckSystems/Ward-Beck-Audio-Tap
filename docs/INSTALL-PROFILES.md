@@ -138,7 +138,7 @@ A network adapter narrows these gates further: a wireless one is local only unle
 ([DEPLOYMENT.md](DEPLOYMENT.md#network-adapters-and-wi-fi)).
 
 - **TEST MODE** (user, 2026-12-10: "this is for a place called TEST MODE"): one switch, in any profile, set locally (Tap page, XTM SETTINGS, `POST /api/profile {test_mode}`), kept in `tap.json` (`"test_mode": false`):
-  - What it holds: the ref tones, the Bit Spitter set, batch, the arpeggio, the Shepard tones, the DA outputs and Discovery's wrapped streams.
+  - What it holds: the ref tones, the Bit Spitter set, batch, the arpeggio, the Shepard tones, the OT157 oscillator, the two 8-channel generators (channel identification and diagonal), the DA outputs and Discovery's wrapped streams.
   - What it does not stop: timecode and clock senders (owner, 2026-12-26, Tap #31: "test signals only"). Today their Discovery announcements (and those of the scoreboard and ANC senders) are still held with the wrapped streams: the packets go out unannounced.
   - Off: none of them is on the wire, at boot or after; their keys answer with the yellow dot alarm "TEST MODE".
   - On: they all come back as they were left (today's restore), and a TEST MODE lamp glows on the Tap bucket and the XTM.

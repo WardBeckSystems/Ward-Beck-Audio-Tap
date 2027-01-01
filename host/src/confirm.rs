@@ -10,7 +10,8 @@
 //! - **Not held:** a program with no Origin (curl, the installers, a second start of the Tap), and a page that this
 //!   computer serves (the Tap's own pages, the panel ports, a development server).
 //! - **Refused:** the same request from an application of the Tap (`sent_by_the_tap`). The control protocols do not offer
-//!   these routes (`endpoints` of their plugins), and LOGIC may not call them.
+//!   these routes (`endpoints` of their plugins), and LOGIC may not call them. A Companion plugin cannot call the Tap
+//!   that runs it at all (apps/x-companions/node/guard.mjs).
 //! - **Confirmed:** only by POST /api/confirm from /tap/confirm on the Tap port: the caller is on this computer, its
 //!   Origin is the address it asks, and it gives the token of that one request. A hosted page cannot read the token,
 //!   cannot send that Origin, and cannot put the page in a frame.

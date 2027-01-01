@@ -13,6 +13,8 @@ serde_json.workspace = true
 uuid = "1"
 # an audition is an entry of the asset ledger
 wbs-asset-ledger.workspace = true
+# the map of the audio groups of a recording: each group to a player of its own
+wbs-audio-groups.workspace = true
 wbs-audio-profile.workspace = true
 wbs-common.workspace = true
 wbs-log.workspace = true

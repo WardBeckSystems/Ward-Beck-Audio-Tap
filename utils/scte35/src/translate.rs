@@ -17,15 +17,21 @@
 //! | insert_tier_data 0x010F | tier of the section of the command before it |
 //! | insert_time_descriptor 0x0110 | time_descriptor of the command before it |
 //! | proprietary_command_request_data 0x010C | nothing: a remark. It is an order to the injector itself |
-//! | lead time (pre_roll_time), milliseconds | pts_time = reference time + 90 ticks for each, with the wrap at 33 bits |
+//! | lead time (pre_roll_time), milliseconds | pts_time = reference time + 90 ticks for each, with the wrap at 33 bits. 0 on a normal start or end: splice_immediate |
 //! | break_duration, tenths of a second | break_duration, 9000 ticks for each; 0: not told |
 //! | duration, seconds, and duration_extension_frames | segmentation_duration, 90000 ticks for each second; 0: not told |
 //! | unique_program_id, avail_num, avails_expected, segmentation identifier | the same |
 //!
 //! A presentation time (pts_time) is a time of the 90 kHz clock.
 //!
-//! The text of SCTE 104 could not be read. That a descriptor or a tier belongs to the command before it, and that a proprietary command makes no
-//! section, is from memory and from the order of the operations in the captures of m1tk4/wireshark-scte.
+//! What this rests on: ANSI/SCTE 104 2023 (a free download from scte.org, read on 2026-12-31).
+//! - A descriptor, a tier or a time descriptor belongs to the Normal request placed earlier in the same message: sections 9.8.5, 9.8.9 and 9.8.10.
+//! - A message without a timestamp counts its lead time from the arrival of its last byte: section 8.2.3.1. Here that is `carried_at`.
+//! - A lead time of 0 on a normal start or end gives splice_immediate: the semantics of pre_roll_time in section 9.3.1.1. The smallest
+//!   lead time that is not 0 is 4000 milliseconds (section 12.3); a shorter one is still translated as sent, and [`Remark::LeadTimeUnderMinimum`] tells it.
+//! - auto_return is set only with a break_duration that is not 0, and a break_duration of 0 is not written: the same section.
+//! - A section without insert_tier_data has tier 0xFFF: section 9.8.9.
+//! - The standard is silent on a proprietary command (0x010C) in SCTE 35: here it makes no section, and a remark.
 
 use std::fmt;
 
@@ -39,6 +45,8 @@ use crate::{
 const TICKS_PER_MILLISECOND: u64 = TICKS_PER_SECOND / 1000;
 const TICKS_PER_TENTH: u64 = TICKS_PER_SECOND / 10;
 const NANOSECONDS_PER_SECOND: u32 = 1_000_000_000;
+/// The smallest lead time that is not 0, in milliseconds (ANSI/SCTE 104 2023, section 12.3).
+pub const MINIMUM_LEAD_TIME_MILLISECONDS: u16 = 4000;
 
 /// The clock of the stream that the sections go into.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,6 +96,9 @@ pub enum Remark {
     /// This event asks for an automatic return but gives no length for the break. The return is not in the section, so
     /// the break needs a cue in.
     AutomaticReturnWithoutDuration(u32),
+    /// This event has a lead time under the 4000 milliseconds that SCTE 104 asks for (section 12.3): a splicer may be too late for it.
+    /// The section is made as asked.
+    LeadTimeUnderMinimum(u32),
 }
 
 /// Why a message is not translated.
@@ -212,8 +223,13 @@ fn splice_insert(request: &scte104::SpliceInsert, reference: u64, remarks: &mut 
     let direction = if splice_type.starts() { Direction::Out } else { Direction::In };
     let point = match splice_type {
         SpliceType::StartImmediate | SpliceType::EndImmediate => SplicePoint::ProgramImmediate,
+        // a normal start or end with no lead time is immediate too (section 9.3.1.1 of SCTE 104)
+        SpliceType::StartNormal | SpliceType::EndNormal if request.lead_time_milliseconds == 0 => SplicePoint::ProgramImmediate,
         _ => SplicePoint::Program { presentation_time: Some(after_lead_time(reference, request.lead_time_milliseconds)) },
     };
+    if matches!(splice_type, SpliceType::StartNormal | SpliceType::EndNormal) && (1..MINIMUM_LEAD_TIME_MILLISECONDS).contains(&request.lead_time_milliseconds) {
+        remarks.push(Remark::LeadTimeUnderMinimum(request.event_identifier));
+    }
     if splice_type.starts() && request.auto_return && request.break_duration_tenths == 0 {
         remarks.push(Remark::AutomaticReturnWithoutDuration(request.event_identifier));
     }

@@ -389,12 +389,22 @@ fn run() {
 #[path = "recording_tests.rs"]
 mod recording_tests;
 
+/// Gives one test at a time the flows of the receiver. Why: the flows have the same names in each test (the packet
+/// identifiers), the test program runs its tests at the same time, and a test that waits for a flow to stand still
+/// failed while the recording test wrote the same flow.
+#[cfg(test)]
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ALONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_slip_of_a_stream_counts_on_its_own_flow_while_it_is_written() {
+        let _alone = alone();
         let mut flows = Flows::default();
         for packet_identifier in [0x102, 0x202] {
             flows.write(packet_identifier, None, wbs_mxl::media_now(RATE as u32) - 480, &[vec![0.25; 480]]);

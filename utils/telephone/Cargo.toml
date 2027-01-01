@@ -17,7 +17,25 @@ publish = false
 audio-codec = { version = "0.4", default-features = false, features = ["std"] }
 # Opus by libopus (built from its source by the crate, no system library): the same crate as WEB RTC (XTM.WBSps.ca#266).
 opus-codec = "0.2"
-# rsipstack (MIT): the SIP messages, transactions and dialogs. Without its TLS, WebSocket and name lookup parts.
-rsipstack = { version = "0.8", default-features = false, features = ["platform-tokio"] }
+# The encrypted audio of a secure line (src/protection.rs), from the RustCrypto project (MIT OR Apache-2.0): the AES
+# (Advanced Encryption Standard) block, the keyed hash and SHA-1 (Secure Hash Algorithm 1); base64 for the key in the
+# call's description; getrandom for a new key.
+aes = "0.9"
+base64 = "0.22"
+getrandom = "0.4"
+hmac = "0.13"
+sha1 = "0.11"
+# rsipstack (MIT): the SIP messages, transactions and dialogs, and SIP over TLS (Transport Layer Security) by rustls
+# with ring. Without its WebSocket and name lookup parts.
+rsipstack = { version = "0.8", default-features = false, features = ["platform-tokio", "rustls-ring"] }
+# rustls (Apache-2.0 OR ISC OR MIT), as rsipstack and CODEC LINK use it: the check of the exchange's certificate
+# (src/signalling.rs). webpki-roots (CDLA-Permissive-2.0): the public certificate authorities, as in CODEC LINK.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "signal"] }
 tokio-util = "0.7"
+
+[dev-dependencies]
+# tests/secure.rs: a stand-in exchange with a certificate made for the test (rcgen: MIT OR Apache-2.0), over TLS.
+rcgen = "0.14"
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }

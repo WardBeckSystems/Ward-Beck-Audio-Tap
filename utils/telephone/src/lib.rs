@@ -10,17 +10,20 @@
 //! - No call is answered unless the account says so, or the operator answers it.
 //!
 //! The password lives in memory only: this library writes no file.
-//! Not encrypted: SIP goes over UDP (User Datagram Protocol) and the audio as plain RTP (Real-time Transport
-//! Protocol). TLS (Transport Layer Security) and SRTP (Secure Real-time Transport Protocol) are not done yet, so use
-//! it on a trusted network only.
+//! Encryption is a choice of the account (`Account::security`), off unless asked for. Without it SIP goes over UDP
+//! (User Datagram Protocol) and the audio as plain RTP (Real-time Transport Protocol): a trusted network only. With it
+//! SIP goes over TLS (Transport Layer Security) with the exchange's certificate checked, the audio as SRTP (Secure
+//! Real-time Transport Protocol, protection.rs), and a call that the far side would only carry plain is refused.
 
 pub mod audio;
 pub mod codec;
 pub mod companding;
 mod line;
 pub mod packet;
+pub mod protection;
 pub mod session;
+mod signalling;
 
 pub use audio::Audio;
 pub use codec::Codec;
-pub use line::{Account, AudioSource, Command, Event, Line, QUEUE};
+pub use line::{Account, AudioSource, Command, Event, Line, Security, NO_ENCRYPTED_ANSWER, QUEUE};

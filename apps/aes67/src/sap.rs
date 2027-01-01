@@ -6,7 +6,7 @@
 
 use crate::any_running;
 use crate::sdp::sap_sdp;
-use crate::transmitters::{state, State};
+use crate::transmitters::{state, Describer, State, Transmitter};
 use crate::wire::{multicast_socket, sap_packet};
 use crate::{dry_run, sap_on, SAP_GROUP, SAP_INTERVAL, SAP_PORT};
 use std::net::SocketAddrV4;
@@ -26,7 +26,7 @@ pub(crate) fn send_sap(flow_id: &str, version: u32, sdp: &str, delete: bool) {
     if dry_run() || !(sap_on() || goodbye) {
         return;
     }
-    if let Ok(socket) = multicast_socket() {
+    if let Ok(socket) = multicast_socket(wbs_net::Traffic::Announcement) {
         let _ = socket.send_to(&sap_packet(flow_id, version, &sap_sdp(sdp), delete), SocketAddrV4::new(SAP_GROUP, SAP_PORT));
     }
 }
@@ -40,14 +40,12 @@ pub(crate) fn ensure_sap_thread(transmitter_state: &mut State) {
         return;
     }
     transmitter_state.sap_thread = Some(wbs_common::spawn_named("aes67-sap", || loop {
-        let live: Vec<(String, u32, String)> = {
-            let transmitter_state = state().lock().unwrap();
-            transmitter_state.transmitters
-                .iter()
-                .filter(|transmitter| transmitter.running.load(Ordering::Acquire))
-                .map(|transmitter| (transmitter.id().to_string(), transmitter.version, transmitter.sdp()))
-                .collect()
+        // The table is held for the copy only: each SDP (Session Description Protocol) description is made after it (transmitters.rs, `Describer`).
+        let copies: Vec<Describer> = {
+            let transmitter_state = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            transmitter_state.transmitters.iter().filter(|transmitter| transmitter.running.load(Ordering::Acquire)).map(Transmitter::describer).collect()
         };
+        let live: Vec<(String, u32, String)> = copies.iter().map(|describer| (describer.id().to_string(), describer.version(), describer.sdp())).collect();
         if live.is_empty() || wbs_common::is_shutting_down() {
             return;
         }

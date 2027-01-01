@@ -8,6 +8,7 @@ use crate::types::DATA_TYPES;
 use serde::de::value::Error;
 use serde::de::{DeserializeSeed, Deserializer, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 use serde_json::{json, Value};
+use wbs_audio_definition_model::Position;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -55,6 +56,7 @@ impl<'de> Deserializer<'de> for Tracer {
     give! {
         deserialize_bool visit_bool true;
         deserialize_i64 visit_i64 1;
+        deserialize_u16 visit_u16 1;
         deserialize_u32 visit_u32 1;
         deserialize_f64 visit_f64 1.0;
         deserialize_str visit_str TEXT;
@@ -68,6 +70,12 @@ impl<'de> Deserializer<'de> for Tracer {
                 self.inside(name);
             }
             json!({"state": "not_measured", "reason": "a test"})
+        } else if self.path.ends_with("object.position") {
+            let polar = Position::Polar { azimuth: 0.0, elevation: 0.0, distance: None };
+            for name in fields_of_a_position(&polar) {
+                self.inside(name);
+            }
+            json!(polar)
         } else if self.path.ends_with("attributes.value") {
             has_no_fields(&AttributeValue::Boolean(true));
             json!(true)
@@ -96,7 +104,7 @@ impl<'de> Deserializer<'de> for Tracer {
         visitor.visit_enum(Variant { tracer: self, variant })
     }
 
-    serde::forward_to_deserialize_any! { i8 i16 i32 u8 u16 u64 f32 char bytes byte_buf unit unit_struct tuple tuple_struct map identifier ignored_any }
+    serde::forward_to_deserialize_any! { i8 i16 i32 u8 u64 f32 char bytes byte_buf unit unit_struct tuple tuple_struct map identifier ignored_any }
 }
 
 /// A list of one value.
@@ -170,6 +178,14 @@ impl<'de> VariantAccess<'de> for Variant {
 fn fields_of_a_reading(reading: &Reading) -> [&'static str; 4] {
     match reading {
         Reading::Measured { value: _, unit: _ } | Reading::MinusInfinity { unit: _ } | Reading::NotMeasured { reason: _ } => ["state", "value", "unit", "reason"],
+    }
+}
+
+/// A new field of `Position` does not compile here: then add it to the list, and to `POSITION` in
+/// types/audio_definition_model.rs.
+fn fields_of_a_position(position: &Position) -> [&'static str; 6] {
+    match position {
+        Position::Polar { azimuth: _, elevation: _, distance: _ } | Position::Cartesian { right: _, front: _, up: _ } => ["azimuth", "elevation", "distance", "right", "front", "up"],
     }
 }
 

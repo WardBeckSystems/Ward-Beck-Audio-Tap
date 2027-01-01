@@ -59,6 +59,15 @@ fn only_the_long_delay_takes_a_picture_and_never_its_own() {
     take("M423.2", &mut setting, &json!({"source": "a", "cover": "black"})).unwrap();
     assert_eq!(setting, Setting { source: "a".into(), cover: "black".into() });
     assert_eq!((output_flow("M423"), output_flow("M423.201")), ("57425343-4c44-4000-8000-000000000001".into(), "57425343-4c44-4000-8000-000000000201".into()));
+    // A console's module is its own: its picture never shares the flow of the ordinary rack or of another console.
+    let flows = [output_flow("M423"), output_flow("M423@Pauline"), output_flow("M423.2@Pauline"), output_flow("M423@Studio B"), output_flow("M423.2")];
+    assert_eq!(flows[1], "57425343-4c44-4fc4-81cc-000000000001", "the same in each run");
+    assert_eq!(&flows[2][..24], &flows[1][..24]);
+    assert!(flows[2].ends_with("-000000000002"));
+    assert!((0..flows.len()).all(|first| (first + 1..flows.len()).all(|second| flows[first] != flows[second])), "{flows:?}");
+    assert!(flows.iter().all(|flow| flow.len() == 36));
+    assert!(take("M423@Pauline", &mut setting, &json!({"source": output_flow("M423@Pauline")})).is_err());
+    take("M423@Pauline", &mut setting, &json!({"source": output_flow("M423")})).unwrap();
 }
 
 /// Picture and sound together, through the real programs: `audiotestsrc` and `videotestsrc` (every picture different)

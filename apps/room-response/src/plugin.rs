@@ -66,6 +66,8 @@ mod tests {
     /// Why: the SDP of the sweep's transmitter must say what is sent now (the contract of host/tests/sdp_paths.rs).
     #[test]
     fn the_path_follows_the_settings_and_the_start() {
+        let _alone = crate::alone();
+        *crate::lock() = crate::State::default();
         assert!(hop("wbs-other").is_none());
         let before = hop(crate::SWEEP_FLOW).unwrap();
         assert!(before.idle && before.steps[0].contains("of 5 seconds, peak -30 dBFS"), "{before:?}");

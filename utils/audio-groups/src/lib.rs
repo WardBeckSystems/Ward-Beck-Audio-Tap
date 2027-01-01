@@ -10,11 +10,13 @@
 
 mod content;
 mod layout;
+mod outputs;
 mod record;
 mod written;
 
 pub use content::{Content, StreamPurpose, Use};
 pub use layout::Layout;
+pub use outputs::{NotRouted, Outputs, Routed};
 pub use record::{AudioGroups, Group};
 pub use written::Refusal;
 

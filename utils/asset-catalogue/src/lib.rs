@@ -14,6 +14,7 @@
 //! Nothing here runs on an audio thread: every call may wait for the disk.
 
 mod affected;
+pub mod clip_parts;
 mod ebucore;
 mod entry;
 mod error;
@@ -46,6 +47,7 @@ mod store;
 pub mod take_search;
 pub mod timeline;
 pub mod types;
+pub mod vocabularies;
 mod wave;
 pub mod whole;
 mod write_back;
@@ -55,6 +57,8 @@ pub mod xml;
 pub(crate) mod tests;
 
 pub use ebucore::Imported;
+/// The data types that are in the linked data of an asset, and those that are not (linked_data_groups.rs).
+pub use linked_data::groups::{EXPORTED as LINKED_DATA_TYPES, NOT_EXPORTED as DATA_TYPES_NOT_LINKED};
 pub use entry::{DataType, Entry, EntryRow, FileFacts, Tier};
 pub use error::{Error, Result};
 pub use propagation::Correction;

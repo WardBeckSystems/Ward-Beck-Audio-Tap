@@ -4,6 +4,11 @@
 //!
 //! Why a separate file: the table is one job: it holds the transmitters that control.rs, sap.rs, information.rs and
 //! ravenna.rs read and change.
+//!
+//! Lock order: the table is the last lock for a reader. A status, the SAP announcer, the RTSP responder and the watch
+//! of the SDP information copy what they need (`Describer`) and release the table before they ask another plugin
+//! (wbs_plugin::path) or the MXL engine. Only a start, a stop and a rename of one transmitter still ask with the table
+//! held; so a signal path hop of a plugin must never call `services::aes67()`.
 
 use crate::information::sdp_information;
 use crate::quality::{ImpairmentCounts, Quality};
@@ -95,8 +100,90 @@ pub(crate) struct Transmitter {
     pub(crate) thread: Option<JoinHandle<()>>,
     /// The SDP information last announced. A change announces again with a new version.
     pub(crate) information: SdpInformation,
-    /// The SDP and the signal path as GET /api/aes67 shows them, kept for two seconds (`described`).
-    pub(crate) shown: Mutex<Option<Shown>>,
+    /// The SDP and the signal path as GET /api/aes67 shows them, kept for two seconds (`Describer::described`).
+    pub(crate) shown: Arc<Mutex<Option<Shown>>>,
+}
+
+/// A copy of what the SDP and the signal path of one transmitter are made from, taken under the lock of the table and
+/// used after it.
+///
+/// Why: to make them, the Tap asks each plugin on the way back to the sources (wbs_plugin::path) and the MXL engine.
+/// Those take their own locks and can be slow, so the table must not be held meanwhile: a one-process Tap did not
+/// finish its start while one reader held the table for the descriptions of every transmitter
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#64).
+pub(crate) struct Describer {
+    specification: Specification,
+    name: String,
+    version: u32,
+    quality_number: u8,
+    group: Ipv4Addr,
+    shown: Arc<Mutex<Option<Shown>>>,
+}
+
+impl Describer {
+    /// Gives the id of the transmitter.
+    pub(crate) fn id(&self) -> &str {
+        &self.specification.id
+    }
+
+    /// Gives the version of the SDP at the time of the copy.
+    pub(crate) fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// Tells if `transmitter` still has the version and the quality of the copy. Why: the watch changes a transmitter
+    /// only with information that was made for what it is now.
+    pub(crate) fn is_of(&self, transmitter: &Transmitter) -> bool {
+        transmitter.version == self.version && transmitter.quality.load(Ordering::Relaxed) == self.quality_number
+    }
+
+    /// Gives the SDP information now, for the quality at the time of the copy. Why: the watch compares it with the
+    /// one last announced.
+    pub(crate) fn information(&self) -> SdpInformation {
+        sdp_information(&self.specification, Quality::from_number(self.quality_number))
+    }
+
+    /// Gives the SDP now, with the information of the quality at the time of the copy. Why: SAP and RTSP.
+    pub(crate) fn sdp(&self) -> String {
+        self.sdp_with(&self.information())
+    }
+
+    /// Gives the SDP with the information `information`.
+    pub(crate) fn sdp_with(&self, information: &SdpInformation) -> String {
+        session_description(&self.specification, &self.name, self.version, self.group, information)
+    }
+
+    /// Gives the SDP and the signal path text (source to wire). It makes them at most each two seconds for the same
+    /// name, version and quality.
+    ///
+    /// Why: GET /api/aes67 shows them for each transmitter (see `Shown`).
+    pub(crate) fn described(&self) -> (String, String) {
+        let key = (self.name.clone(), self.version, self.quality_number);
+        let mut shown_guard = self.shown.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(shown) = shown_guard.as_ref().filter(|shown| shown.key == key && shown.at.elapsed() < SHOWN_FOR) {
+            return (shown.sdp.clone(), shown.path.clone());
+        }
+        let good = sdp_information(&self.specification, Quality::Good);
+        let now = Quality::from_number(self.quality_number);
+        let sdp = if now == Quality::Good { self.sdp_with(&good) } else { self.sdp_with(&sdp_information(&self.specification, now)) };
+        let mut path_steps = good.path;
+        path_steps.push(format!("Sent as AES67 to {}:{}", self.group, port()));
+        let path = path_steps.iter().map(|step| path::text_of(step)).collect::<Vec<_>>().join(" → ");
+        *shown_guard = Some(Shown { at: Instant::now(), key, sdp: sdp.clone(), path: path.clone() });
+        (sdp, path)
+    }
+}
+
+/// Gives the SDP text of a transmitter. Why: `Transmitter` and `Describer` make the same text.
+fn session_description(specification: &Specification, name: &str, version: u32, group: Ipv4Addr, information: &SdpInformation) -> String {
+    SessionDescription::new(&specification.id, &specification.flow, group)
+        .engine(specification.engine)
+        .name(name)
+        .version(version)
+        .audio_format(specification.channels, specification.sample_rate, specification.frames)
+        .reference_clock(&reference_clock(services::aoip().ptp_leader()))
+        .information(information)
+        .text()
 }
 
 /// The SDP and the signal path text of a transmitter, made at `at` for this name, version and quality.
@@ -136,7 +223,7 @@ impl Transmitter {
             error: Arc::new(Mutex::new(None)),
             thread: None,
             information: SdpInformation::default(),
-            shown: Mutex::new(None),
+            shown: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -154,26 +241,16 @@ impl Transmitter {
         self.running.load(Ordering::Acquire) && self.blocked.load(Ordering::Relaxed)
     }
 
-    /// Gives the SDP and the signal path text (source to wire). It makes them at most each two seconds for the same
-    /// name, version and quality.
-    ///
-    /// Why: GET /api/aes67 shows them for each transmitter (see `Shown`).
-    pub(crate) fn described(&self) -> (String, String) {
-        let quality_number = self.quality.load(Ordering::Relaxed);
-        let key = (self.name.clone(), self.version, quality_number);
-        let mut shown_guard = self.shown.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(shown) = shown_guard.as_ref().filter(|shown| shown.key == key && shown.at.elapsed() < SHOWN_FOR) {
-            return (shown.sdp.clone(), shown.path.clone());
+    /// Gives a copy for the SDP and the signal path. Why: they are made after the lock of the table (`Describer`).
+    pub(crate) fn describer(&self) -> Describer {
+        Describer {
+            specification: self.specification.clone(),
+            name: self.name.clone(),
+            version: self.version,
+            quality_number: self.quality.load(Ordering::Relaxed),
+            group: self.group,
+            shown: self.shown.clone(),
         }
-        let specification = &self.specification;
-        let good = sdp_information(specification, Quality::Good);
-        let now = Quality::from_number(quality_number);
-        let sdp = if now == Quality::Good { self.sdp_with(&good) } else { self.sdp_with(&sdp_information(specification, now)) };
-        let mut path_steps = good.path;
-        path_steps.push(format!("Sent as AES67 to {}:{}", self.group, port()));
-        let path = path_steps.iter().map(|step| path::text_of(step)).collect::<Vec<_>>().join(" → ");
-        *shown_guard = Some(Shown { at: Instant::now(), key, sdp: sdp.clone(), path: path.clone() });
-        (sdp, path)
     }
 
     /// Gives the id of the transmitter. Why: the API (Application Programming Interface), SAP (Session Announcement Protocol) and the logs.
@@ -181,7 +258,8 @@ impl Transmitter {
         &self.specification.id
     }
 
-    /// Gives the SDP now, with the information of the current quality. Why: SAP and RTSP.
+    /// Gives the SDP now, with the information of the current quality. It asks the plugins on the signal path, so it
+    /// is for a start, a stop and a rename of this one transmitter; a reader of many takes a `Describer`.
     pub(crate) fn sdp(&self) -> String {
         let specification = &self.specification;
         self.sdp_with(&sdp_information(specification, Quality::from_number(self.quality.load(Ordering::Relaxed))))
@@ -189,39 +267,19 @@ impl Transmitter {
 
     /// Gives the SDP with the information `information`. Why: a withdrawal must give the SDP that was announced.
     pub(crate) fn sdp_with(&self, information: &SdpInformation) -> String {
-        let specification = &self.specification;
-        SessionDescription::new(&specification.id, &specification.flow, self.group)
-            .engine(specification.engine)
-            .name(&self.name)
-            .version(self.version)
-            .audio_format(specification.channels, specification.sample_rate, specification.frames)
-            .reference_clock(&reference_clock(services::aoip().ptp_leader()))
-            .information(information)
-            .text()
+        session_description(&self.specification, &self.name, self.version, self.group, information)
     }
 
-    /// Gives the status of the transmitter as JSON (JavaScript Object Notation): all its keys, or only `fields` (flow_id is always in it).
+    /// Gives the status of the transmitter without its SDP and path, and the copy to make those two from when `fields`
+    /// asks for one of them. `finished_status` makes the answer from the two, after the lock of the table.
     ///
     /// Why: GET /api/aes67. The SDP and the path are 70 % of the answer and cost the most to make, so they are made
-    /// only when they are asked for (XTM#42).
-    pub(crate) fn json(&self, fields: Option<&[String]>) -> Value {
-        let want = |key: &str| fields.is_none_or(|wanted_fields| key == "flow_id" || wanted_fields.iter().any(|field| field == key));
-        let mut status = self.json_core();
-        if want("sdp") || want("path") {
-            let (sdp_text, path_text) = self.described();
-            status["sdp"] = json!(sdp_text);
-            // The signal path, source to wire (wbs_plugin::path), the steps joined by " → ".
-            status["path"] = json!(path_text);
-        }
-        if fields.is_some() {
-            if let Some(object) = status.as_object_mut() {
-                object.retain(|key, _| want(key));
-            }
-        }
-        status
+    /// only when they are asked for (XTM#42), and never under the lock of the table.
+    pub(crate) fn status_parts(&self, fields: Option<&[String]>) -> (Value, Option<Describer>) {
+        (self.json_core(), (wants(fields, "sdp") || wants(fields, "path")).then(|| self.describer()))
     }
 
-    /// Gives every key of the status but the SDP and the path. Why: `json` adds those two only when asked.
+    /// Gives every key of the status but the SDP and the path. Why: `finished_status` adds those two only when asked.
     fn json_core(&self) -> Value {
         let on = self.running.load(Ordering::Acquire);
         let specification = &self.specification;
@@ -267,6 +325,28 @@ impl Transmitter {
             "error": self.error.lock().unwrap().clone(),
         })
     }
+}
+
+/// Tells if a reader that asks for `fields` wants `key` (no list: every key; flow_id is always in the answer).
+fn wants(fields: Option<&[String]>, key: &str) -> bool {
+    fields.is_none_or(|wanted_fields| key == "flow_id" || wanted_fields.iter().any(|field| field == key))
+}
+
+/// Gives the status of one transmitter as JSON (JavaScript Object Notation) from the two parts of `status_parts`:
+/// all its keys, or only `fields`. Call it with no lock of the table held: it asks the plugins on the signal path.
+pub(crate) fn finished_status(mut status: Value, describer: Option<Describer>, fields: Option<&[String]>) -> Value {
+    if let Some(describer) = describer {
+        let (sdp_text, path_text) = describer.described();
+        status["sdp"] = json!(sdp_text);
+        // The signal path, source to wire (wbs_plugin::path), the steps joined by " → ".
+        status["path"] = json!(path_text);
+    }
+    if fields.is_some() {
+        if let Some(object) = status.as_object_mut() {
+            object.retain(|key, _| wants(fields, key));
+        }
+    }
+    status
 }
 
 /// The table of the transmitters and the thread of the SAP announcer. Why: one mutex holds all transmitters.

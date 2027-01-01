@@ -54,6 +54,7 @@ async fn line_with(audio: AudioSource) -> (Line, UdpSocket, SocketAddr) {
         registration_seconds: 120,
         answer_by_itself: true,
         longest_call: Duration::from_secs(60),
+        security: None,
     };
     let line = Line::start(account, audio).await.unwrap();
     let (_, address) = next(&exchange, "REGISTER ").await;

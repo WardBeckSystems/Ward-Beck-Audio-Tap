@@ -39,13 +39,16 @@
 //! In a split Tap the supervisor writes the journal. It hears each POST of a page itself; a rack sends it the commands that
 //! its own plugins make (POST /__rack/commands).
 //!
-//! Not written: what a module does by itself (a ducker, an automatic mix), and what is set without a command route.
+//! A fade of a snapshot recall is one line for each fader, POST /api/params with `was`, `value` and `over_seconds`, and not
+//! its steps (apps/snapshot/src/recall.rs). What a module does by itself is told by by_itself.rs: a ducker that goes down.
+//! Not written: the gain that a module follows all the time, and what is set without a command route.
 //! Any command starts the watch for a take, because a capture can also be started without POST /api/sprockets (POST
 //! /api/params).
 //!
 //! A new take is told from the running one by the status of SPROCKETS: nothing rolls, or the audio file of the last look
 //! closed sooner than a cut closes it. The commands of the one look before the change stay in the journal of the old take.
 
+mod by_itself;
 mod reading;
 
 use std::collections::VecDeque;
@@ -621,7 +624,7 @@ fn rest(asked: u64, at: SystemTime) -> bool {
 
 /// Opens the journal of a take that starts to roll, writes its keyframes, and closes it when the take stops.
 fn watch() {
-    let mut watch = Watch::default();
+    let (mut watch, mut own) = (Watch::default(), by_itself::Watcher::default());
     loop {
         let asked = state().asked;
         let (asked_at, asked_time) = (Instant::now(), SystemTime::now());
@@ -651,6 +654,7 @@ fn watch() {
             }
         }
         note_audio(asked_time, &audio);
+        by_itself::tell(&mut own);
         std::thread::sleep(LOOK);
     }
     let mut state = state();

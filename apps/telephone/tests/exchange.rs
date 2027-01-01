@@ -87,6 +87,51 @@ fn call_and_listen(exchange_container: &str) {
     assert!(line(1)["codec"].is_null() && line(2)["codec"].is_null(), "no call, no codec");
 }
 
+/// Lines 3 and 4 as the secure extensions 106 and 107: over the exchange's TLS (Transport Layer Security) port, which
+/// is known here by its address, with its certificate authority in the file that the Tap trusts; the audio encrypted.
+fn secure_lines_call_and_listen(exchange: &str, folder: &std::path::Path) {
+    let authority = std::env::var("WBS_TEST_EXCHANGE_AUTHORITY").expect("run test-exchange.sh");
+    let host = exchange.rsplit_once(':').map_or(exchange, |(host, _)| host);
+    for (number, user) in [(3, "106"), (4, "107")] {
+        post(json!({"chain": {"slot": format!("caller{number}"), "index": 2, "on": false}}));
+        post(json!({"chain": {"slot": format!("send{number}"), "index": 0, "on": false}}));
+        // no port: a secure line takes 5061 by itself
+        post(json!({"line": number, "exchange": host, "user": user, "password": format!("test-{user}"), "secure": true}));
+    }
+    post(json!({"line": 3, "send": ["programme"]}));
+    post(json!({"line": 4, "send": ["music"]}));
+    // the authority of the exchange is not trusted yet: no registration, and the reason is shown
+    wait_for("a refused certificate", 30, || line(3)["error"].as_str().is_some_and(|error| error.contains("certificate")));
+    assert_eq!((&line(3)["registration"], &line(3)["trusted_certificates"]), (&json!("failed"), &json!(false)));
+    std::fs::copy(authority, folder.join("telephone-trusted-certificates.pem")).unwrap();
+    // the file is read when a line starts: secure off and on starts it again
+    for number in [3, 4] {
+        post(json!({"line": number, "secure": false}));
+        post(json!({"line": number, "secure": true}));
+    }
+    wait_for("registration of the secure lines", 40, || line(3)["registration"] == "registered" && line(4)["registration"] == "registered");
+    assert_eq!((&line(3)["secure"], &line(3)["trusted_certificates"], &line(1)["secure"]), (&json!(true), &json!(true), &json!(false)));
+    post(json!({"line": 3, "dial": "107"}));
+    wait_for("ringing on line 4", 10, || line(4)["call"] == "ringing");
+    post(json!({"line": 4, "answer": true}));
+    wait_for("a connected secure call", 10, || line(3)["call"] == "connected" && line(4)["call"] == "connected");
+    post(json!({"line": 3, "on_air": true}));
+    post(json!({"line": 4, "on_air": true}));
+    // The level is looked at each second for up to 12 seconds: on a busy computer the audio of a new call has gaps.
+    let (mut programme, mut other) = (0.0, 0.0);
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(1000));
+        (programme, other) = (level(4, 700.0), level(3, 1900.0));
+        if programme > 0.02 && other > 0.02 {
+            break;
+        }
+    }
+    println!("heard over the secure lines: {programme:.4} at line 4, {other:.4} at line 3");
+    assert!(programme > 0.02 && other > 0.02);
+    post(json!({"line": 3, "drop": true}));
+    wait_for("the end of the secure call", 10, || line(3)["call"] == "idle" && line(4)["call"] == "idle");
+}
+
 #[test]
 #[ignore = "needs the test exchange: test-exchange.sh"]
 fn two_lines_call_each_other_and_recover_after_the_exchange_restarts() {
@@ -114,6 +159,7 @@ fn two_lines_call_each_other_and_recover_after_the_exchange_restarts() {
     wait_for("registration", 20, || line(1)["registration"] == "registered" && line(2)["registration"] == "registered");
     wait_for("the own caller left out of the send", 5, || line(1)["left_out"] == json!(["wbs-telephone-1"]));
     call_and_listen(&container);
+    secure_lines_call_and_listen(&exchange, &folder);
 
     // the exchange restarts: the lines register again with nobody looking
     assert!(std::process::Command::new("docker").args(["restart", &container]).status().unwrap().success());

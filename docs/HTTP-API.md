@@ -33,7 +33,7 @@ shows if it takes `GET`, `POST`, or both. A build or an install choice can leave
   "status", "body"}`. A script (no `Origin`) and a page served by this computer are not held. A LOGIC program may not
   call `/api/profile`, `/api/site/update`, `/api/companions` or `/api/settings`, and its `POST` path has no query or
   spaces. Ember+, IS-12 and ST 2138 do not offer these four as commands, and a request that an application of the
-  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
+  Tap itself makes (to the address of a device that is the address of the Tap) gets 403. A Companion plugin cannot connect to the Tap that runs it. A held body is at most 8192 bytes, and 2 mebibytes for `/api/settings` (413 above it); the page shows all of
   it. A restore of a console file from another computer is confirmed on the Tap's computer too. The limit of this control: a page of this
   computer is trusted, also a copy of the site that the Tap serves and a panel port that serves files from the web.
 - A request from another address whose `Host` is a loopback name (`127.0.0.1`, `localhost`, `[::1]`) gets 403, with
@@ -123,6 +123,30 @@ the lamps).
 Each tally with a receiver that can confirm has the tally `<path>/received`. A missing receipt goes to
 `POST /api/health/report` as `{"source": "receipts", "holds_seconds": 10, "faults": [{key, level, condition, function,
 where, what, view}]}`; a Tap without that route ignores it.
+
+### Node clocks, slips and drift `/api/aoip/clock`
+
+`GET` lists this node and each NMOS node that the Tap found, each with its PTP (Precision Time Protocol) lock state,
+and the flows of this node with their slips and drift (XTM.WBSps.ca#280). The Tap measures; it does not set a clock.
+
+`{"nodes": [...], "alarms", "limit_nanoseconds", "flows": [...]}`.
+
+- A node: `name`, `address`, `local`, `state`, `locked`, `grandmaster`, `offset_nanoseconds`, `alarm`, `message`.
+  `state` is `not_used` (no PTPv2 grandmaster heard), `unlocked`, `locked`, `lost` (it was locked) or `missing` (another
+  node that stopped answering). `alarm` is true for `lost`, `unlocked`, `missing` and for a node on another grandmaster.
+- What `locked` rests on, for this node: the grandmaster is heard, and the offset of this computer's clock from it is
+  within `limit_nanoseconds` (1 ms; the smallest of the last 8 samples, one each second). The offset counts only when
+  the last Announce of the grandmaster set the `ptpTimescale` flag and gave `currentUtcOffset`. IEEE 1588 carries that
+  flag in the Announce; the Tap reads it there, and does not look at the flag bits of a Sync. A grandmaster that
+  announces an arbitrary timescale gives `unlocked` with the reason in `message`. An offset whose sample count stands
+  still for 10 s is not a measurement any more.
+- The time stamps are taken in the program (software), so the offset holds some tens of microseconds of delay.
+- Another node: `locked` and `grandmaster` come from the `ptp` clock of its IS-04 node; a Tap also tells its state and
+  offset in its tags.
+- A flow: `id`, `label`, `sample_rate`, `written`, `slips` (`overruns` + `underruns`), `drift_parts_per_million`
+  (null for the first 2 minutes), `window_seconds`. A network receiver stays on the media clock by dropping and
+  repeating samples, so its flow reads near zero; the rate of its sender is `sender_drift_parts_per_million` of
+  `GET /api/receiver` (RTP streams that the Tap reads itself; null for 2 minutes and for other sources).
 
 ### Import audio files `/api/import`
 
@@ -227,13 +251,19 @@ players and the A/V player. It has no prices and makes no bills.
 | `/api/as-run?entries=1` | `{lines: [{sequence, time, entry, previous, hash}], unreadable}`, the newest first. `&before=<sequence>`, `&limit=` (50, at most 1000) |
 | `/api/as-run?verify=1` | The check of the whole chain and of the notes, as for `/api/ledger` |
 | `/api/as-run?settings=1` | The settings below |
+| `/api/as-run?markers=<uuid>` | The cue markers that the asset catalogue keeps of a recording, as a record of [utils/cue-markers](../utils/cue-markers/README.md): `{markers: {schema, asset, sample_rate, markers} \| null}`. The name of a person is not kept: it reads `a person` |
 
 | POST body | Does |
 |---|---|
 | `{"action": "compare", "log": {…}, "outputs"?: […]}` | Puts a planned log ([utils/broadcast-log](../utils/broadcast-log)) beside what was played: `{log, rows, not_planned, unknown_lines, starts_that_go_back, lost_notes, …}`. `log` comes back with its `as_run` filled. Without `outputs`: those that the settings declare for its service. Nothing is kept |
 | `{"action": "compare_text", "text", "layout", "service", "date", "outputs"?}` | The same with a text log of a traffic or a music system. `layout`: `rivendell-standard` or `rivendell-counterpoint`. The text is UTF-8 |
+| `{"action": "resolve", "log": {…}}` | Finds the recording of each line that plays one, by its house number: it must be all of an identifier of exactly one asset (`/api/catalogue?identifier=`). Never by the title. `{log, lines_that_play, resolved, not_found, more_than_one, not_filled, unknown_lines, is_ready}`: the lists have the positions of the lines without a recording, which stay in `log`. `is_ready`: every line that plays has one asset, and every line was read. Nothing is kept: the caller keeps `log` |
+| `{"action": "resolve_text", "text", "layout", "service", "date"}` | The same with a text log, as `compare_text` |
+| `{"action": "hand_over_plan", "log": {…}}` | Gives each resolved line to the data type `planning` of its asset, once: `{added, there_already, not_taken: [{position, line_identifier, reason}]}`. `/api/catalogue?reconcile=<uuid>` then shows the plan of an asset beside what was published. A text that is read again gives the same plan: the same service at the same time of the same day is there already |
+| `{"action": "markers", "record": {…}}` | Keeps the cue markers of a recording in the catalogue, in place of those that it had: `{kept}` |
+| `{"action": "cart_log", "log": {…}, "player": 0, "from"?: 1, "count"?: 16, "play"?: true}` | Gives the lines from the position `from` to the cart rack as the log of one PL400 (`POST /api/carts {"log": …}`): the address of each recording, the markers that a person set or accepted (those of the line before those of the catalogue), and its transition. At most 16 items. It ends in front of a line that waits for a person (`stop`) and at a line without a recording. `{items, left_out, proposals_not_used, carts}` |
 | `{"action": "hand_over", "day": "2026-12-31"}` | Gives the finished airings of the declared outputs to the publication history of the asset catalogue, each one once: `{added, there_already, not_taken: [{airing, item, reason}], not_declared, lost_notes}` |
-| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none). A key that is not given stays |
+| `{"action": "settings", …}` | Changes `day_start` (null: midnight), `tolerance_seconds` (1800: how far from its planned time an item may start), `outputs` (`{"wbs-carts-pl400-1": {"service": "…", "channel"?: "…"}}`), `notes_folder` (null: none), `house_number_scheme` (null: a line finds its recording by an identifier of any scheme; a label such as `house number`: only by one of that scheme). A key that is not given stays |
 | `{"action": "note"}` | Adds the latest hash to the notes in `notes_folder` |
 
 No route adds an airing. 400: a wrong request. 409: another program holds the log. 503: the disk refuses.
@@ -266,14 +296,14 @@ loudness is told, never corrected. The package stays in `WBS_DELIVERY_FOLDER` ([
 
 | GET | Gives |
 |---|---|
-| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files}`. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
+| `/api/delivery` | `{error, profiles: [{name, confirmed_by_owner}], jobs}`, the newest job first: `{job, state, profile, package, uuid, error, faults, files, review_notes}`. `review_notes`, of a job that made a package: for each file of the request `{role, notes, open, answered, done, without_place, cut_away, not_followed}`, the review notes of its recordings that lie in it ([`/api/catalogue/notes`](#review-notes-apicataloguenotes), WBSps.ca-Site-building-tools #157), or `{role, reason}` when the catalogue did not say. Counts only: no note goes into a package. `state` is `waiting`, `running`, `delivered`, `not_passed` (with the `faults`), `refused`, `failed` or `stopped` |
 | `/api/delivery?profiles=1` | Each whole profile, with the document that each value comes from |
 | `/api/delivery?packages=1` | `{packages: [{package, uuid, title, made_at, profile}]}` |
 | `/api/delivery?verify=<package>` | `{is_whole, problems}`: reads all the files of the package again |
 
 | POST body | Does |
 |---|---|
-| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}` |
+| `{"action": "deliver", "profile", "title", "files", …}` | Makes a package. The fields are in [utils/delivery-package](../utils/delivery-package/README.md). The answer is `{job}`. A file of a recording gets the Audio Definition Model that the asset catalogue has declared of it (`/api/catalogue/adm`) when the file has no `audio_model` of its own, the profile takes one, and the declaration says what each channel of the layout is. A performer and a role go along only with `names_agreed`, and a performer only when the declaration says that the person agreed |
 | `{"action": "stop", "job"?}` | Stops one job, or all of them. Nothing of a stopped package stays |
 
 400: a wrong request.
@@ -291,10 +321,16 @@ two of them to `wbs-recording-compare` (WBSps.ca-Site-building-tools #155, #158,
 first_sample, last_sample, loop, late_samples, file_moved, error, match, …}], compare, compare_flow, stalls}`, with no paths.
 Positions are samples of the recording; the first is 0, and `last_sample` is heard. Each `POST` answers with the new state.
 
+`loudness_warning` of a player is a text when the loudness that it plays at (`match.loudness`: the stored one, with the gain
+of MATCH when that is on) is more than 2 decibels from -24 LKFS (Loudness, K-weighted, relative to Full Scale), else null. It
+warns only: nothing is refused and the sound is not changed. The target is the one of ATSC (Advanced Television Systems
+Committee) A/85; the station has not confirmed it. A recording that was not measured has no warning: `match.reason` says why.
+
 | POST body | Does |
 |---|---|
 | `{"action": "load", "player": 1, "uuid": …}` | Loads a finished recording. Optional: `first_sample`, `last_sample`, `tracks` (one or two, the first is 1), `check_audio` (true: reads the whole file and compares its checksum first) |
 | `{"action": "load", "player": 1, "clip": {…}, "clips"?: […]}` | Loads a virtual clip by its record ([utils/virtual-clips](../utils/virtual-clips/README.md)); `clips` are the records of those that are in it |
+| `{"action": "load_groups", "uuid": …, "groups": {…}}` | Loads each audio group of one recording into a player of its own, with the tracks of the group (WBSps.ca-Site-building-tools #168). `groups` is the record of the map ([utils/audio-groups](../utils/audio-groups/README.md)); nothing is guessed from the file. The first group goes to the player `first_player` (1), the next to the one after it. Optional: `only` (the numbers of the groups that are wanted, the first is 1), `check_audio`. A group that is silent on purpose (`MOS`) is left out. 400, and no player changes: a group is wider than a player (nothing is mixed down) or no player is left; name the others in `only`. `play` with those players then starts all groups on one sample |
 | `{"action": "play", "players": [1, 2]}` | Starts them on one sample of the clock |
 | `{"action": "stop", "players": [1]}` | Each keeps its place |
 | `{"action": "seek", "places": [{"player": 1, "sample": 48000}]}` | Those that played start again together at the new places |
@@ -344,6 +380,7 @@ metadata into export files that have an export profile, and never into an archiv
 | `/api/catalogue?affected=<uuid>` | Everything that has the audio of the asset in it, the nearest first: `{count, complete, affected: [{uuid, steps, source, through: {asset, relation}, in_catalogue, files}]}`. It follows what was made from it (derivations, versions, copies in other formats) and the whole that it is a part of. `&limit=` (1000), `&offset=`; `complete` is false above 200000 assets |
 | `/api/catalogue?affected=1` | The same for every recording that is bad now: in the quarantine of IMPORT, or changed, missing or unreadable in the last check of the ledger. `sources: [{uuid, faults: [{fault, path, reasons, good_copies}]}]` says which; `without_identity` has those with no UUID, from which nothing is found. `not_known` names each part that could not be asked: only with an empty `not_known` is an empty list good news |
 | `/api/catalogue?assets=<offset>` | The assets, the last changed one first. `&limit=` |
+| `/api/catalogue?identifier=<value>` | The assets that have exactly this identifier (a house number, a recording code): `{assets: [uuid]}`. All of the value counts, with its zeros in front and its capitals; `&scheme=<label>` takes only identifiers of that scheme. None, one or several: the caller decides what several mean |
 | `/api/catalogue?reconcile=<uuid>` | What is planned beside what was published: `{planned: [{planned, as_run, matched_by, late_seconds, longer_seconds}], not_planned}`. `matched_by` is `identifier` or `time`; `&tolerance=<seconds>` (1800) is the most between two times |
 | `/api/catalogue?broadcast_day=<2026-12-30>` | `{dates: [{uuid, entry_id, kind, broadcast_day, date, time}]}`: the dates on that broadcast day, in the order in which they happen. An item at 1 a.m. with the broadcast day before is there. With no declared broadcast day, the day is that of the date |
 | `/api/catalogue?queue=1` | The files of the write-back queue: `queued`, `running`, `done`, `refused` or `failed`, with the `message` |
@@ -370,6 +407,8 @@ metadata into export files that have an export profile, and never into an archiv
 | `{"action": "remove", "uuid", "entry_id", "source"?, "revision"?, "privileged"?}` | Removes a value |
 | `{"action": "import", "uuid", "xml", "source"?, "revision"?, "privileged"?}` | Adds the values of an EBUCore document; `imported.not_read` says what was left out |
 | `{"action": "archive", "uuid"}` | Makes an export archived, for good |
+| `{"action": "clip_parts", "clip", "source"?}` | `clip` is the record of a virtual clip. Each of its pieces becomes a part of the recording that it is cut from, with its start and duration in samples, the type `virtual clip` and the UUID of the clip: `{clip, parts: [{asset, entry_id, position, known}], not_kept}`. `known`: the part was there. Not kept: a piece of a recording that the catalogue does not have, and a piece that is another clip |
+| `{"action": "measured", "uuid"}` | Keeps the loudness of the stored profile of the audio of this asset as its `loudness`, in the place of an older measurement. The request has no reading: the catalogue reads the profile that `/api/audio-profiles` stored. 404: no profile is stored. The measurement posts this itself when it stores a profile |
 | `{"action": "import_catalogue", "document", "privileged"}` | Adds the assets of a document of `?export=` that this catalogue does not have, with their values as they are: `{assets, added, entries, already_there, not_kept: [{uuid, what, reason}]}`. An asset that is there stays as it is. A role that has every tier |
 | `{"action": "deleted", "uuid"}` | A person says that the files of this purge candidate are deleted: the asset ledger gets `deleted`, and the scrubber does not report them as missing. Refused when the asset is no purge candidate or under a hold; 409 while a file is still at a known place. The record stays |
 | `{"action": "propagate", "uuid", "data_type", "plan", "delivered"?, "source"?, "privileged"?}` | Does what the preview with this `plan` shows, and the same `delivered`. 409: something changed since. Gives `{uuid, data_type, changed, files}` |
@@ -557,6 +596,38 @@ curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "play"
 curl -s -X POST http://127.0.0.1:8467/api/recording-player -d '{"action": "choose", "player": 2}'
 ```
 
+### Audio Definition Model `/api/catalogue/adm`
+
+What a recording says of its beds and objects (ADM, ITU-R BS.2076), what an operator declares of it, and the new ADM file.
+The recording is only read. The XTM shows it in SPROCKETS: ADM, under the files.
+
+| Request | What it does |
+|---|---|
+| `GET /api/catalogue/adm?path=<file>` | `{path, uuid, revision, audio: {channel_count, sample_rate, bit_depth}, model, model_error, declaration, undeclared_tracks, layouts: [{pack, name, channels}]}`. `model` is what the file has, of any maker: `{programmes, sources: [{name, tracks, pack, layout, language, dialogue, tags}], findings}`, else `null`. `declaration` is what the catalogue keeps (data type `audio_definition_model`), else `null`. It writes nothing |
+| `POST /api/catalogue/adm {"action": "declare", "path", "declaration", "revision"?}` | Registers the file and keeps the declaration, in the place of the one before. Refused when a track is not in the file. 409 when `revision` is old. The answer is that of the GET |
+| `POST /api/catalogue/adm {"action": "make", "path"}` | Makes `<name> adm.wav` beside the recording from the declaration, and registers it: `{made: {path, uuid, source_uuid, audio_sha256, recipe, not_read_only, undeclared_tracks}, in_catalogue, not_in_catalogue}`. A file that has a model already, or is not finished, is refused |
+
+A declaration: `{"programme": {"name", "language"?}?, "sources": [{"name", "audio": {"bed": {"pack", "tracks": [1, 2]}} |
+{"object": {"track": 3, "position": {"azimuth", "elevation", "distance"?}}}, "performer": {"name", "identifier"?,
+"agreed"?}?, "role"?, "language"?, "dialogue"?}], "track_formats"?}`. A performer is in the new file only with
+`"agreed": true`. A file without a UUID (Universally Unique Identifier) of its own cannot be declared.
+
+### Terms and their lists `/api/catalogue/terms`
+
+A genre, a type or an audience is a term: a link and a label (WardBeckSystems/WBSps.ca-Site-building-tools #177 and #194).
+**The lists of the EBU (European Broadcasting Union) are not in the program.** The Tap reads the classification schemes from
+the folder that `WBS_EBU_SCHEMES` names, and our own schemes from `WBS_LOCAL_SCHEMES` (`docs/DEPLOYMENT.md`). Reading only.
+
+| Request | Answer |
+|---|---|
+| `GET /api/catalogue/terms` | `{lists, folder, local_folder, schemes: [{name, address, terms, version_date, licence_note, local}], remarks: [{file, text}], help}`. `lists` false: no folder was named. `remarks`: what the reading left out or cleaned |
+| `GET /api/catalogue/terms?scheme=ContentGenreCS` | `{terms: [{scheme, identifier, label, language, link, retired, depth, value}]}`, in the order of the scheme. `&search=words`: the best label first, in every scheme when none is named. `&language=` (en), `&retired=1`, `&limit=` (200, at most 1000). `value` is ready as the `term` of a genre. 404: no such scheme |
+| `GET /api/catalogue/terms?link=…&label=…` | `{checked, label}`: `in its list`, `in its list, and retired there`, `in its list under another label`, `not in its list` or `not checked against a list`; `label` is the one of the list |
+| `GET /api/catalogue/terms?uuid=…` | `{lists, terms: [{data_type, entry_id, field, label, link, checked}]}`: every term of the asset that has a link and a label |
+
+A value of the data type `types` whose link names a scheme that the Tap has is refused (400) when that scheme has no such
+term, or has it under another label. A retired term is kept. A scheme that the Tap does not have is not checked.
+
 ### Review notes `/api/catalogue/notes`
 
 Notes at a sample of a recording, with answers (WBSps.ca-Site-building-tools #157). A note follows the lineage: it shows at the
@@ -615,6 +686,20 @@ moved (WBSps.ca-Site-building-tools #139). The rows of `files` in `GET /api/spro
 | `/api/sprockets/asset?uuid=<uuid>` | GET | `{uuid, files: [{path, audio_sha256, read_only, derived_from}], searched}`: each file with this UUID in the folders of the BIN; copies are all given |
 | `/api/sprockets/asset?uuid=<uuid>&check=1` | GET | Also reads the audio (seconds for a long file): `check: {state, audio_sha256}`, `state` being `unchanged`, `changed`, `not sealed` or `unreadable` |
 
+### Record the strips, and list the recordings of a day: `/api/sprockets`, `/api/sprockets/replay`
+
+For REPLAY (XTM #430): a recording that can be played back onto the strips that it came from.
+
+| Route | Method | Gives |
+|---|---|---|
+| `/api/sprockets` | POST | `{"record_strips": true}`: each FADERS strip with a source takes its own armed tracks (one for mono, two for stereo, GAIN 0, the trims out). `GET` then has `strip` and `side` on each track, and `strips_left_out` for the strips past 64 tracks. Refused while a take rolls |
+| `/api/sprockets/replay?day=2026-12-30` | GET | `{day, recordings: [{uuid, date, start, seconds, tracks, files, strips, sidecar}], refused: [reason]}`: each capture of that day as one recording (its 10-minute files joined), and the files that cannot be played, each with its reason |
+| `/api/faders` | POST | `{"ch": 5, "replay_set": true}`: the strip is in the set that REPLAY flips (kept over a restart). `{"replay": false}`: every strip goes back to its inputs, always. `{"replay": true}` is refused with its reason: this Tap cannot put strips on playback yet |
+| `/api/faders` | GET | `replay: {on, strips, live: [{strip, cause}]}`, and on each channel `replay_set`, `replay` and `replay_flow` |
+
+The parameters `faders/replay`, `faders/<n>/replay_set` and `faders/<n>/replay` (read only) are in no snapshot. The
+player of the recordings and its flows `wbs-sprockets-strip-<n>` are not built yet.
+
 ### Command journal `/api/journal`
 
 While SPROCKETS records, the Tap writes the accepted commands of the console, the router, the intercom and the recorder
@@ -626,6 +711,8 @@ is that of the audio file being written when the journal opens. One JSON (JavaSc
 | `header` | the format and its version |
 | `keyframe` | `state`: the answers of `GET` on `/api/faders`, `/api/racks`, `/api/router`, `/api/matrix`, `/api/inserts`, `/api/coms`, `/api/pods`, `/api/premix`, `/api/radiomix`, `/api/a566`, `/api/snapshot` and `/api/vrouter` (a route that this Tap does not have is left out). A second line with the same `number` follows a moment later with `/api/params`: only the parameters that can be set, with `path`, `module`, `label`, `kind`, `unit`, `value` and `set`. Keyframe 1 is the start; one more comes for each new audio file of the take, and ten minutes after the last one. `audio`: the audio files that it is the first one for. Its time is when its reading began, `read_until` (TAI) when that ended. A take that stops first has no second line. Journals of an older Tap have the start only, with no `number` |
 | `event` | one command: `n`, `path`, `body`, `from`, and `cause` for what a snapshot recall or an undo set (the route that made it). A press and its release are two. A `GET /api/racks/<id>?<settings>` is written as the `POST /api/racks` that does the same. Those that came before the journal opened stand before the `keyframe` |
+| `event` of a fade | a snapshot recall with a fade time is one line for each fader, not one for each step: `path` `/api/params`, `body` `{"path", "value", "was", "over_seconds"}` (the fader goes from `was` to `value` in `over_seconds` from the time of the line), `cause` `/api/snapshot`. A fade that is cut (a new recall, an undo) writes `{"path", "value"}` for each fader that was moving, with where it stood. Journals of an older Tap have one line for each step, 50 milliseconds apart |
+| `event` by the Tap itself | what a module did with no command, seen four times a second, so up to a quarter of a second late: `body.by_itself` holds it. `/api/pods` `{"id", "by_itself": {"keyed": true or false}}` with `from` `tap/p160`: the DUCKER of a P160 (AUTOFADER) took the programme down because its interrupt input has signal, or let it come back. `/api/a566` `{"ch", "by_itself": {"ducked": true or false}}` with `from` `tap/a566`: an input in AUTO was turned down by the talk, or came back. Such a line is a record, not a command: a player does not send it. Not written: the gain of an automatic mixer, a leveller, a limiter or a compressor from sample to sample |
 | `audio` | one for each audio file of the take: `uuid`, its identifier, and `file`, its name then |
 | `lost` | `count` commands came faster than the journal could take them and are missing |
 | `end` | the take stopped |
@@ -667,9 +754,14 @@ Four SIP (Session Initiation Protocol) telephone lines (M447 TELEPHONE, `apps/te
 (account without its password, registration, call, `codec`, caller, ON AIR, HOLD, send sources and the ones left out
 for mix-minus, levels), the chains and the flows. `codec` is `"G.722"`, `"G.711 A-law"` or `"G.711 mu-law"` while a
 call is connected, else `null`. `POST {"line": 1, …}`: `exchange`, `user`, `password`, `label`,
-`answer_by_itself`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
-`digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. Not encrypted:
-trusted networks only (`utils/telephone/README.md`).
+`answer_by_itself`, `secure`, `longest_call_seconds`, `send` (up to four flow ids), `dial`, `answer`, `drop`, `hold`, `on_air`,
+`digits`. `POST {"chain": {"slot": "caller1" … "send4", …}}` changes a chain as `/api/inserts` does. A line is plain
+(trusted networks only) unless `secure` is true: then its signalling goes over TLS (Transport Layer Security, port 5061
+unless `exchange` names one) with the exchange's certificate checked, its audio is encrypted (SRTP, the Secure Real-time
+Transport Protocol, with SDES keys), and it makes and takes no plain call; a change of `secure` starts the line again.
+`GET` gives `secure` and `trusted_certificates` (a secure line, and the file `telephone-trusted-certificates.pem` is
+there: the certificate authorities trusted besides the public ones, read when the line starts). A certificate that
+fails the check shows in `error` with `registration` `"failed"` (`apps/telephone/README.md`).
 
 ### Room response `/api/room-response`
 
@@ -712,7 +804,12 @@ in which the writer of the input counted a gap is refused at its end.
 | `{"do": "action", "module": "<name>", "action": "<id>", "options": {…}}` | Does one action. |
 
 Each reply has `number`, `error`, `imported`, `library` and `instances`. Passwords do not come back. The Tap does not
-log these requests. A request can take 120 s. This route downloads and runs plugin code.
+log these requests. A request can take 120 s. While one is being done, each other request gets `503` with the
+error `BUSY: THE PLUGIN MANAGER DOES ANOTHER REQUEST` at once: ask again later. This route downloads and runs plugin code.
+
+A plugin runs in its own Node process. It reads only its own folder, writes no file and starts no program. Its
+network is open, but for one place: it cannot connect to the Audio Tap that runs it (the Tap port and the panel
+ports, on any address of this computer, and by any name). A Tap on another computer is reached by its IPv4 address.
 
 Files: `WBS_COMPANIONS_DIR` (default `~/.local/share/ward-beck-audio-tap/companions`). `WBS_NODE` picks the Node
 program.
@@ -828,8 +925,9 @@ and talkers with timecode.
 - `POST {"auto": true | false, "controller"?: "<page>"}`. AUTO is off at each start. With `controller`, send
   `{"controller": "<page>"}` at least once in 75 s, or AUTO goes off.
 - `POST {"microphone": 1 … 8, "input"?, "fader"?}` sets the map. `input` is the source number of the switcher.
-- `POST {"device"?, "mix_effect"?, "wide"?, "slate"?, "minimum_shot_seconds"?, "hold_seconds"?, "wide_every_seconds"?,
-  "two_talkers_wide"?}`. `0` is "none" or "never".
+- `POST {"mixer"?: "atem" | "vision-mixer", "device"?, "mix_effect"?, "wide"?, "slate"?, "minimum_shot_seconds"?, "hold_seconds"?, "wide_every_seconds"?,
+  "two_talkers_wide"?}`. `0` is "none" or "never". `mixer` picks the switcher: an ATEM of `/api/blackmagic` (`device`),
+  or the VISION MIXER of `/api/vmix`. The VISION MIXER is not seen while its own AUTO-FOLLOW (X737) is on.
 
 See [apps/x-camera-follow](../apps/x-camera-follow/README.md).
 
@@ -844,6 +942,7 @@ instances of the last 90 s: `{"plugins": […], "keep_seconds": 90}`.
 |---|---|---|
 | `/api/params` | GET | Parameters. `?since=rev`, `module=`, `path=a,b`, `limit=` (max. 500), `from=`. |
 | `/api/params` | POST | `{"path", "value"}`. An action takes only `path`. |
+| `/api/inputs` | GET | The inputs of every module: `{plugin: {input: {source, state, level_db}}}`. `state` is `null` (nothing connected), `connected`, `silent` or `active`. Each input is also three read-only parameters, `inputs/<plugin>/<input>/source`, `/state` and `/level_db`, which every control protocol serves first in the module's tree and the MIDI 2.0 profile lists first. A device lists an input place also while nothing is connected when its `extra` says `"input_places": <count>`. The IS-12 handle of such a parameter is made from its path, so it is the same in every process layout. `python3 host/tests/protocol-trees.py --tap <URL>` compares the tree of each protocol with the registry, name for name. |
 | `/api/params/history` | GET | The change log. `?since=rev`, `path=`. It keeps 5 min or 1000 changes. A parameter that `GET /api/params` gives with `"without_undo": true` (a listen key: SOLO, PFL, AFL, SOLO CLEAR, the mode of SOLO) is never in it. |
 | `/api/params/undo` | POST | `{"rev": n}`, `{"n": 1}` or `{"redo": true}`. Add `"arm": true` for an on-air parameter. |
 | `/api/two-presses` | GET | The table of what takes two presses while a show is ON AIR: `{"window_milliseconds": 3000, "rows": [{"row", "label", "state_of": "console" or "show"}]}`. A parameter of a row has `"two_presses": "<row>"` in `GET /api/params`. The table is for pages: the Tap acts on one message, also for a marked parameter. |

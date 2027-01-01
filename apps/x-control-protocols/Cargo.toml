@@ -32,6 +32,8 @@ wbs-x-camera-follow.workspace = true
 # tests/camera_follow.rs only: the switcher connection and the two sources of the director
 wbs-x-blackmagic = { path = "../x-blackmagic" }
 wbs-a566.workspace = true
+# tests/camera_follow_vision_mixer.rs only: the stand-in FlowXer
+tiny_http.workspace = true
 wbs-faders.workspace = true
 wbs-x-encode.workspace = true
 wbs-x-vmeasure.workspace = true

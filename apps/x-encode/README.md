@@ -40,3 +40,20 @@ Module (device name): `x-encoder`, `x-monitor-out`, `x-record`.
 | `x-record/pause` | X757 RECORD · PAUSE | action | – | yes | `FireXRecordPause` |
 | `x-record/scene` | X757 RECORD · SCENE | number 0 … 199, step 1 | yes | yes (on air) | `GetXRecordScene`, `SetXRecordScene` |
 <!-- /made:protocols -->
+
+## Test
+
+`cargo test -p wbs-x-encode` runs against stand-ins on free ports. Four tests are ignored: they need a real far end.
+
+The two for the X757 need a throwaway OBS (Open Broadcaster Software) Studio; never the OBS of a show, because they
+record. `tests/throwaway-obs.sh <folder> [port] [password]` starts one on a private display with its own home folder,
+settings and obs-websocket port (it needs `obs` and `xvfb-run`). Then, with `WBS_REAL_OBS=ws://127.0.0.1:<port>` and
+`WBS_REAL_OBS_PASSWORD=<password>` set:
+
+- `cargo test -p wbs-x-encode -- --ignored --exact tests::real_obs`: REC, PAUSE, STOP, the SCENE ring.
+- `cargo test -p ward-beck-audio-tap --test av_record_real -- --ignored --exact the_key_records_sound_and_picture_together --nocapture`
+  (a test of the host, `host/tests/av_record_real.rs`, because it needs two plugins):
+  the A/V record key of SPROCKETS (XTM.WBSps.ca#283), with the real SPROCKETS machine and the real X757 plugin in one
+  process. It reads the video file with `ffprobe` while it grows, and after the stop it compares the Broadcast WAVE
+  (its bext TimeReference and its length) with the video (its pictures, and the place of a white picture the test
+  switched on at a known time). It needs `ffprobe` and `ffmpeg`, and it must run alone.

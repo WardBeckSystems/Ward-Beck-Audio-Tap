@@ -7,23 +7,23 @@
 //! A meant change of the sound: `WBS_GOLDEN_BLESS=1 cargo test -p wbs-room-response recorded`, then commit the file.
 
 use super::{Worker, TAKE_PASS};
-use crate::{lock, Stage, State, SWEEP_FLOW};
+use crate::{alone, lock, Stage, State, SWEEP_FLOW};
 use serde_json::{json, Map, Value};
 use wbs_pass_proof::{Noise, Recording, TestClock};
 
 /// The frames of one pass of a take at 48 kHz.
-const STEP_FRAMES: usize = 240;
+pub(super) const STEP_FRAMES: usize = 240;
 
 /// The worker with its microphone, driven by the test.
-struct Room {
-    worker: Worker,
-    microphone: Noise,
-    recording: Recording,
+pub(super) struct Room {
+    pub(super) worker: Worker,
+    pub(super) microphone: Noise,
+    pub(super) recording: Recording,
 }
 
 impl Room {
     /// Does `passes` recorded passes. The microphone gives its samples when it `runs`.
-    fn run(&mut self, passes: usize, runs: bool) {
+    pub(super) fn run(&mut self, passes: usize, runs: bool) {
         for _pass in 0..passes {
             TestClock::advance(TAKE_PASS);
             if runs {
@@ -46,12 +46,15 @@ impl Room {
 }
 
 /// Starts the measurement `run`, as a request does.
-fn start(run: u64) {
+pub(super) fn start(run: u64) {
     *lock() = State { input: "test-microphone".into(), seconds: 1.0, stage: Stage::Running, run, ..State::default() };
 }
 
 #[test]
 fn the_recorded_blocks_are_the_same() {
+    let _alone = alone();
+    // another test of this process may have measured before
+    *lock() = State::default();
     TestClock::start_again();
     let mut room = Room { worker: Worker::new(TestClock::now()), microphone: Noise::new("test-microphone", 1, 0.1), recording: Recording::new(SWEEP_FLOW) };
     room.recording.follow();

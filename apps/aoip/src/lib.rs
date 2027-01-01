@@ -50,6 +50,7 @@ pub mod plugin;
 mod ptp;
 mod flow_clock;
 mod node_clock;
+mod ptp_announced;
 mod ptp_apk;
 mod ptp_capture;
 mod ptp_mqtt;
@@ -831,9 +832,13 @@ mod tests {
 
     #[test]
     fn ptp_offset_is_ptp_minus_host() {
-        let offset = ptp_offset(&json!({"apparent_offset_ns": 1500, "offset_spread_ns": 20.0, "offset_samples": 9}));
-        assert_eq!(offset["ptp_minus_ntp_ns"], -1500.0);
-        assert_eq!(ptp_offset(&json!({"apparent_offset_ns": null})), Value::Null);
+        // The sniffer crate's own `ptp_timescale` comes from the Sync and is not used: the Announce decides.
+        let diagnostics = json!({"apparent_offset_ns": 1500, "offset_spread_ns": 20.0, "offset_samples": 9, "ptp_timescale": true});
+        let offset = ptp_offset(&diagnostics, Some(true));
+        assert_eq!((offset["ptp_minus_ntp_ns"].as_f64(), offset["ptp_timescale"].as_bool()), (Some(-1500.0), Some(true)));
+        assert_eq!(ptp_offset(&diagnostics, Some(false))["ptp_timescale"], false);
+        assert_eq!(ptp_offset(&diagnostics, None)["ptp_timescale"], false);
+        assert_eq!(ptp_offset(&json!({"apparent_offset_ns": null}), Some(true)), Value::Null);
     }
 
     #[test]
@@ -847,7 +852,7 @@ mod tests {
              "source": "00:0A:92:01:56:A3", "grandmaster": null, "subdomain": null, "messages": "Pdelay_Req ×3",
              "diagnostics": {"verdict": "unknown"}}
         ]});
-        let rows = parse_ptp_discovery(&apk_rows(&snapshot_of, &|_| Some("Audinate".into()))).unwrap();
+        let rows = parse_ptp_discovery(&apk_rows(&snapshot_of, &|_| Some("Audinate".into()), &|_| None)).unwrap();
         assert_eq!(rows[0]["clock_identity"], "00-1d-c1-ff-fe-0e-10-64");
         assert_eq!(rows[0]["is_grandmaster"], true);
         assert_eq!(rows[0]["source_ip"], "44.44.44.12");

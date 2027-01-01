@@ -11,5 +11,9 @@ docker run -d --name "$name" wbs-telephone-test-exchange >/dev/null
 trap 'docker rm -f "$name" >/dev/null' EXIT
 address=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name")
 sleep 3
-WBS_TEST_EXCHANGE="$address:5060" WBS_TEST_EXCHANGE_CONTAINER="$name" \
+# the certificate authority of this exchange, for the secure lines to trust
+authority=$(mktemp)
+trap 'docker rm -f "$name" >/dev/null; rm -f "$authority"' EXIT
+docker exec "$name" cat /etc/asterisk/keys/authority.pem > "$authority"
+WBS_TEST_EXCHANGE="$address:5060" WBS_TEST_EXCHANGE_CONTAINER="$name" WBS_TEST_EXCHANGE_AUTHORITY="$authority" \
   cargo test -j 4 -p wbs-phone --test exchange -- --ignored --nocapture "$@"

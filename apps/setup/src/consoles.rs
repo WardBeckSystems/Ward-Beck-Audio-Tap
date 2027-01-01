@@ -160,6 +160,54 @@ pub(crate) fn post(body: &Map<String, Value>) -> RouteResult {
     Ok(json_reply(&json!({"name": name, "saved": record["saved"], "revision": revision_of(&contents)})))
 }
 
+/// Takes the passwords out of each saved console that still holds one, and gives the names of those consoles. The file
+/// is written again whole, so nothing of the old one stays readable.
+///
+/// Why: a console that a version before 26.12.31 saved can hold the passwords of the telephone lines, of an MQTT
+/// (Message Queuing Telemetry Transport) broker, of SNMP (Simple Network Management Protocol) and of a codec link, and
+/// older ones more. A console is made to be opened and shared again (WardBeckSystems/WBSps.ca-Site-building-tools#41).
+pub(crate) fn clean_saved_secrets() -> Vec<String> {
+    let _changing = CHANGING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cleaned = Vec::new();
+    for entry in std::fs::read_dir(folder()).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Some(mut record) = std::fs::read(&path).ok().and_then(|contents| serde_json::from_slice::<Value>(&contents).ok()) else { continue };
+        let Some(console) = record.get_mut("console") else { continue };
+        if !crate::secrets::clean_console(console) {
+            continue;
+        }
+        let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+        let Ok(contents) = serde_json::to_vec_pretty(&record) else { continue };
+        match replace(&path, &folder().join(format!(".{name}.tmp")), &contents) {
+            Ok(()) => cleaned.push(name),
+            Err(error) => wbs_log::warn("CONSOLES", &format!("{name}: the passwords in this saved console could not be taken out: {error}")),
+        }
+    }
+    cleaned.sort();
+    cleaned
+}
+
+/// Cleans the saved consoles at the start, on a thread of its own, and says in the log what it did.
+/// Why: the start of the Tap does not wait for the disk, and a person must know that those passwords were in a file.
+pub(crate) fn clean_saved_secrets_at_start() {
+    wbs_common::spawn_named("consoles-clean", || {
+        let cleaned = clean_saved_secrets();
+        if !cleaned.is_empty() {
+            wbs_log::warn(
+                "CONSOLES",
+                &format!(
+                    "{} saved console(s) held passwords from an older version; the passwords were taken out of the saved files: {}. Change those passwords if a copy of such a console or .WBS file was shared",
+                    cleaned.len(),
+                    cleaned.join(", ")
+                ),
+            );
+        }
+    });
+}
+
 #[cfg(test)]
 #[path = "consoles_tests.rs"]
 mod tests;

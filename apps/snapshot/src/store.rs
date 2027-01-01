@@ -77,6 +77,24 @@ pub fn cues(value: &Value) -> Result<Vec<Cue>, String> {
         .collect()
 }
 
+/// Gives the values of a snapshot with input 1 picked on each strip of the console whose source it holds without a
+/// pick: a snapshot from before the second input of a strip (XTM (Ward-Beck XTM console) #429).
+///
+/// Why: the source that such a snapshot names is input 1. A recall onto a strip that hears input 2 now must make that
+/// source heard.
+fn with_the_first_input_picked(mut values: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    let picks: Vec<String> = values
+        .keys()
+        .filter_map(|path| path.strip_prefix("faders/")?.strip_suffix("/input"))
+        .filter(|strip| !strip.is_empty() && strip.chars().all(|character| character.is_ascii_digit()))
+        .map(|strip| format!("faders/{strip}/input_pick"))
+        .collect();
+    for pick in picks {
+        values.entry(pick).or_insert_with(|| json!("1"));
+    }
+    values
+}
+
 impl Book {
     /// Gives the book as JSON, as the file keeps it.
     pub fn json(&self) -> Value {
@@ -105,7 +123,7 @@ impl Book {
                 let snapshot = Snapshot {
                     name: entry["name"].as_str().unwrap_or("").to_string(),
                     saved_at: entry["saved_at"].as_u64().unwrap_or(0),
-                    values: entry["values"].as_object().into_iter().flatten().map(|(path, value)| (path.clone(), value.clone())).collect(),
+                    values: with_the_first_input_picked(entry["values"].as_object().into_iter().flatten().map(|(path, value)| (path.clone(), value.clone())).collect()),
                     router: entry["router"].as_array().cloned().unwrap_or_default(),
                     page: entry["page"].clone(),
                     parts: strings(&entry["parts"]),
@@ -152,6 +170,22 @@ mod tests {
         book.cues = vec![Cue { snapshot: 3, fade_seconds: 2.5 }];
         book.cursor = Some(0);
         assert_eq!(Book::from_json(&book.json()).json(), book.json());
+    }
+
+    /// A book from before the second input of a strip: each strip whose source it holds gets input 1 picked. A snapshot
+    /// with a pick keeps it, and the sub-groups and the second inputs get none.
+    #[test]
+    fn an_older_book_picks_the_first_input() {
+        let saved = json!({"snapshots": {
+            "1": {"name": "OLD", "values": {"faders/3/input": "wbs-mic-a", "faders/3/level": -6.0, "faders/group/1/input": "wbs-mix"}},
+            "2": {"name": "NEW", "values": {"faders/3/input": "wbs-mic-a", "faders/3/input_pick": "2", "faders/3/second/input": "wbs-mic-b"}},
+        }});
+        let book = Book::from_json(&saved);
+        let old: Vec<&str> = book.snapshots[&1].values.keys().map(String::as_str).collect();
+        assert_eq!(old, ["faders/3/input", "faders/3/input_pick", "faders/3/level", "faders/group/1/input"]);
+        assert_eq!(book.snapshots[&1].values["faders/3/input_pick"], json!("1"));
+        assert_eq!(book.snapshots[&2].values["faders/3/input_pick"], json!("2"));
+        assert_eq!(book.snapshots[&2].values.len(), 3);
     }
 
     #[test]

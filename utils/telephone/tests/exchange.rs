@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use wbs_telephone::companding::Law;
-use wbs_telephone::{Account, Audio, Codec, Command, Event, Line};
+use wbs_telephone::{Account, Audio, Codec, Command, Event, Line, Security};
 
 const AMPLITUDE: f64 = 8000.0;
 
@@ -54,6 +54,7 @@ fn account(user: &str) -> Account {
         registration_seconds: 20,
         answer_by_itself: false,
         longest_call: Duration::from_secs(600),
+        security: None,
     }
 }
 
@@ -267,4 +268,104 @@ async fn opus_lines_hear_each_other() {
     first.commands.send(Command::HangUp).unwrap();
     wait_for(&mut first, ended).await;
     wait_for(&mut second, ended).await;
+}
+
+/// The name in the certificate of the test exchange (test-exchange/Dockerfile).
+const EXCHANGE_NAME: &str = "exchange.test";
+
+/// The certificate authority of the test exchange, as run.sh read it out of the container.
+fn authority() -> Vec<u8> {
+    std::fs::read(std::env::var("WBS_TEST_EXCHANGE_AUTHORITY").expect("run test-exchange/run.sh")).unwrap()
+}
+
+/// The account of a secure line: the TLS (Transport Layer Security) port of the exchange, and its authority trusted.
+fn secure_account(user: &str) -> Account {
+    let mut account = account(user);
+    account.exchange.set_port(5061);
+    account.security = Some(Security { server_name: EXCHANGE_NAME.into(), authorities: authority() });
+    account
+}
+
+async fn secure_registered(user: &str, hertz: f64) -> (Line, Heard) {
+    let (mut line, heard) = line(secure_account(user), hertz).await;
+    wait_for(&mut line, |event| *event == Event::Registered).await;
+    (line, heard)
+}
+
+/// Lines 106 and 107 of the test exchange take encrypted audio only, and here they come over its encrypted port.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn secure_lines_hear_each_other_and_register_again_after_a_restart() {
+    let container = std::env::var("WBS_TEST_EXCHANGE_CONTAINER").expect("run test-exchange/run.sh");
+    let (mut first, first_heard) = secure_registered("106", 700.0).await;
+    let (mut second, second_heard) = secure_registered("107", 1900.0).await;
+    for from_first in [true, false] {
+        if from_first {
+            call(&mut first, "107", &mut second).await;
+        } else {
+            call(&mut second, "106", &mut first).await;
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        for (heard, far, own) in [(&first_heard, 1900.0, 700.0), (&second_heard, 700.0, 1900.0)] {
+            let (far, own) = (level(heard, far), level(heard, own));
+            println!("encrypted: far tone {far:.0}, own tone {own:.0}");
+            assert!(far > 0.8 * AMPLITUDE && far < 1.2 * AMPLITUDE, "far tone {far}");
+            assert!(own < 0.02 * AMPLITUDE, "own tone {own}");
+        }
+        let (hanging, other) = if from_first { (&mut first, &mut second) } else { (&mut second, &mut first) };
+        hanging.commands.send(Command::HangUp).unwrap();
+        wait_for(hanging, ended).await;
+        wait_for(other, ended).await;
+    }
+    // what the exchange saw: both lines over its encrypted port
+    let contacts = std::process::Command::new("docker").args(["exec", &container, "asterisk", "-rx", "pjsip show contacts"]).output().unwrap();
+    let contacts = String::from_utf8_lossy(&contacts.stdout).into_owned();
+    assert!(contacts.to_lowercase().matches("transport=tls").count() >= 2, "{contacts}");
+
+    // the exchange stops: the encrypted connection is gone, and each line makes a new one and registers again
+    let stopped = std::process::Command::new("docker").args(["exec", &container, "asterisk", "-rx", "core stop now"]).status().unwrap();
+    assert!(stopped.success());
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    for line in [&mut first, &mut second] {
+        while line.events.try_recv().is_ok() {}
+        wait_for(line, |event| *event == Event::Registered).await;
+    }
+    call(&mut first, "107", &mut second).await;
+}
+
+/// The exchange gives line 108 plain audio only. A secure line there is refused its dial by the exchange, and refuses
+/// the exchange's plain call itself: no call goes on plain.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn a_secure_line_makes_and_takes_no_plain_call() {
+    let (mut secure, _) = secure_registered("108", 700.0).await;
+    let (mut plain, _) = registered("102", 1900.0).await;
+    secure.commands.send(Command::Dial("102".into())).unwrap();
+    let event = wait_for(&mut secure, |event| !matches!(event, Event::Registered)).await;
+    assert!(matches!(event, Event::Ended(_)), "the exchange refuses the encrypted offer: {event:?}");
+    assert!(plain.events.try_recv().is_err(), "nothing rang");
+
+    plain.commands.send(Command::Dial("108".into())).unwrap();
+    let event = wait_for(&mut plain, ended).await;
+    println!("the plain caller is told: {event:?}");
+    while let Ok(event) = secure.events.try_recv() {
+        assert!(!matches!(event, Event::Ringing { .. } | Event::Connected { .. }), "{event:?}");
+    }
+}
+
+/// The certificate is checked: an exchange whose authority is not trusted, or whose certificate is for another name,
+/// gets no connection: no registration is sent, and so no password.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the test exchange"]
+async fn an_exchange_whose_certificate_does_not_pass_gets_no_registration() {
+    let mut unknown = secure_account("106");
+    unknown.security = Some(Security { server_name: EXCHANGE_NAME.into(), authorities: Vec::new() });
+    let mut other_name = secure_account("106");
+    other_name.security = Some(Security { server_name: "another.test".into(), authorities: authority() });
+    for (account, why) in [(unknown, "UnknownIssuer"), (other_name, "not valid for name")] {
+        let (mut line, _) = line(account, 440.0).await;
+        let event = wait_for(&mut line, |_| true).await;
+        println!("{event:?}");
+        assert!(matches!(&event, Event::RegistrationFailed(reason) if reason.contains(why)), "{why}: {event:?}");
+    }
 }

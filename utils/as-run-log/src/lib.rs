@@ -10,6 +10,9 @@
 //! - `compare.rs`: a planned log (`wbs_broadcast_log`) beside what was played, past midnight too. `pairing.rs`: which airing
 //!   belongs to which line.
 //! - `hand_over.rs`: the finished airings go to the publication history of the asset catalogue, by its public function.
+//! - `plan.rs`: the recording of each planned line, by its house number, and the hand-over of the plan to the data type
+//!   `planning` of the catalogue. It asks the catalogue through the `Catalogue` that the caller gives.
+//! - `markers.rs`: the cue markers of a recording in the catalogue, and the short log that the cart rack plays with them.
 //!
 //! What nobody declared is absent. What was lost is counted and shown. It has no prices and makes no bills.
 
@@ -19,7 +22,9 @@ mod entry;
 mod hand_over;
 mod identity;
 mod local_time;
+mod markers;
 mod pairing;
+mod plan;
 mod writer;
 
 pub use airing::{day_of, Aired, Day};
@@ -27,6 +32,8 @@ pub use compare::{compare, Comparison, Row, RowState};
 pub use entry::{Entry, EventKind};
 pub use hand_over::{hand_over, HandedOver, Outlet};
 pub use local_time::{BroadcastDay, LocalTime};
+pub use markers::{cart_log, keep_markers, markers_of, CartLog, ItemLeftOut, MOST_ITEMS};
+pub use plan::{hand_over_plan, resolve, Catalogue, LineNotTaken, PlanHandedOver, Resolved};
 pub use writer::{folder, start, write_until, Pace};
 
 /// The most seconds between the planned and the real start of an item, when nobody set another number. The owner has not

@@ -111,3 +111,32 @@ fn a_missing_source_is_told_and_forgotten() {
     studio.post(json!({"source": "primary", "audio": source_name(0)}));
     assert_eq!(crate::status()["error"], "");
 }
+
+/// The map of the groups says that the main programme is in channels 3 and 4. PRIMARY has two channels, which sound:
+/// judged as one flow it is healthy. With the map its main programme is lost, and the wider SECONDARY, which has it, is
+/// taken (WardBeckSystems/WBSps.ca-Site-building-tools#168). A warm pass with a map allocates nothing.
+#[test]
+fn the_groups_of_the_main_programme_decide_the_take() {
+    let _alone = alone();
+    let mut studio = two_sources();
+    studio.post(json!({"mode": "automatic"}));
+    studio.run(400);
+    assert_eq!(lock().selector.active, Side::Primary, "as one flow, PRIMARY is healthy");
+    let group = |content: &str, first_channel: u64| json!({"content": content, "layout": "ST", "language": "en-CA", "first_channel": first_channel, "channel_count": 2});
+    let map = json!({"schema": "wbs-audio-groups/1", "channel_count": 6, "groups": [group("DV", 1), group("PRM", 3), group("HI", 5)]});
+    studio.post(json!({"groups": map}));
+    // The detectors of the groups are new: they take their memory in the first passes, as those of a new flow do.
+    studio.run(400);
+    assert_eq!(lock().selector.active, Side::Secondary, "the main programme is not in PRIMARY");
+    check(&mut studio, 100, "with a map of the groups");
+    let status = crate::status();
+    let groups = &status["sources"]["primary"]["groups"];
+    assert_eq!((&groups[0]["name"], &groups[0]["decides"], &groups[0]["faults"]["lost"]), (&json!("DV.ST.en-CA"), &json!(false), &json!(false)));
+    assert_eq!((&groups[1]["name"], &groups[1]["decides"], &groups[1]["faults"]["lost"]), (&json!("PRM.ST.en-CA"), &json!(true), &json!(true)));
+    assert_eq!(status["sources"]["secondary"]["groups"][1]["faults"]["lost"], false);
+    assert!(std::fs::read_to_string(crate::save_path()).unwrap().contains(r#""content":"PRM""#), "the map is saved");
+    // The map taken off: the flow is judged as one again.
+    studio.post(json!({"groups": null}));
+    assert_eq!(crate::status()["sources"]["primary"]["groups"], json!([]));
+    assert!(crate::post(json!({"groups": {"schema": "wbs-audio-groups/1", "channel_count": 2, "groups": []}}).as_object().unwrap()).is_err(), "a map that is not valid is refused");
+}

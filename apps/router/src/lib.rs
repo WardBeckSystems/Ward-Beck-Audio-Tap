@@ -244,7 +244,8 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
                 writes: vec![output_flow_id(destination)],
                 reads: output.inputs.clone(),
                 endpoints: vec![endpoint],
-                extra: json!({"out": destination, "channels": output.channels, "error": output.error}),
+                // `input_places`: one input place, listed also while nothing is routed (XTM (Ward-Beck XTM console) issue 260)
+                extra: json!({"input_places": 1, "out": destination, "channels": output.channels, "error": output.error}),
             }
         })
         .collect()

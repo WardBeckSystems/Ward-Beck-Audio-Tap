@@ -7,8 +7,8 @@ use wbs_scte35::text::{from_base64, from_hexadecimal, to_base64, TextError};
 use wbs_scte35::{
     add_ticks, add_to_time_adjustment, checksum, duration_from_ticks, ticks_from_duration, AudioChannel, BreakDuration, ComponentSplice,
     DecodeError, DeliveryRestrictions, Direction, EncodeError, SectionBody, SegmentationComponent, SegmentationDescriptor, SegmentationDetails,
-    SegmentationUpid, SpliceCommand, SpliceDescriptor, SpliceInformationSection, SpliceInsert, SpliceInsertDetails, SplicePoint, SubSegments,
-    TIME_MASK,
+    SegmentationUpid, ScheduledPoint, ScheduledSplice, ScheduledSpliceDetails, SpliceCommand, SpliceDescriptor, SpliceInformationSection, SpliceInsert, SpliceInsertDetails, SplicePoint, SpliceSchedule, SubSegments,
+    SECONDS_FROM_1970_TO_1980, TIME_MASK,
 };
 
 fn insert(point: SplicePoint) -> SpliceCommand {
@@ -24,6 +24,21 @@ fn insert(point: SplicePoint) -> SpliceCommand {
             availables_expected: 1,
         }),
     })
+}
+
+fn scheduled(event_identifier: u32, point: Option<ScheduledPoint>, break_duration: Option<BreakDuration>) -> ScheduledSplice {
+    ScheduledSplice {
+        event_identifier,
+        event_identifier_compliance_flag: event_identifier % 2 == 0,
+        details: point.map(|point| ScheduledSpliceDetails {
+            direction: Direction::Out,
+            point,
+            break_duration,
+            unique_program_identifier: 0x1234,
+            available_number: 2,
+            availables_expected: 3,
+        }),
+    }
 }
 
 fn details() -> SegmentationDetails {
@@ -75,7 +90,13 @@ fn every_command_goes_round() {
         insert(SplicePoint::ProgramImmediate),
         insert(SplicePoint::Components(vec![ComponentSplice { component_tag: 1, presentation_time: Some(5) }, ComponentSplice { component_tag: 2, presentation_time: None }])),
         insert(SplicePoint::ComponentsImmediate(vec![1, 2, 3])),
-        SpliceCommand::Other { command_type: 0x04, bytes: vec![0] },
+        SpliceCommand::SpliceSchedule(SpliceSchedule::default()),
+        SpliceCommand::SpliceSchedule(SpliceSchedule { events: vec![
+            scheduled(1, Some(ScheduledPoint::Program { splice_time: 0xFFFF_FFFF }), Some(BreakDuration { auto_return: true, duration: TIME_MASK })),
+            scheduled(2, Some(ScheduledPoint::Components(vec![(7, 1), (8, 2)])), None),
+            scheduled(3, Some(ScheduledPoint::Components(Vec::new())), None),
+            scheduled(4, None, None),
+        ] }),
         SpliceCommand::Other { command_type: 0xFF, bytes: b"WBSPprivate".to_vec() },
         SpliceCommand::Other { command_type: 0x42, bytes: Vec::new() },
     ];
@@ -234,10 +255,10 @@ fn malformed_descriptors_and_commands_are_refused() {
 
 #[test]
 fn an_unknown_command_needs_its_length() {
-    let mut bytes = SpliceInformationSection::new(SpliceCommand::Other { command_type: 0x04, bytes: vec![0] }, Vec::new()).encode().unwrap();
+    let mut bytes = SpliceInformationSection::new(SpliceCommand::Other { command_type: 0x42, bytes: vec![0] }, Vec::new()).encode().unwrap();
     bytes[11] = 0xFF;
     bytes[12] = 0xFF;
-    assert_eq!(SpliceInformationSection::decode(&close(bytes)), Err(DecodeError::UnknownCommandLength(0x04)));
+    assert_eq!(SpliceInformationSection::decode(&close(bytes)), Err(DecodeError::UnknownCommandLength(0x42)));
 }
 
 #[test]
@@ -261,6 +282,7 @@ fn values_that_do_not_fit_are_not_written() {
     assert_eq!(out_of_range(&time_signal(vec![full; 16])), "section_length");
     let error = |command, descriptors| SpliceInformationSection::new(command, descriptors).encode().unwrap_err();
     assert_eq!(error(SpliceCommand::Other { command_type: 5, bytes: Vec::new() }, Vec::new()), EncodeError::KnownType(5));
+    assert_eq!(error(SpliceCommand::Other { command_type: 4, bytes: vec![0] }, Vec::new()), EncodeError::KnownType(4));
     assert_eq!(error(insert(SplicePoint::Components(Vec::new())), Vec::new()), EncodeError::NoComponents);
     let broken_list = SegmentationUpid { upid_type: 0x0D, bytes: vec![1, 9] };
     assert_eq!(error(SpliceCommand::SpliceNull, vec![segmentation(Some(SegmentationDetails { upid: broken_list, ..details() }))]), EncodeError::IdentifierList);
@@ -290,4 +312,53 @@ fn text_forms() {
     assert_eq!(from_hexadecimal("0XfC30"), Ok(vec![0xFC, 0x30]));
     assert_eq!(from_hexadecimal("0xBROKEN"), Err(TextError::Character('R')));
     assert_eq!(from_hexadecimal("ABC"), Err(TextError::Length));
+}
+
+/// A splice_schedule written out by hand from the table of the standard: one break for the whole programme with a length, and one
+/// cancellation. Why by hand: no reference vector has this command.
+#[test]
+fn a_splice_schedule_is_read_field_by_field() {
+    let command = [
+        2, // splice_count
+        0x00, 0x00, 0x00, 0x2A, 0x3F, // event 42, not cancelled, the compliance flag clear, the reserved bits set
+        0xFF, // out of network, the whole programme, with a duration, the reserved bits set
+        0x58, 0x6F, 0x2E, 0x80, // utc_splice_time
+        0xFE, 0x00, 0x52, 0x65, 0xC0, // auto_return, 60 seconds
+        0x00, 0x07, 0x01, 0x04, // unique_program_id 7, avail 1 of 4
+        0x00, 0x00, 0x00, 0x2B, 0xFF, // event 43, cancelled, the compliance flag set
+    ];
+    let mut bytes = vec![0xFC, 0x30, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xF0, command.len() as u8, 0x04];
+    bytes.extend_from_slice(&command);
+    bytes.extend_from_slice(&[0, 0]);
+    let length = bytes.len() - 3 + 4;
+    bytes[2] = length as u8;
+    bytes.extend_from_slice(&[0; 4]);
+    let section = SpliceInformationSection::decode(&close(bytes.clone())).unwrap();
+    let SpliceCommand::SpliceSchedule(schedule) = &section.clear_body().unwrap().command else { panic!("not a schedule: {section:?}") };
+    assert_eq!(schedule.events.len(), 2);
+    let details = schedule.events[0].details.as_ref().unwrap();
+    assert_eq!((schedule.events[0].event_identifier, schedule.events[0].event_identifier_compliance_flag, details.direction), (42, false, Direction::Out));
+    assert_eq!(details.point, ScheduledPoint::Program { splice_time: 0x586F_2E80 });
+    assert_eq!(details.point.seconds_since_1970(), Some(0x586F_2E80 + SECONDS_FROM_1970_TO_1980));
+    assert_eq!(details.break_duration, Some(BreakDuration { auto_return: true, duration: 60 * 90_000 }));
+    assert_eq!((details.unique_program_identifier, details.available_number, details.availables_expected), (7, 1, 4));
+    assert_eq!(schedule.events[1], ScheduledSplice { event_identifier: 43, event_identifier_compliance_flag: true, details: None });
+    assert_eq!(section.splice_time(), None, "a schedule has no presentation time");
+    assert_eq!(section.encode().unwrap(), close(bytes), "written again byte for byte");
+}
+
+/// A schedule that ends before its count is refused, with or without the length of the command.
+#[test]
+fn a_cut_splice_schedule_is_an_error() {
+    let whole = SpliceInformationSection::new(SpliceCommand::SpliceSchedule(SpliceSchedule { events: vec![scheduled(1, Some(ScheduledPoint::Program { splice_time: 5 }), None)] }), Vec::new());
+    let bytes = whole.encode().unwrap();
+    for cut in 15..bytes.len() - 4 {
+        let mut shorter = bytes[..cut].to_vec();
+        shorter[2] = (cut - 3 + 4) as u8;
+        shorter.extend_from_slice(&[0; 4]);
+        assert!(SpliceInformationSection::decode(&close(shorter)).is_err(), "cut at {cut}");
+    }
+    let mut counts_two = bytes.clone();
+    counts_two[14] = 2;
+    assert!(SpliceInformationSection::decode(&close(counts_two)).is_err());
 }

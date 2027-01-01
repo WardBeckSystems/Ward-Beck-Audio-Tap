@@ -10,6 +10,7 @@ pub(crate) mod exchange;
 pub(crate) mod files;
 mod propagation;
 mod tiers;
+mod two_editors;
 
 use crate::{Edit, Search, Store};
 use serde_json::{json, Value};

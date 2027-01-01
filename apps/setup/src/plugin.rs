@@ -63,6 +63,8 @@ impl Plugin for Setup {
 /// (apps/cbc/web/cbc.html).
 pub fn plug() {
     wbs_plugin::register(&Setup);
+    // A console that an older version saved can hold passwords: they are taken out now (consoles.rs).
+    crate::consoles::clean_saved_secrets_at_start();
 }
 
 #[cfg(test)]

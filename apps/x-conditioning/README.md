@@ -31,6 +31,18 @@ picture swings by up to a picture, so the figure is an average, held until it is
 Every raster pair and frame rate on real programs, with a private folder of flows:
 `WBS_MXL_SO=<folder>/libmxl.so cargo test -p wbs-x-conditioning -- --ignored every_raster_pair --nocapture`.
 
+## FRAME RATE MOTION needs a GPU (Graphics Processing Unit)
+
+MODE `motion` makes real in-between pictures only when the converter's container has an NVIDIA GPU. Without one it
+blends: the status says `mode_effective: blend` and `reason: no_gpu`, and the GPU lamp of the face is dark.
+
+- The installer gives the GPU only when asked: the line `motion` of its list, or `--with motion`
+  ([linux/README.md](../../linux/README.md), "FRAME RATE MOTION on a GPU").
+- It needs a GPU of compute capability 7.5 (Turing: RTX 20 series, GTX 16 series, T4) or newer, and the NVIDIA Container
+  Toolkit. On an older GPU (GTX 10 series) the converter stops at its first picture, so the installer does not offer it.
+- Not proven yet on a real Turing or newer GPU (XTM.WBSps.ca#388): only the installer's choices are tested, with
+  stand-ins (`host/tests/install-list.sh`).
+
 <!-- made:protocols (cargo test -p wbs-x-control-protocols, WBS_WRITE_README=1 writes it) -->
 ## Control by a protocol
 

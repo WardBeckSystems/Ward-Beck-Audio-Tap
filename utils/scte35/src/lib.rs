@@ -2,8 +2,8 @@
 //! SCTE (Society of Cable Telecommunications Engineers) 35 splice cues: when a programme leaves for a break, when it
 //! returns, and what each part of it is.
 //!
-//! - [`SpliceInformationSection`] reads and writes the splice_info_section of a transport stream: splice_null, splice_insert,
-//!   time_signal, and the avail, DTMF (dual-tone multi-frequency), segmentation, time and audio descriptors.
+//! - [`SpliceInformationSection`] reads and writes the splice_info_section of a transport stream: splice_null, splice_schedule,
+//!   splice_insert, time_signal, and the avail, DTMF (dual-tone multi-frequency), segmentation, time and audio descriptors.
 //! - [`hls`] reads and writes the cue tags of HLS (HTTP (HyperText Transfer Protocol) Live Streaming) playlists.
 //! - [`translate`] makes SCTE 35 sections from an SCTE 104 message (feature `scte104`, on by default).
 //! - [`text`] reads and writes sections as hexadecimal and base64.
@@ -19,6 +19,7 @@ mod command;
 mod descriptor;
 mod error;
 pub mod hls;
+mod schedule;
 mod section;
 mod segmentation;
 pub mod text;
@@ -29,6 +30,7 @@ pub mod translate;
 pub use command::{BreakDuration, ComponentSplice, SpliceCommand, SpliceInsert, SpliceInsertDetails, SplicePoint};
 pub use descriptor::{AudioChannel, SpliceDescriptor, CUE_IDENTIFIER};
 pub use error::{DecodeError, EncodeError};
+pub use schedule::{ScheduledPoint, ScheduledSplice, ScheduledSpliceDetails, SpliceSchedule, SECONDS_FROM_1970_TO_1980};
 pub use section::{add_to_time_adjustment, checksum, ClearBody, SectionBody, SpliceInformationSection, TABLE_IDENTIFIER};
 pub use segmentation::{
     segmentation_type_name, DeliveryRestrictions, SegmentationComponent, SegmentationDescriptor, SegmentationDetails, SegmentationUpid,

@@ -3,7 +3,8 @@
 //! the switcher follows the person who talks. The idea is that of InsanityRadio/automix; no code of it is used.
 //!
 //! - director.rs: the rules, a pure state machine.
-//! - microphones.rs: the A566 speech gates and the faders. switcher.rs: the switcher, behind an interface.
+//! - microphones.rs: the A566 speech gates and the faders. switcher.rs: the switcher, behind an interface, and the ATEM.
+//! - vision_mixer.rs: the MXL (Media eXchange Layer) VISION MIXER as the switcher (`mixer: "vision-mixer"`).
 //! - log.rs: the shot and talker log with timecode.
 //! - This file: the settings (camera-follow.json beside the log), the API (Application Programming Interface) and the
 //!   round that joins them.
@@ -13,14 +14,14 @@
 //! page to lose.
 //!
 //! ```text
-//! GET  /api/camera-follow {auto, phase, stopped, error, device, mix_effect, connected, switcher, program, preview,
+//! GET  /api/camera-follow {auto, phase, stopped, error, mixer ("atem" | "vision-mixer"), device, mix_effect, connected, switcher, program, preview,
 //!                          target, shot_seconds, inputs: [{source, name, short}], wide, slate, minimum_shot_seconds,
 //!                          hold_seconds, wide_every_seconds, two_talkers_wide, microphones: [{microphone, name,
 //!                          signal_connected, signal_on, level_decibels, talking, open, input, fader}] ×8}
 //!                         (null: not known now)
 //! GET  /api/camera-follow/log {entries: [{timecode, unix_seconds, event, …}], file}
 //! POST /api/camera-follow {auto, controller?} | {controller} (still there) | {controller, gone: true} |
-//!                         {microphone, input?, fader?} | {device?, mix_effect?, wide?, slate?, minimum_shot_seconds?,
+//!                         {microphone, input?, fader?} | {mixer?, device?, mix_effect?, wide?, slate?, minimum_shot_seconds?,
 //!                         hold_seconds?, wide_every_seconds?, two_talkers_wide?}
 //! ```
 
@@ -30,13 +31,14 @@ mod microphones;
 mod plugin;
 mod settings;
 pub mod switcher;
+mod vision_mixer;
 
 pub use plugin::plug;
 
 use director::{Director, Event, Microphone, Order, Stop, View, MICROPHONES};
 use microphones::Reading;
 use serde_json::{json, Map, Value};
-use settings::Settings;
+use settings::{Mixer, Settings};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use switcher::{Atem, Seen, Switcher};
@@ -96,7 +98,10 @@ pub(crate) fn ask(route: &str) -> Option<Value> {
 }
 
 fn switcher_of(settings: &Settings) -> Box<dyn Switcher> {
-    Box::new(Atem { device: settings.device, mix_effect: settings.mix_effect })
+    match settings.mixer {
+        Mixer::Atem => Box::new(Atem { device: settings.device, mix_effect: settings.mix_effect }),
+        Mixer::VisionMixer => Box::new(vision_mixer::VisionMixer { mix_effect: settings.mix_effect }),
+    }
 }
 
 impl State {
@@ -201,7 +206,7 @@ pub fn post(body: &Map<String, Value>) -> Result<Value, String> {
         state.hear_controller(name, body.get("gone") == Some(&json!(true)));
     } else {
         let settings = state.settings.changed(body)?;
-        if (settings.device, settings.mix_effect) != (state.settings.device, state.settings.mix_effect) {
+        if (settings.mixer, settings.device, settings.mix_effect) != (state.settings.mixer, state.settings.device, state.settings.mix_effect) {
             let event = state.director.forget_switcher();
             state.note(event.into_iter().collect());
             state.seen = None;
@@ -271,7 +276,7 @@ fn round(faders: &mut Faders) -> Duration {
         }
     }
     state.note(events);
-    let in_use = settings.device != 0 && settings.microphones.iter().any(|microphone| microphone.input != 0);
+    let in_use = settings.has_switcher() && settings.microphones.iter().any(|microphone| microphone.input != 0);
     Duration::from_millis(if state.director.is_on() { 40 } else if in_use { 100 } else { 1000 })
 }
 

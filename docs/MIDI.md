@@ -7,8 +7,12 @@ MIDI means Musical Instrument Digital Interface.
 
 - The Tap has one MIDI 2.0 device for each module (`modules/MIDI.WBSps.ca`, `rust/src/midi2*.rs`): `/api/midi2` and
   `/api/midi2/log`. It speaks MIDI-CI (Capability Inquiry) as System Exclusive over an ALSA (Advanced Linux Sound
-  Architecture) sequencer port, on Linux only. With `WBS_MIDI2_UMP=1` the port is a UMP (Universal MIDI Packet) one
-  (MIDI 1.0 Protocol); it has never been opened on a live sequencer.
+  Architecture) sequencer port, on Linux only. With `WBS_MIDI2_UMP=1` the port is a UMP (Universal MIDI Packet) one:
+  it starts in the MIDI 1.0 Protocol, takes the MIDI 2.0 Protocol when a peer asks for it, and then takes and sends
+  the control changes of the WBS CC map with 32 bits. Its first run on a live sequencer was on 2026-12-31, against a
+  second implementation in C (the module's `test/ump`), not with a whole Tap behind it.
+- The values of a module are the resource `X-State` (`State` is still answered for one release); `X-ParameterList`
+  gives the tree in pages: the inputs first, then the named parameters, then bare numbered controls.
 - **Not tested against another MIDI 2.0 device.** It uses the development manufacturer identifier 7D. Nothing is
   registered with the MIDI Association.
 - Each XTM (Ward-Beck XTM console) module repository can have `midi/profile.json` and `midi/README.md`. A tool makes

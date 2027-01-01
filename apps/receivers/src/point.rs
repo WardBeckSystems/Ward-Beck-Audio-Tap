@@ -7,6 +7,7 @@
 
 use crate::mxl_reader::{MxlReader, MxlStep};
 use crate::publish::Published;
+use crate::sender_rate::SenderRate;
 use crate::{ams81, lock, PointError, TapRing, RING_SECONDS, SLOTS, TEST_POINT};
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +34,8 @@ pub(crate) struct TestPointState {
     pub(crate) channels: usize,
     pub(crate) packet_frames: usize,
     pub(crate) lost: u64,
+    /// The rate of the sender, from the RTP (Real-time Transport Protocol) time stamps of the packets that rtp.rs reads.
+    pub(crate) sender_rate: SenderRate,
     /// aoip: the multicast group that the point receives.
     pub(crate) group: Option<String>,
     /// aoip: the UDP (User Datagram Protocol) port of the group.
@@ -129,6 +132,7 @@ impl TestPoint {
                 channels: 2,
                 packet_frames: 0,
                 lost: 0,
+                sender_rate: SenderRate::default(),
                 group: None,
                 port: None,
                 sap: None,
@@ -307,6 +311,9 @@ impl TestPoint {
         );
         map.insert("packets".into(), json!(state.ring.as_ref().map(|ring| ring.packets).unwrap_or(0)));
         map.insert("lost_packets".into(), json!(state.lost));
+        // How fast the sender's sample clock runs against the clock of this computer. Null for 2 minutes, for a
+        // stream that stopped, and for a source with no RTP time stamps to read (XTM.WBSps.ca#280).
+        map.insert("sender_drift_parts_per_million".into(), json!(state.sender_rate.parts_per_million(wbs_common::current_tai_nanoseconds())));
         Value::Object(map)
     }
 

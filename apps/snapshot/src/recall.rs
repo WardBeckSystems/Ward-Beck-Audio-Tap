@@ -9,6 +9,10 @@
 //! - With a fade time, only the faders (levels in decibels) move over that time, along a straight line in decibels;
 //!   all else changes at once. A fader that the operator moves during the fade is left where the operator put it.
 //! - A new recall ends a running fade.
+//! - The command journal holds a fade as one ramp for each fader, not as its steps (XTM (Ward-Beck XTM console) #347 and
+//!   #350): a line of POST /api/params with `was`, `value` and `over_seconds`. A fade that a newer recall or an undo ends
+//!   gets one more line for each fader that still moved: the level where it stopped. A fader that the operator takes has
+//!   the operator's own command as its end.
 
 use crate::scope;
 use crate::store::{Safe, Snapshot};
@@ -36,9 +40,13 @@ const REMEMBERED: usize = 10;
 
 /// The number of the recall that runs: a fade of an older one stops.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// The route under which the ramps of a fade stand in the command journal: each names its parameter.
+const PARAMETERS: &str = "/api/params";
+
 /// Held while a step of a fade writes. Why: a new recall waits for the step in flight, so that no old step writes
-/// after it.
-static FADE_WRITES: Mutex<()> = Mutex::new(());
+/// after it. It holds the faders of the fade that runs, each with the level last written: `stop_fade` tells the command
+/// journal where they stopped.
+static FADE_WRITES: Mutex<Vec<(String, f64)>> = Mutex::new(Vec::new());
 
 /// One change of one parameter.
 #[derive(Clone)]
@@ -62,9 +70,14 @@ pub struct Plan {
     pub missing: usize,
 }
 
-/// Gives the place of a change in the order: close first, then routes, equalisers, levels, and open last.
+/// Gives the place of a change in the order: close first, then routes, equalisers, levels, and open last. The pick
+/// between the two inputs of a strip comes with the keys that open: after the sources and the trims of both inputs, so
+/// that the picked input has its source (the rack refuses a pick of an input with none; XTM (Ward-Beck XTM console) #429).
 fn order_of(entry: &Entry, part: &str, target: &Value) -> u8 {
     let word = entry.param.path.rsplit('/').next().unwrap_or("");
+    if word == "input_pick" {
+        return 4;
+    }
     let closes = match word {
         "mute" => Some(target == &json!(true)),
         "on" if part != "routes" => Some(target == &json!(false)),
@@ -157,10 +170,34 @@ pub fn before(plan: &Plan, routes_now: &[Value], page: Value, parts: BTreeSet<St
 }
 
 /// Stops a running fade and waits for its step in flight. Gives the number of the recall that runs now.
+///
+/// The command journal hears where each fader of the stopped fade stands, before the caller changes anything: its ramp
+/// ends there.
 pub fn stop_fade() -> u64 {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    drop(FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    let stopped = std::mem::take(&mut *FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+    for (path, level) in stopped {
+        tell_journal(&json!({"path": path, "value": tenths(level)}));
+    }
     generation
+}
+
+/// Gives a level as the fade writes it: to one tenth of a decibel.
+fn tenths(level: f64) -> f64 {
+    (level * 10.0).round() / 10.0
+}
+
+/// Tells the command journal one line of a fade: a ramp, or where a fader stopped. Nothing is set by it. The line has
+/// the recall as its cause, whatever started the caller (a page, LOGIC, a control protocol).
+fn tell_journal(fields: &Value) {
+    wbs_plugin::command::within(SNAPSHOT, || {
+        let _ = wbs_plugin::command::run(PARAMETERS, &fields.to_string(), || Some(Ok(Reply::Empty(200))));
+    });
+}
+
+/// Gives the line of the command journal for one fader of a fade: from `from` to `to` over `length`.
+fn ramp_line(path: &str, from: f64, to: f64, length: Duration) -> Value {
+    json!({"path": path, "value": tenths(to), "was": tenths(from), "over_seconds": length.as_secs_f64()})
 }
 
 /// Posts the value of one parameter to its module. Gives the cause when the module refuses it.
@@ -217,32 +254,33 @@ fn is_own(read: f64, written: &VecDeque<f64>) -> bool {
     read >= low - OWN_DECIBELS && read <= high + OWN_DECIBELS
 }
 
-/// Moves the faders of `changes` to their targets over `length`. Stops when a newer recall starts.
-fn fade(changes: Vec<Change>, length: Duration, generation: u64, who: Who) {
-    let started = Instant::now();
-    let gets: BTreeSet<String> = changes.iter().filter_map(|change| change.entry.param.get.as_ref().map(|get| get.0.clone())).collect();
-    let mut moving: Vec<(Change, f64, f64, VecDeque<f64>)> = changes
-        .into_iter()
-        .filter_map(|change| {
-            let from = change.entry.value.as_f64()?;
-            let to = change.target.as_f64()?;
-            Some((change, from, to, VecDeque::from([from])))
-        })
-        .collect();
-    while !moving.is_empty() && !wbs_common::is_shutting_down() {
-        std::thread::sleep(STEP);
-        let _writing = FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if GENERATION.load(Ordering::SeqCst) != generation {
-            return;
+/// One fader of a fade: the change, where it starts and ends, and the levels that the fade wrote last.
+type Moving = (Change, f64, f64, VecDeque<f64>);
+
+/// Starts the fade `generation` for the command journal: one ramp for each fader. Gives false when a newer recall has
+/// started already: nothing moves then, and nothing is told.
+fn begin_fade(moving: &[Moving], length: Duration, generation: u64, who: &Who) -> bool {
+    let mut running = FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if GENERATION.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    *running = moving.iter().map(|(change, from, _, _)| (change.entry.param.path.clone(), *from)).collect();
+    rewindle::as_client(who.clone(), || {
+        for (change, from, to, _) in moving {
+            tell_journal(&ramp_line(&change.entry.param.path, *from, *to, length));
         }
-        let fraction = started.elapsed().as_secs_f64() / length.as_secs_f64();
-        params::want();
-        params::refresh(Some(&gets));
-        moving.retain(|(change, _, _, written)| params::value(&change.entry.param.path).as_f64().is_none_or(|read| is_own(read, written)));
+    });
+    true
+}
+
+/// Writes one step of the fade at `fraction` of its way. The steps are a part of the ramps that the command journal has
+/// already (`within` PARAMETERS: not heard again).
+fn fade_step(moving: &mut [Moving], fraction: f64, who: &Who) {
+    wbs_plugin::command::within(PARAMETERS, || {
         rewindle::as_client(who.clone(), || {
-            for (change, from, to, written) in &mut moving {
+            for (change, from, to, written) in moving.iter_mut() {
                 let level = between(*from, *to, fraction);
-                if write(&change.entry, &json!((level * 10.0).round() / 10.0)).is_ok() {
+                if write(&change.entry, &json!(tenths(level))).is_ok() {
                     written.push_back(level);
                     if written.len() > REMEMBERED {
                         written.pop_front();
@@ -250,10 +288,42 @@ fn fade(changes: Vec<Change>, length: Duration, generation: u64, who: Who) {
                 }
             }
         });
+    });
+}
+
+/// Moves the faders of `changes` to their targets over `length`. Stops when a newer recall starts.
+fn fade(changes: Vec<Change>, length: Duration, generation: u64, who: Who) {
+    let started = Instant::now();
+    let gets: BTreeSet<String> = changes.iter().filter_map(|change| change.entry.param.get.as_ref().map(|get| get.0.clone())).collect();
+    let mut moving: Vec<Moving> = changes
+        .into_iter()
+        .filter_map(|change| {
+            let from = change.entry.value.as_f64()?;
+            let to = change.target.as_f64()?;
+            Some((change, from, to, VecDeque::from([from])))
+        })
+        .collect();
+    if !begin_fade(&moving, length, generation, &who) {
+        return;
+    }
+    while !moving.is_empty() && !wbs_common::is_shutting_down() {
+        std::thread::sleep(STEP);
+        let mut running = FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let fraction = started.elapsed().as_secs_f64() / length.as_secs_f64();
+        params::want();
+        params::refresh(Some(&gets));
+        moving.retain(|(change, _, _, written)| params::value(&change.entry.param.path).as_f64().is_none_or(|read| is_own(read, written)));
+        fade_step(&mut moving, fraction, &who);
+        // A fader that reached its end, or that the operator took, has no stop to tell.
+        *running = if fraction >= 1.0 { Vec::new() } else { moving.iter().filter_map(|(change, _, _, written)| Some((change.entry.param.path.clone(), *written.back()?))).collect() };
         if fraction >= 1.0 {
             return;
         }
     }
+    FADE_WRITES.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clear();
 }
 
 #[cfg(test)]
@@ -293,6 +363,18 @@ mod tests {
         assert!(plan.faded.is_empty() && plan.missing == 0);
     }
 
+    /// A recall of both inputs of a strip: the sources first, then the trims, and the pick last.
+    #[test]
+    fn a_recall_of_both_inputs_writes_the_pick_last() {
+        let text = |path: &str, value: &str| Entry { param: Parameter::text("faders", path, path).read("/api/faders", "/x").write("/api/faders", r#"{"x": $v}"#), value: json!(value), rev: 1 };
+        let pick = Entry { param: Parameter::options("faders", "faders/3/input_pick", "PICK", &["1", "2"]).read("/api/faders", "/x").write("/api/faders", r#"{"x": $v}"#), value: json!("1"), rev: 1 };
+        let now = vec![pick, entry("faders/3/second/sens", json!(0.0)), entry("faders/3/sens", json!(0.0)), text("faders/3/second/input", ""), text("faders/3/input", "wbs-old"), entry("faders/3/on", json!(false))];
+        let values = [("faders/3/input_pick", json!("2")), ("faders/3/second/sens", json!(-4.0)), ("faders/3/sens", json!(2.0)), ("faders/3/second/input", json!("wbs-mic-b")), ("faders/3/input", json!("wbs-mic-a")), ("faders/3/on", json!(true))];
+        let snapshot = Snapshot { values: values.iter().map(|(path, value)| (path.to_string(), value.clone())).collect(), ..Snapshot::default() };
+        let plan = plan(&snapshot, &all_parts(), &Safe::default(), 0.0, &now, &[]);
+        assert_eq!(paths(&plan.immediate), ["faders/3/input", "faders/3/second/input", "faders/3/second/sens", "faders/3/sens", "faders/3/input_pick", "faders/3/on"]);
+    }
+
     #[test]
     fn a_scope_and_the_safes_leave_settings_alone() {
         let (snapshot, now) = console();
@@ -328,6 +410,14 @@ mod tests {
         assert_eq!(kept.values.len(), 4, "the faded level is kept too");
         assert_eq!(kept.values["faders/1/level"], json!(-20.0));
         assert_eq!(kept.router, [json!({"out": 1, "inputs": ["c"]}), json!({"out": 2, "inputs": []})]);
+    }
+
+    #[test]
+    fn the_journal_line_of_a_fade_is_one_ramp() {
+        assert_eq!(
+            ramp_line("faders/1/level", -20.04, -6.0, Duration::from_millis(2500)),
+            json!({"path": "faders/1/level", "value": -6.0, "was": -20.0, "over_seconds": 2.5})
+        );
     }
 
     #[test]

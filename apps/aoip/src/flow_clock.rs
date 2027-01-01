@@ -9,6 +9,7 @@
 //!   million. It is the slope of the head's offset from that clock over the last minutes, so it shows a writer that
 //!   runs on its own crystal. A writer that follows the clock shows none. A network receiver drops and repeats samples
 //!   once it is 10 milliseconds from the clock, and then reads near zero: its sender's own rate is not measured here.
+//!   The receiver measures it from the RTP (Real-time Transport Protocol) time stamps (wbs-receivers sender_rate.rs).
 //!   No number is given while the two halves of the window disagree (a step or a wander of the writer is no drift).
 //!
 //! Used by: GET /api/aoip/clock. lib.rs runs follow() in its own thread, so the drift builds up with no page open, in

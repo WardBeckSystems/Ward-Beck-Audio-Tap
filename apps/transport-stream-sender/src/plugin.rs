@@ -12,8 +12,12 @@ struct TransportStreamOutputPlugin;
 
 impl Plugin for TransportStreamOutputPlugin {
     wbs_plugin::endpoints!();
+    /// The name is written out here, and the path in `get` too. Why: the build step (wbs-plugin-build) reads the first
+    /// text in quotes after the start of this function as the name of the plugin, and gives GET only to a path that a
+    /// get function names. With a constant here the endpoint list was filed under another word, and the host listed
+    /// no endpoints.
     fn name(&self) -> &'static str {
-        MODULE
+        "transport-stream-output"
     }
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         let status = crate::status();
@@ -33,7 +37,7 @@ impl Plugin for TransportStreamOutputPlugin {
         crate::worker::start();
     }
     fn get(&self, path: &str, _query: &str) -> Option<RouteResult> {
-        (path == API).then(|| Ok(json_reply(&crate::status())))
+        (path == "/api/transport-stream-output").then(|| Ok(json_reply(&crate::status())))
     }
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         let work = match path {
@@ -70,4 +74,18 @@ pub fn params() -> Vec<Parameter> {
     }
     list.push(Parameter::text(MODULE, "transport-stream-output/cues/last", "TRANSPORT STREAM OUT · LAST SPLICE CUE").read(API, "/cues/last"));
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The host lists the endpoints of the plugin under its own name (WardBeckSystems/WBSps.ca-Site-building-tools#199).
+    /// The paths are not written out here. Why: the build step reads this file too.
+    #[test]
+    fn the_endpoints_are_listed_under_the_name_of_the_plugin() {
+        let listed: Vec<(String, bool, bool)> = TransportStreamOutputPlugin.endpoints().into_iter().map(|endpoint| (endpoint.path, endpoint.get, endpoint.post)).collect();
+        assert_eq!(listed, [(API.to_string(), true, true), (CUE_API.to_string(), false, true)]);
+        assert_eq!(TransportStreamOutputPlugin.name(), MODULE);
+    }
 }

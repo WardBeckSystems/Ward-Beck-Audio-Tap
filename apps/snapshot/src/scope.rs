@@ -20,12 +20,14 @@ pub const PARTS: [&str; 6] = ["faders", "mutes", "routes", "eq", "buses", "monit
 /// The modules whose settings are in a snapshot.
 pub const MODULES: [&str; 10] = ["faders", "a566", "premix", "pods", "matrix", "racks", "stage", "cinema", "headphones", "dist"];
 
-/// The last path words that are never in a snapshot.
-const NEVER: [&str; 14] = ["solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
+/// The last path words that are never in a snapshot. `replay` and `replay_set`: a recall must never put strips on the
+/// playback of the recorder, bring them back to their microphones, or change the set (XTM #430).
+const NEVER: [&str; 16] = ["replay", "replay_set", "solo", "pfl", "afl", "listen_clear", "solo_in_place", "pfl_point", "push", "talk", "name", "preset", "noise", "noise_level", "ravenna", "sap"];
 
 /// Tells if the last path word assigns a signal (an input pick, a bus assignment). Why: it is a route.
 fn is_route_word(word: &str) -> bool {
-    matches!(word, "input" | "pick" | "source" | "ext" | "src" | "a" | "b" | "in1" | "in2" | "pre")
+    // `input_pick`, `trims_linked` and `fall_back`: which of the two inputs of a strip is heard (XTM #429).
+    matches!(word, "input" | "pick" | "source" | "ext" | "src" | "a" | "b" | "in1" | "in2" | "pre" | "input_pick" | "trims_linked" | "fall_back")
         || word.strip_prefix('m').is_some_and(|number| !number.is_empty() && number.chars().all(|character| character.is_ascii_digit()))
 }
 
@@ -40,6 +42,13 @@ fn is_level_word(word: &str) -> bool {
     matches!(word, "level" | "fader" | "fader1" | "fader2")
 }
 
+/// Tells if a parameter of the monitor (`headphones/<second>/…/<last>`) stays out of each snapshot: the control room
+/// (which loudspeakers play, their level and trims), the HEAR pre-selects and the listening checks (XTM (Ward-Beck XTM
+/// console) #436). Why: a recall must never change the loudspeakers, what the operator hears, or leave a check on.
+fn leaves_out_of_monitor(second: &str, last: &str) -> bool {
+    second == "control_room" || matches!(last, "preselect" | "cut_left" | "cut_right" | "invert_right")
+}
+
 /// Gives the part of the console that `parameter` belongs to, or None when no snapshot holds it.
 pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
     if !MODULES.contains(&parameter.module) || parameter.kind == Kind::Action || parameter.set.is_none() || parameter.get.is_none() || parameter.without_undo {
@@ -51,6 +60,9 @@ pub fn part_of(parameter: &Parameter) -> Option<&'static str> {
         return None;
     }
     let second = words.get(1).copied().unwrap_or("");
+    if parameter.module == "headphones" && leaves_out_of_monitor(second, last) {
+        return None;
+    }
     // A bus assignment: `faders/3/sub/2`, `a566/1/2/bus/3`.
     let assigns = words.len() > 2 && matches!(words[words.len() - 2], "sub" | "bus") && last.chars().all(|character| character.is_ascii_digit());
     Some(match parameter.module {
@@ -94,9 +106,25 @@ mod tests {
         assert_eq!(part("faders", "faders/1/comp", false), Some("eq"));
         assert_eq!(part("faders", "faders/group/1/level", false), Some("buses"));
         assert_eq!(part("faders", "faders/aux/1/on", true), Some("buses"));
+        // The rule of an auxiliary master for its sends before the fader (XTM #433): an option list, with the bus masters.
+        let rule = Parameter::options("faders", "faders/aux/3/pre_rule", "M479 AUX 3 · PRE RULE", &["channel_on", "cut_when_closed", "cut_when_open"]).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#);
+        assert_eq!(part_of(&rule), Some("buses"));
+        assert!(!fades(&rule), "a rule changes at once");
+        // The two inputs of a strip (XTM #429): the sources, the pick and its switches are routes, the trim is a fader
+        // setting, and what is read only (the input in use, the tallies) is in no snapshot.
+        let text = |path: &str| Parameter::text("faders", path, path).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#);
+        assert_eq!(part_of(&text("faders/3/second/input")), Some("routes"));
+        assert_eq!(part_of(&Parameter::options("faders", "faders/3/input_pick", "PICK", &["1", "2"]).read("/api/x", "/x").write("/api/x", r#"{"x": $v}"#)), Some("routes"));
+        assert_eq!((part("faders", "faders/3/trims_linked", true), part("faders", "faders/3/fall_back", true)), (Some("routes"), Some("routes")));
+        assert_eq!(part("faders", "faders/3/second/sens", false), Some("faders"));
+        assert_eq!(part_of(&Parameter::options("faders", "faders/3/input_in_use", "IN USE", &["1", "2"]).read("/api/x", "/x")), None);
+        assert_eq!(part_of(&Parameter::boolean("faders", "faders/3/second/on_air", "ON AIR").read("/api/x", "/x")), None);
         assert_eq!(part("matrix", "matrix/1/2/on", true), Some("routes"));
         assert_eq!(part("matrix", "matrix/1/2/level", false), Some("faders"));
         assert_eq!(part("headphones", "headphones/level", false), Some("monitor"));
+        // The DIM DEPTH of Cue/HP is recalled with the monitor part, at once: it is no fader (XTM #437).
+        assert_eq!(part("headphones", "headphones/dim_depth", false), Some("monitor"));
+        assert!(!fades(&parameter("headphones", "headphones/dim_depth", false)));
         assert_eq!(part("racks", "racks/m425/lf_gain_db", false), Some("eq"));
     }
 
@@ -104,12 +132,20 @@ mod tests {
     fn momentary_keys_names_and_other_modules_are_in_no_snapshot() {
         let part = |module, path, boolean| part_of(&parameter(module, path, boolean));
         // SOLO CLEAR is a command: a snapshot must not store it as a mute, and REWINDLE must not list it.
+        // The control room, the HEAR pre-selects and the checks are in no snapshot (XTM #436); MONO stays, as before.
+        for path in ["headphones/control_room/loudspeaker", "headphones/control_room/level", "headphones/control_room/trim_a", "headphones/control_room/mute", "headphones/preselect", "headphones/cut_left", "headphones/cut_right", "headphones/invert_right"] {
+            assert_eq!(part("headphones", path, true), None, "{path}");
+        }
+        assert_eq!(part("headphones", "headphones/mono", true), Some("monitor"));
         assert_eq!(part("faders", "faders/listen_clear", true), None);
         assert_eq!(part("faders", "faders/1/solo", true), None);
         assert_eq!(part("faders", "faders/1/push", true), None);
         assert_eq!((part("faders", "faders/1/pfl", true), part("faders", "faders/1/afl", true)), (None, None));
         // The mode of SOLO and the place of PFL are the room's: a recall must not turn solo in place on.
         assert_eq!((part("faders", "faders/solo_in_place", true), part("faders", "faders/pfl_point", false)), (None, None));
+        // REPLAY: the switch, the set and the read-only playback of a strip are in no snapshot (XTM #430).
+        assert_eq!((part("faders", "faders/replay", true), part("faders", "faders/5/replay_set", true)), (None, None));
+        assert_eq!(part_of(&Parameter::boolean("faders", "faders/5/replay", "ON PLAYBACK").read("/api/faders", "/channels/4/replay")), None);
         // A parameter marked `without_undo` is of the moment, whatever its name.
         assert_eq!(part_of(&parameter("faders", "faders/1/on", true).without_undo()), None);
         assert_eq!(part("racks", "racks/m1/all_mute", true), None);

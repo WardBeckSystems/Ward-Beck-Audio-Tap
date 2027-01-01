@@ -167,7 +167,14 @@ impl Desk {
     pub fn post(&self, mut fields: Map<String, Value>) -> Result<Value, String> {
         let action = fields.remove("action").and_then(|action| action.as_str().map(String::from)).unwrap_or_default();
         match action.as_str() {
-            "deliver" => self.ask(serde_json::from_value(Value::Object(fields)).map_err(|error| error.to_string())?),
+            "deliver" => {
+                // The audio model that the catalogue has declared of a recording goes along (audio_models.rs).
+                let rule = fields.get("profile").and_then(Value::as_str).and_then(|name| self.profiles().ok()?.named(name).ok()).map(|profile| profile.audio_model.value);
+                if let Some(rule) = rule {
+                    crate::audio_models::fill(&mut fields, rule, &crate::audio_models::declared_in_catalogue);
+                }
+                self.ask(serde_json::from_value(Value::Object(fields)).map_err(|error| error.to_string())?)
+            }
             "stop" => {
                 let number = fields.get("job").filter(|job| !job.is_null()).map(|job| job.as_u64().ok_or("job is the number of a job")).transpose()?;
                 Ok(self.stop(number))
@@ -240,7 +247,11 @@ impl Desk {
         if let Ok(Delivered { manifest, .. }) = &result {
             note_delivery(manifest.uuid, manifest.files.iter().flat_map(|file| file.sources.iter().map(|source| source.uuid)).collect());
         }
-        let (state, value) = outcome_of(result);
+        let (state, mut value) = outcome_of(result);
+        // The review notes that lie in each file of a made package, as counts (review_notes.rs).
+        if state == "delivered" {
+            value["review_notes"] = crate::review_notes::of_delivery(&request, &crate::review_notes::in_catalogue);
+        }
         // No title: it can have a name in it.
         wbs_log::information("delivery", &format!("job {number}: {state} {}", value["uuid"].as_str().unwrap_or_default()));
         if let Some(job) = lock(&self.queue).jobs.iter_mut().find(|job| job.number == number) {

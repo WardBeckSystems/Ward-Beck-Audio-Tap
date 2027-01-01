@@ -78,7 +78,7 @@ Three settings decide what a Tap does beyond the audio of its own computer. Each
   `:latest` and `:site`. The site does not update itself yet (Ward-Beck-Audio-Tap#16).
 - **TEST MODE** ([INSTALL-PROFILES.md §2 item 11](INSTALL-PROFILES.md#2-install-profiles)): one switch, in any profile,
   over the test transmitters (the AES67 transmitters of the ref tones, the Bit Spitter set, the batch, the arpeggio, the Shepard tones,
-  the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
+  the OT157 oscillator, the two 8-channel generators, the DISTRIBUTION outputs and Discovery's wrapped streams). Off (the default): none of them goes on the wire, at the
   start or later; their settings stay, and a key that would start one shows the yellow dot alarm "TEST MODE" (the
   API answers 409 `{"refused": "TEST MODE off"}`). On: they come back as they were left. The switch is the TEST MODE
   key in the XTM's SETTINGS (lit = on), or `POST /api/profile {"test_mode": true}`. The REF tones keep playing on this
@@ -127,8 +127,21 @@ sender that is held gives the reason as its error. A person changes it in `tap.j
 |---|---|---|
 | `policy` | `full`, `local_only` | Decides for this adapter, whatever it is. `full` on Wi-Fi: as the Tap was before. |
 | `medium` | `wired`, `wireless`, `virtual`, `unknown` | Corrects the system: a Wi-Fi bridge, a travel router or a telephone on USB looks wired. |
+| `budget` | `{"packets": 1200, "bytes": 400000}`, `"none"` | The most that one module may send by this adapter each second (the bytes with the IPv4 and UDP headers). `"none"`: no limit. |
 
 - The adapter only narrows the profile: `full` opens nothing that the profile closes.
+- **Send budget.** A wireless adapter that `policy: full` opens has a budget of 1,200 packets and 400,000 bytes each
+  second for each module: one stereo AES67 stream with packets of 1 millisecond (1,000 packets, 328,000 bytes) and its
+  announcements. These numbers are calculated, not measured on an access point. Other adapters have no budget unless
+  `budget` gives one. What happens at the budget:
+  - An AES67 transmitter that does not fit beside what the module sends already does not start, and its error says why.
+  - An announcement or a lighting packet over the budget is dropped and counted.
+  - A media stream that passes the budget, and a module that stays over it for five seconds, is stopped on that adapter:
+    its senders give the reason as their error, the log and `adapter_warnings` of `GET /api/ports` name the adapter and
+    the module, and it stays stopped until the Tap starts again or `budget` changes in `tap.json`.
+  - `adapter_sends` of `GET /api/ports` shows the packets and bytes of each module on each adapter.
+  - Not counted and not limited: what GStreamer sends (the ipMXL twin of a transmitter, which is asked at its start
+    only), ancillary data, Codec Link and what the list below names.
 - The senders follow a change of the file within a few seconds (ancillary data: at the next start). The listeners (AoIP,
   SAP, PTP, receivers) join at their start: restart the Tap.
 - When the Tap's own address is on the Wi-Fi adapter and the audio network is on another one, set `WBS_MXL_IP` to the
@@ -341,6 +354,29 @@ receiver from it.
 | `WBS_REAL_TALKTOME_KEY` | none | Tests only (`cargo test -p wbs-x-gateways -- --ignored`, against running servers): the API key of that TalkToMe server. |
 | `WBS_COMPANIONS_DIR` | `~/.local/share/ward-beck-audio-tap/companions` | The folder of the imported Companion plugins. |
 | `WBS_NODE` | newest Node of nvm, else `node` | The Node program that runs the Companion plugins. |
+| `WBS_COMPANIONS_REFUSED_PORTS` | the Tap port and the panel ports | Set by the Tap for the Node manager of the Companion plugins, not by a person: the ports of this Tap, which a plugin may not connect to ([HTTP-API.md](HTTP-API.md#companions-apicompanions)). |
+| `WBS_MIDI2_UMP` | off | `1`: the MIDI 2.0 node opens a UMP (Universal MIDI Packet) port of the sequencer, else and failing that a MIDI 1.0 port. Not tried on a live sequencer yet. |
+| `WBS_ADM_SAMPLES` | none | Tests only (`cargo test -p wbs-audio-definition-model -- --ignored`): the folder of the public Audio Definition Model files. |
+| `WBS_ADM_PYTHON` | none | Tests only (the same crate, `tests/second_reader.rs`): the Python that has the new EBU renderer. |
+| `WBS_ADM_OLD_PYTHON` | none | Tests only (the same test): the Python that has the released EBU renderer. |
+| `WBS_ADM_KEEP` | none | Tests only: a folder that keeps the files that the Audio Definition Model tests write, for another reader. |
+| `WBS_KEEP_CAPTURE` | none | Tests only (`apps/transport-stream-sender/tests/cues.rs`): a path that keeps the captured transport stream. |
+| `WBS_LONG_TAKE` | none | Tests only (`cargo test -p wbs-x-player -- --ignored`): a recording above 4 gigabytes to play to its end. |
+| `WBS_LONG_TAKE_FOLDER` | none | Tests only (SPROCKETS, `-- --ignored`): the folder for a take of 10 gigabytes. |
+| `WBS_PTP_LIVE_SECONDS` | 30 | Tests only (`cargo test -p wbs-aoip -- --ignored`, needs a PTPv2 grandmaster): how long the test listens. |
+| `WBS_PTP_LIVE_EXPECT_LOST` | off | Tests only (the same test): `1` when the grandmaster is stopped during the test, so that the node must lose its lock. |
+| `WBS_REAL_KEEP` | none | Tests only (`apps/x-encode`, the real recording tests): set it to keep the files that they record. |
+| `WBS_RECORD_FOLDER` | none | Tests only (COMS and NDI): a folder that keeps the sound that a test recorded. |
+| `WBS_RECORD_FILE` | none | Tests only: set by those tests themselves from `WBS_RECORD_FOLDER`. |
+| `WBS_WRITE_PICTURES` | none | Tests only (the OBS plugins, `core/src/render`): a folder that keeps the pictures that the reference tests draw. |
+| `WBS_PASS_PROOF_TRACE` | off | Tests only (`wbs-pass-proof`): set it to print what an audio pass allocated and opened. |
+| `WBS_COMS_TEST_FOLDER` | none | Tests only: set by a COMS test on its own child process. |
+| `WBS_FADERS_TEST_FOLDER` | none | Tests only: set by a FADERS test on its own child process. |
+| `WBS_IS07_PLUGIN_TEST_CHILD` | none | Tests only: set by an NMOS IS-07 test on its own child process. |
+| `WBS_MIDI_NO_PORT_TEST_CHILD` | none | Tests only: set by a MIDI test on its own child process. |
+| `WBS_NDI_RECORDING_TEST_CHILD` | none | Tests only: set by an NDI test on its own child process. |
+| `WBS_SPROCKETS_RECORDING_TEST_CHILD` | none | Tests only: set by a SPROCKETS test on its own child process. |
+| `WBS_TEST_SAVE_CONSOLES_FOR_EVER` | none | Tests only: set by the console file test on its own child process. |
 | `WBS_CONSOLE1_FILE` | `console1.json` beside the log | Where the Console 1 settings are kept: the MIDI ports that were picked. |
 | `WBS_TALLY_CAP_CHILD` | none | Tests only: set by the tally store test on its own child process. |
 | `WBS_MXL_SRT_GATEWAY_URL` | none | The SRT (Secure Reliable Transport) gateway of the encode face. |
@@ -373,6 +409,8 @@ receiver from it.
 | `WBS_PROXY_CACHE_BYTES` | `5000000000` | The most bytes that cache holds. When it is full, it takes no new proxies, unless `WBS_PROXY_EXPIRE_DAYS` is set. |
 | `WBS_PROXY_EXPIRE_DAYS` | none | Nothing goes out of that cache by itself. A number of days: what was not used for so long goes, and what was not used for the longest time makes room for new proxies. Never what is under a legal hold. |
 | `WBS_HOLD_LIFTED_BY` | none | Everybody may place a legal hold. Lifting one is a privileged action: the request has to come from a caller whose role has the rights tier, which is this computer with the token (`WBS_API_TOKEN`) until the owner has a `catalogue-roles.json`. A Tap with no token cannot lift a hold. This list narrows it further: the names of the persons who may lift, with commas between them. A name is what somebody types, and no proof: the Tap has no users. |
+| `WBS_EBU_SCHEMES` | none | The folder with the classification schemes of the EBU (European Broadcasting Union): `metadata/cs` of a clone of <https://github.com/ebu/ebu_cs>. The lists are not in the program. With the folder a genre is [checked against its list](HTTP-API.md#terms-and-their-lists-apicatalogueterms) and can be picked from it; without it a term is a link and a label that nobody compared with a list. Read once at the start. |
+| `WBS_LOCAL_SCHEMES` | none | A folder with our own schemes, one `*.json` file each (the form is in `utils/controlled-vocabularies/src/local.rs`). Their names start with `local:`. Read once at the start. |
 | `WBS_STORAGE_FOLDERS` | none | The folders that can be [storage tiers](HTTP-API.md#storage-tiers), or have tiers in them, separated as in `PATH`. Without it there can be none. |
 | `WBS_STORAGE_OLD_COPIES_GO` | none | `1`: a person may switch on that the old copy of a recording goes after a move to a storage tier. Without it every old copy stays. |
 | `WBS_PROXY_FREE_BYTES` | `2000000000` | The free space it leaves on its disk (not checked on Windows). |
@@ -404,4 +442,5 @@ receiver from it.
 | `WBS_NDI_SOURCE` | not set | Tests only: the full name of the NDI (Network Device Interface) source that the same test takes. |
 | `WBS_TEST_EXCHANGE` | set by test-exchange/run.sh | Tests only: the address of the test telephone exchange (utils/telephone). |
 | `WBS_TEST_EXCHANGE_CONTAINER` | set by test-exchange/run.sh | Tests only: the container of the test telephone exchange, which one test restarts. |
+| `WBS_TEST_EXCHANGE_AUTHORITY` | set by test-exchange/run.sh | Tests only: the file with the certificate authority of the test telephone exchange, which the secure lines trust. |
 | `WBS_TEST_FLOW_WRITER` | set by the test | Tests only: the shared memory folder of the writer process that host/tests/flow_liveness.rs starts and kills. |

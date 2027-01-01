@@ -1,0 +1,42 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<ClassificationScheme uri="urn:ebu:metadata-cs:TestRoleCS" versionDate="2026-12-30">
+   <!-- A made-up scheme, written for the tests of wbs-controlled-vocabularies. It is no list of the EBU (European
+        Broadcasting Union). It has what the real files have and a reader must stand: a byte order mark, one identifier
+        on two terms, a term that is there twice, a label with no language, marks of a word processor, a lost
+        character, a term with no identifier and a term with no label. -->
+   <Term termID="10">
+      <Name xml:lang="en">Tape operator</Name>
+      <ValidityFlag>0</ValidityFlag>
+   </Term>
+   <Term termID="10">
+      <Name xml:lang="en">Disk operator</Name>
+   </Term>
+   <Term termID="20">
+      <Name xml:lang="en">Patch runner</Name>
+   </Term>
+   <Term termID="20">
+      <Name xml:lang="en">Patch runner</Name>
+   </Term>
+   <Term termID="30">
+      <Name>NoLanguage</Name>
+   </Term>
+   <Term termID="40">
+      <Name xml:lang="de">Tonmeisterin</Name>
+   </Term>
+   <Term termID="50">
+      <Name xml:lang="en">Boom\ul\'86\ulnone  swinger</Name>
+   </Term>
+   <Term termID="60">
+      <Name xml:lang="en">Cable puller</Name>
+      <Name xml:lang="fr">Tireur de c�ble</Name>
+   </Term>
+   <Term>
+      <Name xml:lang="en">Nobody</Name>
+      <Term termID="70">
+         <Name xml:lang="en">Below nobody</Name>
+      </Term>
+   </Term>
+   <Term termID="80">
+      <Definition xml:lang="en">A term that nothing names.</Definition>
+   </Term>
+</ClassificationScheme>

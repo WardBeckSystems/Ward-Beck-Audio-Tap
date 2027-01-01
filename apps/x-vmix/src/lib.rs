@@ -130,7 +130,7 @@ fn reply(state: &State) -> Value {
         "online": state.online, "error": state.error, "enabled": state.link.enabled, "base": state.link.base, "token_set": !state.link.token.is_empty(),
         "panel": mixer.panel, "fps": mixer.fps,
         "me": mixer.mix_effect + 1, "inputs": INPUTS, "box_presets": BOX_PRESETS,
-        "mix_effects": (0..MIX_EFFECTS).map(|index| { let bank = mixer.bank(index); json!({"n": index + 1, "pgm": bank.program_source, "pvw": bank.preview_source, "on_air": on_air_effects[index]}) }).collect::<Vec<_>>(),
+        "mix_effects": (0..MIX_EFFECTS).map(|index| { let bank = mixer.bank(index); json!({"n": index + 1, "pgm": bank.program_source, "pvw": bank.preview_source, "on_air": on_air_effects[index], "in_transition": bank.trans.lever > 0.0 && bank.trans.lever < 1.0}) }).collect::<Vec<_>>(),
         "sources": mixer.sources.iter().enumerate().map(|(index, source)| json!({"n": index + 1, "id": source.id, "name": source.name, "sender": source.sender,
             "program": on_program.contains(&(index + 1)), "preview": on_preview.contains(&(index + 1))})).collect::<Vec<_>>(),
         "pgm": mixer.program_source, "pvw": mixer.preview_source,
