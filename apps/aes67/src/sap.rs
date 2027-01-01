@@ -40,7 +40,7 @@ pub(crate) fn ensure_sap_thread(transmitter_state: &mut State) {
         return;
     }
     transmitter_state.sap_thread = Some(wbs_common::spawn_named("aes67-sap", || loop {
-        // The table is held for the copy only: each SDP is made after it (transmitters.rs, `Describer`).
+        // The table is held for the copy only: each SDP (Session Description Protocol) description is made after it (transmitters.rs, `Describer`).
         let copies: Vec<Describer> = {
             let transmitter_state = state().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             transmitter_state.transmitters.iter().filter(|transmitter| transmitter.running.load(Ordering::Acquire)).map(Transmitter::describer).collect()
