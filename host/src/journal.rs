@@ -67,12 +67,14 @@ use wbs_plugin::Reply;
 use reading::{read_after, read_keyframe};
 
 /// The routes whose POST is a command of the console, the router, the intercom or the recorder.
-pub const COMMAND_ROUTES: [&str; 26] = [
+pub const COMMAND_ROUTES: [&str; 27] = [
     "/api/faders", "/api/racks", "/api/racks/gang", "/api/inserts", "/api/matrix", "/api/pods", "/api/premix", "/api/radiomix",
     "/api/a566", "/api/snapshot", "/api/params", "/api/params/undo",
     "/api/router", "/api/receiver", "/api/set_source", "/api/toggle", "/api/reset_all", "/api/changeover", "/api/hw", "/api/x-record",
     "/api/coms", "/api/coms/talk", "/api/telephone", "/api/paging",
     "/api/sprockets", "/api/vrouter",
+    // USE of a studio and the lists of the named sources (apps/router/src/source_routes.rs)
+    "/api/sources",
 ];
 /// The routes of COMMAND_ROUTES whose body does not say what they change: what they set is written too, with its cause.
 const INDIRECT_ROUTES: [&str; 2] = ["/api/snapshot", "/api/params/undo"];

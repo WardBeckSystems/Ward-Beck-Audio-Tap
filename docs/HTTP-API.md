@@ -924,6 +924,36 @@ the job the time service returns by itself, the fault leaves, and the log keeps 
 Kept in `clock-source.json` beside the log, not in snapshots. Parameters: `clock/source`, `clock/words`,
 `clock/fallen`, `clock/first`, `clock/return`.
 
+### Named sources `/api/sources`
+
+Studio aliases (XTM #443): up to 64 named sources. Each is a flow with a fixed address, `wbs-source-<n>`, 1 or 2
+channels wide. A strip points to the source; the list of the studio in use says what feeds it. USE of another studio
+changes only the inputs of the sources: no strip, level, EQ, bus or mute is written. A declared source has its flow
+always, silent while it waits, so a strip on it never says GONE.
+
+`GET` gives `{"sources": [{"number": 3, "name": "HOST", "show": "arena:hockey", "channels": 1, "flow":
+"wbs-source-3", "input": "wbs-rx9", "first_channel": 5, "gain_decibels": 3, "state": "patched", "why": "", "dbfs":
+[…]}], "studios": [{"studio": 2, "name": "STUDIO B", "venue": "studio", "room": 2, "entries": [{"name": "HOST",
+"input": "wbs-rx9", "first_channel": 5, "gain_decibels": 3}]}], "in_use": {"": 1, "arena:hockey": 2},
+"console_studio": 1, "states": […]}`. `state` is `patched` or `waiting`; `why` says the cause (no studio in use, no
+entry, the flow is not found, another rate, too few channels, a loop). `in_use` gives the studio of each show; `""`
+is the console, and a show without a studio uses the console's.
+
+`GET ?preview=2&show=arena:hockey` adds `"result": {"changed": 6, "waiting": ["GUEST 2"]}` and changes nothing.
+
+| `POST` body | What it does |
+|---|---|
+| `{"action": "source", "name": "HOST", "show": "arena:hockey", "channels": 1}` | Makes a source at the lowest free number (at most 64). With `number` it renames that source, and its entries with it (copied while another source has the old name). |
+| `{"action": "studio", "studio": 2, "name": "STUDIO B", "venue": "studio", "room": 2}` | Makes studio 1 … 16, or names it again. |
+| `{"action": "entry", "studio": 2, "name": "HOST", "input": "wbs-rx9", "first_channel": 5, "gain_decibels": 3}` | Says what the studio gives for a name. `first_channel` from 1; trim -96 … 20 dB. An empty `input` takes the entry away. An entry of the studio in use patches at once. A router output or another source is refused. |
+| `{"action": "use", "show": "arena:hockey", "studio": 2}` | Sets the studio in use of the show (no `show`: the console) and patches all its sources in one change. Adds `result`. Studio 0: the show uses the console's studio again. |
+| `{"action": "remove", "number": 3}` or `{"action": "remove", "studio": 2}` | Takes a source or a studio away. |
+
+The lists are kept in `sources.json` beside the log. They are in no snapshot, so RECALL never changes the studio.
+`GET /api/router` does not list the sources. Parameters: `sources/show/0/studio` (the console's studio) and
+`sources/<1-64>/state`. Not built yet: the studio of each show slot as a parameter, the rooms, the venue of the
+show, and the faces of the console.
+
 ### Camera follow `/api/camera-follow`
 
 `GET` gives AUTO, the shot, the eight microphones and the settings. `GET /api/camera-follow/log` gives the last 500 shots
