@@ -50,7 +50,7 @@ impl Plugin for RacksPlugin {
 }
 
 /// Does GET /api/racks/<id>?<settings>: it reads the query as POST /api/racks takes it. "true"/"on" and
-/// "false"/"off" are booleans, and numbers are numbers.
+/// "false"/"off" are booleans, and numbers are numbers. With no settings it only reads the module.
 ///
 /// Why: the SDP's control URL (a=x-wbs-control) must set a module with a GET only.
 fn by_url(id: &str, query: &str) -> RouteResult {
@@ -74,6 +74,14 @@ fn by_url(id: &str, query: &str) -> RouteResult {
     }
     if !set.is_empty() {
         fields.insert("settings".into(), Value::Object(set));
+    }
+    // No settings: the GET only reads. It gives the module that is made, and makes none
+    // (WardBeckSystems/WBSps.ca-Site-building-tools#41).
+    if fields.is_empty() {
+        return Ok(match crate::read(&id) {
+            Some(module) => json_reply(&module),
+            None => wbs_plugin::reply::json_error(404, &format!("{id} is not made; a GET with no settings makes no module")),
+        });
     }
     fields.insert("id".into(), Value::String(id));
     crate::post(&fields).map(|answer| json_reply(&answer))
@@ -163,5 +171,26 @@ mod shape_tests {
             }
         }
         assert_eq!(of(&crate::clerk::way_flow_id("M418.2", 3)), Some(("CROSSOVER", Domain::Monitoring)));
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use wbs_plugin::Reply;
+
+    /// A GET of a module address with no settings reads a module that is made and makes none; with settings it still
+    /// sets, as the control address of a stream description does.
+    #[test]
+    fn a_get_with_no_settings_makes_no_module() {
+        let status = |answer: wbs_plugin::RouteResult| match answer {
+            Ok(Reply::Json(status, _)) => status,
+            _ => 0,
+        };
+        assert!(crate::read("M462B.731").is_none());
+        assert_eq!(status(super::by_url("M462B.731", "")), 404);
+        assert!(crate::read("M462B.731").is_none(), "the GET made no module");
+        assert_eq!(status(super::by_url("M462B.731", "on=false")), 200);
+        assert!(crate::read("M462B.731").is_some(), "a GET with settings sets the module, as before");
+        assert_eq!(status(super::by_url("M462B.731", "")), 200);
     }
 }
