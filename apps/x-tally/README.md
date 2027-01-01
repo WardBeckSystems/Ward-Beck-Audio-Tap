@@ -18,6 +18,7 @@ Module (device name): `xtally`.
 |---|---|---|---|---|---|
 | `tally/mode` | TALLY · MODE | enum: live, reh | yes | yes (on air) | `GetTallyMode`, `SetTallyMode` |
 | `tally/test` | TALLY · TEST ALL | bool | yes | yes (on air) | `GetTallyTest`, `SetTallyTest` |
+| `tally/lamp/<n>/test` | TALLY · LAMP <n> · TEST | bool | yes | yes (on air) | `GetTallyLamp1Test`, `SetTallyLamp1Test` (first of 16) |
 | `tally/lamp/<n>/source` | TALLY · LAMP <n> · SOURCE | number 0 … 28, step 1 | yes | yes | `GetTallyLamp1Source`, `SetTallyLamp1Source` (first of 16) |
 | `tally/lamp/<n>/camera` | TALLY · LAMP <n> · PTZ CAMERA | number 0 … 64, step 1 | yes | yes | `GetTallyLamp1Camera`, `SetTallyLamp1Camera` (first of 16) |
 | `tally/lamp/<n>/show` | TALLY · LAMP <n> · SHOW | number 0 … 24, step 1 | yes | yes | `GetTallyLamp1Show`, `SetTallyLamp1Show` (first of 16) |
@@ -29,6 +30,7 @@ Module (device name): `xtally`.
 | `tally/tsl/<n>/host` | TSL OUT <n> · HOST | text | yes | yes | `GetTallyTsl1Host`, `SetTallyTsl1Host` (first of 8) |
 | `tally/tsl/<n>/name` | TSL OUT <n> · NAME | text | yes | yes | `GetTallyTsl1Name`, `SetTallyTsl1Name` (first of 8) |
 | `tally/tsl/<n>/ok` | TSL OUT <n> · SENDING | bool | yes | – | `GetTallyTsl1Ok` (first of 8) |
+| `tally/device/<n>/test` | TALLY LAMP <n> · TEST | bool | yes | yes (on air) | `GetTallyDevice1Test`, `SetTallyDevice1Test` (first of 32) |
 <!-- /made:protocols -->
 
 ## What is kept
