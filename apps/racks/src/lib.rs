@@ -55,6 +55,7 @@
 
 mod clerk;
 mod gang;
+mod known_names;
 mod params;
 mod path;
 mod plugin;
@@ -433,7 +434,10 @@ pub fn flows() -> Value {
     // (REAPER's tracks) and of other MXL programs come from their flow_def.json (user, 2026-12-14: "this stream manager
     // is not showing everything", "I can see the reaper in the rx-8 router... but not in the console inputs").
     listed(std::path::Path::new(&mxl_engine.shared_memory_base_folder()), 0, &mut add);
-    json!({"flows": out})
+    // `away`: the kept names of the flows that are not in the list now, so that a picker of a missing source shows
+    // its name (known_names.rs; XTM issue WardBeckSystems/XTM.WBSps.ca#444)
+    let away = known_names::away_of(&out);
+    json!({"flows": out, "away": away})
 }
 
 /// Gives `add` each audio flow that has a flow_def.json below `folder` (domains in domains, at most 4 deep):
