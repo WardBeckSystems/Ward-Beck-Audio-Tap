@@ -6860,6 +6860,7 @@ name = "wbs-x-companions"
 version = "26.12.31"
 dependencies = [
  "serde_json",
+ "wbs-common",
  "wbs-log",
  "wbs-plugin",
  "wbs-plugin-build",

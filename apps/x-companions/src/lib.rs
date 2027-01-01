@@ -17,6 +17,13 @@ pub use plugin::plug;
 
 const MANAGER: &str = include_str!("../node/manager.mjs");
 const WRAPPER: &str = include_str!("../node/wrapper.mjs");
+const GUARD: &str = include_str!("../node/guard.mjs");
+/// The variable that tells the manager, and through it the guard of each plugin, which ports this Tap serves.
+const REFUSED_PORTS: &str = "WBS_COMPANIONS_REFUSED_PORTS";
+/// The first port after each base of the panel ports, and how many panels each has (host/src/panels.rs, which has a
+/// test that these are its ports).
+const PANEL_BASES: [u16; 2] = [7880, 7890];
+const PANELS_OF_A_BASE: u16 = 8;
 /// An import downloads a plugin and, the first time, the wrapper package.
 const LONGEST_REQUEST: Duration = Duration::from_secs(120);
 
@@ -51,16 +58,33 @@ fn node_program() -> PathBuf {
     newest.map_or_else(|| "node".into(), |entry| entry.path().join("bin/node"))
 }
 
-/// Writes the two JavaScript files and starts the manager.
+/// Gives the ports that this Tap serves its API (Application Programming Interface) on: the Tap port and each panel
+/// port.
+///
+/// Why: a plugin may not call them (node/guard.mjs). A plugin sends what a page typed in its settings, from this
+/// computer and with no Origin, and so would pass by the confirmation on the Tap (host/src/confirm.rs).
+pub fn refused_ports() -> Vec<u16> {
+    let panels = PANEL_BASES.iter().flat_map(|base| (1..=PANELS_OF_A_BASE).map(move |number| base + number));
+    std::iter::once(wbs_common::port()).chain(panels).collect()
+}
+
+/// Gives `refused_ports` as the comma list of the variable.
+fn refused_ports_text() -> String {
+    refused_ports().iter().map(u16::to_string).collect::<Vec<String>>().join(",")
+}
+
+/// Writes the three JavaScript files and starts the manager.
 fn start() -> Result<Manager, String> {
     let folder = data_folder();
     let code = folder.join("code");
     std::fs::create_dir_all(&code).map_err(|error| error.to_string())?;
     std::fs::write(code.join("manager.mjs"), MANAGER).map_err(|error| error.to_string())?;
     std::fs::write(code.join("wrapper.mjs"), WRAPPER).map_err(|error| error.to_string())?;
+    std::fs::write(code.join("guard.mjs"), GUARD).map_err(|error| error.to_string())?;
     let mut child = Command::new(node_program())
         .arg(code.join("manager.mjs"))
         .arg(&folder)
+        .env(REFUSED_PORTS, refused_ports_text())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -100,5 +124,20 @@ pub fn post(request: &Map<String, Value>) -> Result<Value, String> {
         if reply["number"].as_u64() == Some(manager.number) {
             return Ok(reply);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The manager is told the Tap port and the 16 panel ports, and the guard that Node loads is the one of this build.
+    #[test]
+    fn the_guard_gets_the_ports_of_this_tap() {
+        let ports = refused_ports();
+        assert_eq!(ports[0], wbs_common::port());
+        assert_eq!(ports[1..], [7881, 7882, 7883, 7884, 7885, 7886, 7887, 7888, 7891, 7892, 7893, 7894, 7895, 7896, 7897, 7898]);
+        assert_eq!(refused_ports_text().split(',').count(), 17);
+        assert!(GUARD.contains(REFUSED_PORTS) && MANAGER.contains(REFUSED_PORTS) && MANAGER.contains("guard.mjs"));
     }
 }

@@ -13,6 +13,7 @@ name = "wbs_x_companions"
 
 [dependencies]
 serde_json.workspace = true
+wbs-common.workspace = true
 wbs-log.workspace = true
 wbs-plugin.workspace = true
 

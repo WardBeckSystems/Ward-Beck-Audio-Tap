@@ -27,6 +27,18 @@ fn profile_posts_only_from_loopback() {
     assert!(!is_loopback(None));
 }
 
+/// The question for the open ports wakes no idle Tap; every other call of the API (Application Programming Interface)
+/// does
+/// (WardBeckSystems/WBSps.ca-Site-building-tools#132).
+#[test]
+fn the_ports_question_is_no_want() {
+    assert!(!counts_as_want("GET", "/api/ports"));
+    for (method, path) in [("GET", "/api/processes"), ("GET", "/api/mxl"), ("POST", "/api/router"), ("POST", "/api/ports"), ("GET", "/api/ports/more")] {
+        assert!(counts_as_want(method, path), "{method} {path}");
+    }
+    assert!(!counts_as_want("GET", "/tap") && !counts_as_want("GET", "/index.html"), "a page or a site file is no want");
+}
+
 #[test]
 fn targets() {
     assert_eq!(split_target("/api/mxl/rings?bins=60"), ("/api/mxl/rings".into(), "bins=60".into()));
@@ -34,7 +46,7 @@ fn targets() {
     assert_eq!(split_target("http://h:1/x?y=1"), ("/x".into(), "y=1".into()));
 }
 
-/// A big JSON answer is gzipped when asked, and only then; a small one, another type or `q=0` stays as it is
+/// A big JSON (JavaScript Object Notation) answer is gzipped when asked, and only then; a small one, another type or `q=0` stays as it is
 /// (Tap #80).
 #[test]
 fn gzips_big_json_when_asked() {
