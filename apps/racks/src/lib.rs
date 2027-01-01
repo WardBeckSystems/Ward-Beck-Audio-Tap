@@ -30,6 +30,7 @@
 //! - store.rs: the settings in racks.json.
 //! - sidechain.rs: the two filter bands before the detector of a keyed module.
 //! - gang.rs: the GANGED DELAY's controller.
+//! - pair.rs: the A and B settings of an equaliser.
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 //! - path.rs: the signal-path step of a module's output (for the SDP (Session Description Protocol)).
 //! - params.rs: each module's controls as parameters of the Tap's registry (NMOS (Networked Media Open Specifications) IS-12 objects, RPC (Remote Procedure Call) procedures).
@@ -44,6 +45,8 @@
 //! - POST /api/racks {id, source: "<flow id>"|""}: receive a flow. Empty: stop, and the output flow goes away.
 //! - POST /api/racks {id, on: true|false}: switch the module IN or OUT (OUT: the flow passes with no change).
 //! - POST /api/racks {id, settings: {...}}: change its controls.
+//! - POST /api/racks {id, use: "B"}, {id, copy_to: "B"}, {id, pair: {in_use, A, B}} and GET /api/racks/pairs: the A and
+//!   B settings of an equaliser (pair.rs).
 //! - POST /api/racks {id, key: "<flow id>"|""}: the KEY input of a keyed module (the M467). Empty: the module keys
 //!   from itself. This is the default (user, 2026-12-04: "default is itself").
 //! - POST /api/racks {id, sidechain: {on, bands: [{shape, frequency_hz, gain_db, q}, {…}]}}: the sidechain equaliser
@@ -55,6 +58,7 @@
 
 mod clerk;
 mod gang;
+mod pair;
 mod params;
 mod path;
 mod plugin;
@@ -62,6 +66,7 @@ mod sidechain;
 mod store;
 mod video;
 mod worker;
+pub use pair::pairs;
 pub use plugin::plug;
 pub use store::start;
 
@@ -155,7 +160,12 @@ pub fn out_flow_id(id: &str) -> String {
 ///
 /// Why: the API, the audio thread and the store share this state through the module's mutex.
 struct Module {
+    /// The DSP (Digital Signal Processing) insert with the setting in use.
     insert: InsertSlot,
+    /// The A and B settings of an equaliser: the letter in use, and the other setting (pair.rs).
+    pair: pair::Pair,
+    /// The insert that was in use before the last change of letter, while it is still heard.
+    leaving: Option<pair::Leaving>,
     source: String,
     source_label: String,
     /// The KEY flow ("": the module keys from itself).
@@ -183,6 +193,8 @@ impl Module {
     fn new(id: &str) -> Option<Module> {
         Some(Module {
             insert: InsertSlot::new(model_of(id))?,
+            pair: pair::Pair::default(),
+            leaving: None,
             source: String::new(),
             source_label: String::new(),
             key: String::new(),
@@ -207,11 +219,14 @@ impl Module {
     /// Why: the audio thread waits for the module's lock, so a route holds it for this copy only and builds the answer
     /// after that (WardBeckSystems/WBSps.ca-Site-building-tools#64).
     fn snapshot(&self) -> Snapshot {
+        let settings = self.insert.dsp.settings();
         Snapshot {
             module: self.insert.module,
             on: self.insert.on,
             is_keyed: self.insert.dsp.keyed(),
-            settings: self.insert.dsp.settings(),
+            pair: pair::told(&self.pair, self.insert.module, &settings, self.insert.on),
+            pair_saved: pair::saved(&self.pair),
+            settings,
             meters: self.insert.dsp.meters(),
             source: self.source.clone(),
             source_label: self.source_label.clone(),
@@ -237,6 +252,10 @@ struct Snapshot {
     module: &'static str,
     on: bool,
     is_keyed: bool,
+    /// What GET /api/racks tells of the A and B settings. None: the model has no pair.
+    pair: Option<Value>,
+    /// The pair as racks.json keeps it. None: B was never made.
+    pair_saved: Option<Value>,
     settings: Value,
     meters: Value,
     source: String,
@@ -271,20 +290,30 @@ impl Snapshot {
         // A module can say itself what is wrong with it (the M423 with no memory for its TIME).
         let error = if self.error.is_empty() { meters["error"].as_str().unwrap_or_default().to_string() } else { self.error };
         let (out_flow, out_label) = self.out.unzip();
-        json!({
+        let mut told = json!({
             "id": id, "module": self.module, "video": self.video, "on": self.on, "source": self.source, "source_label": self.source_label,
             "keyed": self.is_keyed, "key": self.key, "key_label": self.key_label, "key_dbfs": decibels_of(&self.key_peak), "key_db": self.key_decibels,
             "sidechain": self.is_keyed.then_some(self.sidechain),
             "channels": self.channels, "rate": self.rate, "settings": self.settings, "meters": meters,
             "out_flow": out_flow, "out_label": out_label,
             "in_dbfs": decibels_of(&self.in_peak), "out_dbfs": decibels_of(&self.out_peak), "error": error,
-        })
+        });
+        // Only an equaliser has the key: the answer of each other module stays as it was.
+        if let Some(pair) = self.pair {
+            told["pair"] = pair;
+        }
+        told
     }
 }
 
 /// Gives module `id` as GET /api/racks shows it. The module's lock is held for the copy only.
 fn json_of(id: &str, module: &Shared) -> Value {
-    let snapshot = lock(module).snapshot();
+    let (snapshot, gone) = {
+        let mut locked = lock(module);
+        (locked.snapshot(), pair::retire(&mut locked))
+    };
+    // (the insert that left after a change of letter is freed here, with no lock: the audio thread frees nothing)
+    drop(gone);
     snapshot.json(id)
 }
 
@@ -500,6 +529,7 @@ pub fn post(fields: &Map<String, Value>) -> Result<Value, String> {
         let mut locked = lock(&module);
         locked.insert.dsp.set(settings).map_err(|error| format!("{id}: {error}"))?;
     }
+    pair::post(&id, &module, fields)?;
     sidechain::post(&mut lock(&module), &id, fields)?;
     if let Some(requested) = fields.get("key_db") {
         // The KEY level (user, 2026-12-04: "a KEY level above the ATTEN"): -20 … +20 decibels.

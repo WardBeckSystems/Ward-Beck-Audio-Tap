@@ -8,6 +8,7 @@
 //!
 //! Each rack module `id` gives:
 //! - `racks/<id>/on`: IN or OUT (boolean), POST {id, on}.
+//! - `racks/<id>/pair`: the letter in use of an equaliser, A or B (POST {id, use}); pair.rs.
 //! - `racks/<id>/<setting>`: each setting its DSP (Digital Signal Processing) has (POST {id, settings: {<setting>: v}}), read from GET /api/racks
 //!   at `/racks/<id>/settings/<setting>`.
 //!
@@ -33,7 +34,7 @@ use wbs_plugin::params::{declare, Parameter};
 const OPEN: f64 = 1e9;
 
 /// Gives the path word of a rack id (M466.2 → m466-2). Why: a parameter's path is lower case, no dots.
-fn slug(id: &str) -> String {
+pub(crate) fn slug(id: &str) -> String {
     id.to_ascii_lowercase().replace('.', "-")
 }
 
@@ -48,6 +49,14 @@ pub(crate) fn of(id: &str, settings: &Value) -> Vec<Parameter> {
     let mut out = vec![Parameter::boolean("racks", format!("{base}/on"), format!("{name} · IN"))
         .read("/api/racks", format!("/racks/{id}/on"))
         .write("/api/racks", format!(r#"{{"id": {id_json}, "on": $v}}"#))];
+    // The A / B key of an equaliser (pair.rs). It `covers` the module: a press is one line of the change log, and one undo.
+    // The settings of the letter that is not in use are no parameters: 128 channels would add thousands.
+    if crate::pair::has_pair(id) {
+        out.push(Parameter::options("racks", format!("{base}/pair"), format!("{name} · A / B"), &["A", "B"])
+            .read("/api/racks", format!("/racks/{id}/pair/in_use"))
+            .write("/api/racks", format!(r#"{{"id": {id_json}, "use": $v}}"#))
+            .covers(format!("{base}/")));
+    }
     let Some(settings_map) = settings.as_object() else { return out };
     for (key, value) in settings_map {
         let path = format!("{base}/{key}");

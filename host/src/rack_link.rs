@@ -9,7 +9,7 @@
 use crate::server::Request;
 
 /// The addresses under /api/racks/ that only read.
-const READ_ONLY: [&str; 3] = ["flows", "gang", "video"];
+const READ_ONLY: [&str; 4] = ["flows", "gang", "video", "pairs"];
 
 /// Tells if a GET of `path` can set a rack module. An id with no settings counts too: it makes a module that is not there.
 fn sets_a_rack(path: &str) -> bool {
@@ -68,7 +68,7 @@ mod tests {
             assert_eq!(answer(PRINTED, &format!("Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: {mode}\r\n")).as_deref(), REFUSED, "{mode}");
         }
         // it still reads what a link can read
-        for path in ["/api/racks", "/api/racks/flows", "/api/racks/gang", "/api/racks/video", "/api/snmp/mib"] {
+        for path in ["/api/racks", "/api/racks/flows", "/api/racks/gang", "/api/racks/video", "/api/racks/pairs", "/api/snmp/mib"] {
             assert_eq!(answer(path, "Sec-Fetch-Site: cross-site\r\n"), None, "{path}");
         }
         // a page that the guard lets in names its Origin, and may set the racks by POST

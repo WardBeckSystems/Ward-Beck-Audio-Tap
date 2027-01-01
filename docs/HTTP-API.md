@@ -49,6 +49,36 @@ curl -s -X POST http://127.0.0.1:8467/api/params -d '{"path":"faders/3/level","v
 
 ## New routes (newest first)
 
+### A and B settings of an equaliser `/api/racks`
+
+Each equaliser of the racks (M402B, M402G, M462, M462A, M462B, M462D, M462N, M462P, M462S, M462T) has two settings,
+A and B (XTM #445). The module always plays the setting in use: `settings`, `on`, the meters and the parameters are
+those of the setting in use, as before. A setting is every control of the module and its IN key (`module_in`).
+
+- `POST /api/racks {"id": "M462B.11", "use": "B"}` puts the other setting in use. The first time, B is a copy of A, so
+  the sound stays. With a source the change has no click: 40 milliseconds of the old sound, then 20 milliseconds of
+  crossfade. The same letter again changes nothing.
+- `POST /api/racks {"id": "M462B.11", "copy_to": "B"}` writes the setting in use over the other one. The letter in use
+  is refused (400).
+- `POST /api/racks {"id": "M462B.11", "pair": {"in_use": "B", "A": {"lf_gain_db": 3}, "B": {"lf_gain_db": -2}}}` sets
+  both at once (a snapshot recall). Each object is put on what that letter has now. `"B": null` takes B away, but not
+  while B is, or is to be, in use.
+- An entry of `GET /api/racks` has `"pair": {"in_use": "A" | "B", "made": bool, "same": bool}` for these models only.
+  `made`: B exists. `same`: both settings are equal. The values of the other setting are not in this answer.
+- `GET /api/racks/pairs` gives both in full: `{"pairs": {"M462B.11": {"path": "racks/m462b-11", "in_use": "B",
+  "A": {…}, "B": {…}}}}`. It lists each module that has a B, and every M462P (its 32 bands are lists).
+- `GET /api/racks/M462B.11?use=B` does the same as the POST, as each setting by address does.
+- Parameter `racks/<id>/pair`, a choice of `A` or `B`. It has the mark `covers` (`"covers": "racks/<id>/"` in
+  `GET /api/params`): when it changes, the changes of the module's settings in the same read are not in the change
+  log, so one press is one line and one undo.
+- `racks.json` keeps the other setting as `"pair": {"in_use", "other"}` beside `settings`. An older Tap plays
+  `settings` and drops `pair` at its next save.
+- A snapshot keeps `pairs` (both settings and the letter of each module that `GET /api/racks/pairs` lists) with the
+  part `eq`. A recall writes a pair before the single settings, and only where it differs. A safe on the module, or
+  on any setting of it, keeps its pair. UNDO RECALL gives the earlier pairs back. A snapshot from before has no
+  `pairs`: its recall writes into the setting in use, and the other one stays.
+- Any other model answers 400 to `use`, `copy_to` and `pair`.
+
 ### Shows and their on-air state `/api/shows`
 
 The Tap keeps each declared show, its venue and one state: `off_air`, `rehearse` or `on_air` (XTM #399). Every window,
