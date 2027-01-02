@@ -131,6 +131,9 @@ fn stop_ends_the_streams(arguments: &[&str], processes: &str, destination: &str,
     unsafe {
         libc::kill(tap.child.id() as i32, libc::SIGTERM);
     }
+    // The supervisor's stop: the signal, then the end of the life line (supervisor.rs `term`). Why: a rack takes the
+    // signal alone, from its parent, as a supervisor that ran itself again (child.rs `only_taken_over`) and runs on.
+    drop(tap.child.stdin.take());
     let end = Instant::now() + Duration::from_secs(30);
     let status = loop {
         drain(&receiver, &mut seen);
